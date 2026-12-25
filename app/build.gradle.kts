@@ -12,7 +12,8 @@ android {
         applicationId = "app.orfeu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        // No GitHub Actions cada APK novo ganha um número maior (instala por cima do anterior).
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "0.1.0"
     }
 
@@ -45,6 +46,19 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+    lint {
+        // O APK de teste não deve deixar de sair por um aviso do lint.
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 

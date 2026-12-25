@@ -12,3 +12,19 @@ de ler e de mexer para pessoas mais velhas.
 
 O APK de teste é gerado pelo GitHub Actions a cada envio para `main`.
 A chave `app/orfeu-teste.jks` é só para testes, não para publicar na Play Store.
+
+## Como o app guarda as coisas
+
+- Ajustes (tamanho das letras do app e da cifra, modo claro, alto contraste, voz do afinador,
+  nota Lá, velocidade da rolagem) ficam no DataStore do Android.
+- O repertório fica em `repertorio.json` e a última música aberta em `ultima.json`, na pasta
+  interna do app. A gravação é uma por vez e vai primeiro para um arquivo temporário, para o
+  arquivo não estragar se o celular desligar no meio.
+- PDFs ficam onde estão no celular: o app guarda só a permissão de leitura para reabrir depois.
+
+## Build
+
+- AGP 8.7.3, Gradle 8.11.1, Kotlin 2.0.21, Compose BOM 2024.12.01, JDK 17, minSdk 26, targetSdk 35.
+- `./gradlew testDebugUnitTest assembleDebug` gera `app/build/outputs/apk/debug/app-debug.apk`
+  (pacote `app.orfeu.teste`, instala ao lado de uma futura versão da loja).
+- No GitHub Actions o `versionCode` é o número da execução, então cada APK novo instala por cima do anterior.

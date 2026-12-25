@@ -1,14 +1,22 @@
 package app.orfeu.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import java.io.IOException
 import java.net.URLEncoder
 import java.text.Normalizer
 import java.util.concurrent.TimeUnit
+
+/** O site respondeu, mas com erro (404 = página não existe, 5xx = site com problema). */
+class ErroHttp(val codigo: Int) : Exception("HTTP $codigo")
+
+/** A página abriu, mas não tem o que procurávamos (a mensagem já vem pronta para mostrar). */
+class ErroCifra(mensagem: String) : Exception(mensagem)
 
 object Rede {
     val cliente: OkHttpClient = OkHttpClient.Builder()
@@ -19,13 +27,14 @@ object Rede {
     private const val AGENTE =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
+    /** Baixa a página como texto. Sem internet: IOException. Resposta de erro: ErroHttp. */
     fun texto(url: String): String {
         val req = Request.Builder().url(url)
             .header("User-Agent", AGENTE)
             .header("Accept-Language", "pt-BR,pt;q=0.9")
             .build()
         cliente.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) error("HTTP ${r.code}")
+            if (!r.isSuccessful) throw ErroHttp(r.code)
             return r.body?.string() ?: ""
         }
     }
@@ -35,7 +44,7 @@ object Rede {
     fun slug(s: String): String {
         val semAcento = Normalizer.normalize(s.trim().lowercase(), Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "")
-        return semAcento.replace(Regex("[^a-z0-9]+"), "-").trim('-')
+        return semAcento.replace("'", "").replace(Regex("[^a-z0-9]+"), "-").trim('-')
     }
 }
 
@@ -50,69 +59,141 @@ data class CifraBaixada(val titulo: String, val artista: String, val tom: String
 object CifraClub {
     private const val SITE = "https://www.cifraclub.com.br"
 
+    /** Sugestões usadas pelo campo de busca do próprio site. Endereço não confirmado: se falhar, usamos os planos B. */
+    private const val SUGESTOES = "https://solr.sscdn.co/cc/h2/?q="
+
+    private val RE_LINK = Regex("(?:https?://)?(?:[a-z0-9-]+\\.)*cifraclub\\.com\\.br(/\\S*)?", RegexOption.IGNORE_CASE)
+    private val RE_TOM = Regex("[A-G][#b]?(?:m(?!aj))?")
+
+    /**
+     * Acha um link do Cifra Club no texto (pode vir colado no meio de uma mensagem)
+     * e devolve o endereço limpo da música, ou null se não for link de música.
+     */
+    fun normalizarLink(texto: String): String? {
+        val m = RE_LINK.find(texto.trim()) ?: return null
+        val caminho = m.groupValues[1].substringBefore('#').substringBefore('?')
+        val partes = caminho.split('/').filter { it.isNotEmpty() }
+        if (partes.size < 2) return null
+        val extra = partes.getOrNull(2)?.takeIf { it.endsWith(".html") }.orEmpty()
+        return "$SITE/${partes[0]}/${partes[1]}/$extra"
+    }
+
+    /** O texto tem um link do Cifra Club (mesmo que não seja de música)? */
+    fun pareceLink(texto: String): Boolean = RE_LINK.containsMatchIn(texto)
+
     suspend fun buscar(consulta: String): List<Resultado> = withContext(Dispatchers.IO) {
         val q = consulta.trim()
         if (q.isEmpty()) return@withContext emptyList()
-        if (q.startsWith("http") && q.contains("cifraclub.com.br")) {
-            return@withContext listOf(Resultado("Abrir este link", "Cifra Club", q))
-        }
+        normalizarLink(q)?.let { return@withContext listOf(Resultado("Abrir este link", "Cifra Club", it)) }
+        if (pareceLink(q)) throw ErroCifra("Esse link não é de uma música. Abra a música no Cifra Club e copie o link dela.")
         val lista = mutableListOf<Resultado>()
-        // Busca usada pelo campo de busca do próprio site (sugestões).
-        runCatching {
-            val bruto = Rede.texto("https://solr.sscdn.co/cc/h2/?q=${Rede.cod(q)}&limit=20")
-            val json = JSONObject(bruto.substring(bruto.indexOf('{'), bruto.lastIndexOf('}') + 1))
-            val docs = json.getJSONObject("response").getJSONArray("docs")
-            for (i in 0 until docs.length()) {
-                val d = docs.getJSONObject(i)
-                val artistaSlug = d.optString("d")
-                val musicaSlug = d.optString("u")
-                val musica = d.optString("m")
-                if (artistaSlug.isNotEmpty() && musicaSlug.isNotEmpty() && musica.isNotEmpty()) {
-                    lista += Resultado(musica, d.optString("a"), "$SITE/$artistaSlug/$musicaSlug/")
-                }
-            }
+        var semInternet: IOException? = null
+        try {
+            lista += lerSugestoes(Rede.texto("$SUGESTOES${Rede.cod(q)}&limit=20"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            semInternet = e
+        } catch (e: Exception) {
+            // A busca do site mudou ou respondeu com erro: seguimos com o plano B.
         }
-        if (lista.isEmpty()) {
-            // Sem resposta da busca: tenta montar o endereço com "música - artista".
-            val partes = q.split(Regex("\\s+-\\s+|\\s+de\\s+|\\s+do\\s+|\\s+da\\s+"), limit = 2)
-            if (partes.size == 2) {
-                lista += Resultado(partes[0].trim(), partes[1].trim(), "$SITE/${Rede.slug(partes[1])}/${Rede.slug(partes[0])}/")
-            }
-        }
+        if (lista.isEmpty()) lista += palpites(q)
+        if (lista.isEmpty() && semInternet != null) throw semInternet
         lista.distinctBy { it.url }
     }
 
-    suspend fun baixar(url: String): CifraBaixada = withContext(Dispatchers.IO) {
-        val html = Rede.texto(url)
-        val doc = Jsoup.parse(html, url)
-        val pre = doc.selectFirst("div.cifra_cnt pre") ?: doc.selectFirst("pre")
-            ?: error("Não achei a cifra nesta página")
-        val titulo = doc.selectFirst("h1.t1")?.text() ?: doc.selectFirst("h1")?.text() ?: "Cifra"
-        val artista = doc.selectFirst("h2.t3 a")?.text() ?: doc.selectFirst("h2 a")?.text() ?: ""
-        val tom = doc.selectFirst("#cifra_tom a")?.text() ?: ""
-        CifraBaixada(titulo, artista, tom.trim(), pre.wholeText().trimEnd(), url)
-    }
-}
-
-data class Video(val id: String, val titulo: String, val canal: String)
-
-/** Busca no YouTube sem chave, lendo a página de resultados. */
-object YouTube {
-    suspend fun buscar(consulta: String): List<Video> = withContext(Dispatchers.IO) {
-        val html = Rede.texto("https://www.youtube.com/results?search_query=${Rede.cod(consulta)}&hl=pt-BR")
-        val re = Regex("\"videoRenderer\":\\{\"videoId\":\"([A-Za-z0-9_-]{11})\"")
-        val out = mutableListOf<Video>()
-        for (m in re.findAll(html)) {
-            val id = m.groupValues[1]
-            val trecho = html.substring(m.range.last, minOf(html.length, m.range.last + 4000))
-            val titulo = Regex("\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(trecho)?.groupValues?.get(1)
-            val canal = Regex("\"ownerText\":\\{\"runs\":\\[\\{\"text\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(trecho)?.groupValues?.get(1)
-            if (titulo != null) out += Video(id, desfazer(titulo), desfazer(canal ?: ""))
-            if (out.size >= 8) break
+    /** Lê a resposta da busca (JSON, às vezes embrulhado numa função: "callback({...})"). */
+    fun lerSugestoes(bruto: String): List<Resultado> {
+        val ini = bruto.indexOf('{')
+        val fim = bruto.lastIndexOf('}')
+        if (ini < 0 || fim <= ini) return emptyList()
+        val json = JSONObject(bruto.substring(ini, fim + 1))
+        val docs = json.optJSONObject("response")?.optJSONArray("docs") ?: return emptyList()
+        val out = mutableListOf<Resultado>()
+        for (i in 0 until docs.length()) {
+            val d = docs.optJSONObject(i) ?: continue
+            val artistaSlug = d.optString("d")
+            val musicaSlug = d.optString("u")
+            val musica = d.optString("m")
+            if (artistaSlug.isNotEmpty() && musicaSlug.isNotEmpty() && musica.isNotEmpty()) {
+                out += Resultado(musica, d.optString("a"), "$SITE/$artistaSlug/$musicaSlug/")
+            }
         }
-        out.distinctBy { it.id }
+        return out
     }
 
-    private fun desfazer(s: String): String =
-        runCatching { JSONObject("{\"v\":\"$s\"}").getString("v") }.getOrDefault(s)
+    /**
+     * Plano B sem a busca: monta o endereço a partir de "música - artista"
+     * ou "música do/da/de artista" (vale o último "do/da/de", por causa de títulos como "Chão de Giz").
+     */
+    fun palpites(q: String): List<Resultado> {
+        val traco = Regex("\\s+[-–—]\\s+").split(q, limit = 2)
+        val partes = if (traco.size == 2) {
+            traco
+        } else {
+            val m = Regex("\\s+(?:de|do|da|dos|das)\\s+", RegexOption.IGNORE_CASE).findAll(q).lastOrNull()
+            if (m == null) emptyList() else listOf(q.substring(0, m.range.first), q.substring(m.range.last + 1))
+        }
+        if (partes.size != 2) return emptyList()
+        val musica = partes[0].trim()
+        val artista = partes[1].trim()
+        val sm = Rede.slug(musica)
+        val sa = Rede.slug(artista)
+        if (sm.isEmpty() || sa.isEmpty()) return emptyList()
+        return listOf(Resultado(musica, artista, "$SITE/$sa/$sm/"))
+    }
+
+    suspend fun baixar(url: String): CifraBaixada = withContext(Dispatchers.IO) {
+        val endereco = normalizarLink(url) ?: url
+        lerPagina(Rede.texto(endereco), url)
+    }
+
+    /** Tira a cifra, o título, o artista e o tom da página da música. */
+    fun lerPagina(html: String, url: String): CifraBaixada {
+        val doc = Jsoup.parse(html, url)
+        val pre = doc.selectFirst("div.cifra_cnt pre") ?: doc.selectFirst(".cifra-mono pre") ?: doc.selectFirst("pre")
+            ?: throw ErroCifra("A página abriu, mas não encontrei a cifra nela. Tente outra versão da música.")
+        val corpo = limparTexto(pre.wholeText())
+        if (corpo.isBlank()) throw ErroCifra("Esta página não tem a cifra escrita. Tente outra versão da música.")
+
+        // "Asa Branca - Luiz Gonzaga - Cifra Club": usado só se faltar o título na página.
+        val og = doc.selectFirst("meta[property=og:title]")?.attr("content").orEmpty()
+            .split(" - ").map { it.trim() }.filter { it.isNotEmpty() && !it.contains("Cifra Club", ignoreCase = true) }
+        val titulo = doc.selectFirst("h1.t1")?.text()?.trim()?.ifEmpty { null }
+            ?: og.getOrNull(0) ?: doc.selectFirst("h1")?.text()?.trim()?.ifEmpty { null } ?: "Cifra"
+        val artista = doc.selectFirst("h2.t3 a")?.text()?.trim()?.ifEmpty { null }
+            ?: doc.selectFirst("h2.t3")?.text()?.trim()?.ifEmpty { null } ?: og.getOrNull(1) ?: ""
+        val tomBruto = doc.selectFirst("#cifra_tom a")?.text() ?: doc.selectFirst("#cifra_tom")?.text().orEmpty()
+        val tom = RE_TOM.find(tomBruto.replace(Regex("(?i)tom:?"), " "))?.value.orEmpty()
+
+        // Capotraste e afinação diferente vão para o topo da cifra (quando a página traz).
+        val avisos = listOf("#cifra_capo", "#cifra_afi").mapNotNull { sel ->
+            doc.selectFirst(sel)?.text()?.trim()?.takeIf { it.isNotEmpty() && it.any { ch -> ch.isDigit() || ch.isUpperCase() } }
+                ?.replaceFirstChar { it.uppercase() }
+        }
+        val texto = if (avisos.isEmpty()) corpo else avisos.joinToString("\n") + "\n\n" + corpo
+        return CifraBaixada(titulo, artista, tom, texto, url)
+    }
+
+    /** Arruma quebras de linha, espaços especiais e tabulações; tira linhas vazias do começo e do fim. */
+    fun limparTexto(bruto: String): String {
+        val linhas = bruto.replace("\r\n", "\n").replace('\r', '\n').replace('\u00A0', ' ').replace("\t", "    ")
+            .lines().map { it.trimEnd() }
+        val ini = linhas.indexOfFirst { it.isNotBlank() }
+        if (ini < 0) return ""
+        val fim = linhas.indexOfLast { it.isNotBlank() }
+        return linhas.subList(ini, fim + 1).joinToString("\n")
+    }
+
+    /** Mensagem clara para cada tipo de falha ao buscar ou abrir uma cifra. */
+    fun mensagemDeErro(e: Throwable): String = when (e) {
+        is ErroCifra -> e.message ?: "Não consegui ler esta cifra."
+        is ErroHttp -> if (e.codigo == 404 || e.codigo == 410) {
+            "Não achei esta música no Cifra Club. O endereço pode estar errado: busque pelo nome ou cole o link da cifra."
+        } else {
+            "O Cifra Club não respondeu direito agora. Tente de novo daqui a pouco."
+        }
+        is IOException -> "Sem internet agora, ou o site não respondeu. Confira a internet e tente de novo."
+        else -> "Não consegui ler esta cifra. O Cifra Club pode ter mudado a página."
+    }
 }

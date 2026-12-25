@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -38,6 +41,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -50,7 +55,7 @@ import app.orfeu.ui.theme.LocalCores
 @Composable
 fun Titulo(texto: String, modifier: Modifier = Modifier) {
     val c = LocalCores.current
-    Text(texto, modifier = modifier, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 27.sp, color = c.texto, lineHeight = 31.sp)
+    Text(texto, modifier = modifier.semantics { heading() }, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 27.sp, color = c.texto, lineHeight = 31.sp)
 }
 
 @Composable
@@ -67,21 +72,27 @@ fun Voltar(texto: String = "Voltar", onClick: () -> Unit) {
 }
 
 @Composable
-fun BotaoOuro(texto: String, modifier: Modifier = Modifier, altura: Dp = 58.dp, fonte: Int = 19, onClick: () -> Unit) {
+fun BotaoOuro(texto: String, modifier: Modifier = Modifier, altura: Dp = 58.dp, fonte: Int = 19, habilitado: Boolean = true, onClick: () -> Unit) {
     val c = LocalCores.current
     Button(
-        onClick = onClick, modifier = modifier.heightIn(min = altura), shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = c.ouro, contentColor = c.sobreOuro),
+        onClick = onClick, modifier = modifier.heightIn(min = maxOf(altura, 48.dp)), enabled = habilitado, shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = c.ouro, contentColor = c.sobreOuro,
+            disabledContainerColor = c.linha, disabledContentColor = c.apoio,
+        ),
     ) { Text(texto, fontWeight = FontWeight.Bold, fontSize = fonte.sp, textAlign = TextAlign.Center) }
 }
 
 @Composable
-fun BotaoCartao(texto: String, modifier: Modifier = Modifier, altura: Dp = 56.dp, fonte: Int = 18, onClick: () -> Unit) {
+fun BotaoCartao(texto: String, modifier: Modifier = Modifier, altura: Dp = 56.dp, fonte: Int = 18, habilitado: Boolean = true, onClick: () -> Unit) {
     val c = LocalCores.current
     OutlinedButton(
-        onClick = onClick, modifier = modifier.heightIn(min = altura), shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, c.linha),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = c.cartao, contentColor = c.texto),
+        onClick = onClick, modifier = modifier.heightIn(min = maxOf(altura, 48.dp)), enabled = habilitado, shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (habilitado) c.linha else c.linha.copy(alpha = 0.5f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = c.cartao, contentColor = c.texto,
+            disabledContainerColor = c.cartao, disabledContentColor = c.apoio.copy(alpha = 0.6f),
+        ),
     ) { Text(texto, fontWeight = FontWeight.Bold, fontSize = fonte.sp, textAlign = TextAlign.Center) }
 }
 
@@ -89,8 +100,8 @@ fun BotaoCartao(texto: String, modifier: Modifier = Modifier, altura: Dp = 56.dp
 fun CartaoAcao(icone: ImageVector, titulo: String, sub: String, onClick: () -> Unit) {
     val c = LocalCores.current
     Row(
-        Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(20.dp)).border(1.dp, c.linha, RoundedCornerShape(20.dp))
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.cartao).border(1.dp, c.linha, RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button, onClick = onClick).heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(50.dp).border(2.dp, c.ouro, CircleShape), contentAlignment = Alignment.Center) {
@@ -109,29 +120,37 @@ fun CartaoAcao(icone: ImageVector, titulo: String, sub: String, onClick: () -> U
 fun Chip(texto: String, ativo: Boolean, onClick: () -> Unit) {
     val c = LocalCores.current
     Box(
-        Modifier.heightIn(min = 44.dp)
-            .background(if (ativo) c.ouro else Color.Transparent, RoundedCornerShape(999.dp))
+        Modifier.heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (ativo) c.ouro else Color.Transparent)
             .border(1.dp, if (ativo) c.ouro else c.linha, RoundedCornerShape(999.dp))
-            .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+            .selectable(selected = ativo, role = Role.Tab, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) { Text(texto, color = if (ativo) c.sobreOuro else c.texto, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
 }
 
 @Composable
-fun LinhaInterruptor(titulo: String, ligado: Boolean, onChange: (Boolean) -> Unit) {
+fun LinhaInterruptor(titulo: String, ligado: Boolean, explicacao: String = "", onChange: (Boolean) -> Unit) {
     val c = LocalCores.current
     Row(
-        Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(18.dp)).border(1.dp, c.linha, RoundedCornerShape(18.dp))
-            .clickable(role = Role.Switch) { onChange(!ligado) }.padding(horizontal = 16.dp, vertical = 12.dp),
+        // A linha inteira liga e desliga (alvo grande); o leitor de tela lê o título e o estado juntos.
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.cartao).border(1.dp, c.linha, RoundedCornerShape(18.dp))
+            .toggleable(value = ligado, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(titulo, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = c.texto)
-            Text(if (ligado) "Ligado" else "Desligado", fontSize = 16.sp, color = c.apoio)
+            if (explicacao.isNotEmpty()) Text(explicacao, fontSize = 16.sp, color = c.apoio)
+            Text(if (ligado) "Ligado" else "Desligado", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (ligado) c.ouro else c.apoio)
         }
+        Spacer(Modifier.width(10.dp))
         Switch(
-            checked = ligado, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = c.ouro, checkedThumbColor = Color.White),
+            checked = ligado, onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = c.ouro, checkedThumbColor = c.sobreOuro, checkedBorderColor = c.ouro,
+                uncheckedTrackColor = c.fundo, uncheckedThumbColor = c.apoio, uncheckedBorderColor = c.apoio,
+            ),
         )
     }
 }

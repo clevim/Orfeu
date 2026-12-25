@@ -1,20 +1,30 @@
 package app.orfeu.ui.screens
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
-import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,16 +33,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,268 +59,197 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.orfeu.data.Ajustes
+import app.orfeu.tuner.Afinacao
 import app.orfeu.tuner.AfinadorVM
 import app.orfeu.tuner.Estado
 import app.orfeu.tuner.INSTRUMENTOS
+import app.orfeu.tuner.Leitura
+import app.orfeu.tuner.Microfone
 import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.BotaoOuro
 import app.orfeu.ui.components.Chip
 import app.orfeu.ui.components.Titulo
 import app.orfeu.ui.theme.Cinzel
+import app.orfeu.ui.theme.Cores
 import app.orfeu.ui.theme.LocalCores
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+private val FAISCA = Color(0xFFF0D78C)
+
 @Composable
 fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     val c = LocalCores.current
     val ctx = LocalContext.current
-    val view = LocalView.current
-    var permitido by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    val ciclo = LocalLifecycleOwner.current
+    fun temPermissao() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    var permitido by remember { mutableStateOf(temPermissao()) }
+    var negado by rememberSaveable { mutableStateOf(false) }
+    val pedir = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        permitido = ok
+        negado = !ok
     }
-    val pedir = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permitido = it }
-    var instIdx by remember { mutableIntStateOf(0) }
-    var afIdx by remember { mutableIntStateOf(0) }
-    val inst = INSTRUMENTOS[instIdx]
-    val af = inst.afinacoes[afIdx.coerceAtMost(inst.afinacoes.size - 1)]
-    vm.la = ajustes.la; vm.voz = ajustes.voz; vm.automatico = ajustes.automatico
-    LaunchedEffect(instIdx, afIdx) { vm.escolher(inst, af) }
-    DisposableEffect(permitido) {
-        if (permitido) vm.iniciar()
-        onDispose { vm.parar() }
+    LaunchedEffect(ajustes.la, ajustes.voz, ajustes.automatico) { vm.configurar(ajustes.la, ajustes.voz, ajustes.automatico) }
+    // Microfone só enquanto a tela está visível: para ao sair da aba e quando o app vai para o fundo
+    DisposableEffect(ciclo, permitido) {
+        val obs = LifecycleEventObserver { _, ev ->
+            when (ev) {
+                Lifecycle.Event.ON_START -> {
+                    val p = temPermissao()
+                    if (p != permitido) permitido = p else if (p) vm.iniciar()
+                }
+                Lifecycle.Event.ON_STOP -> vm.parar()
+                else -> {}
+            }
+        }
+        ciclo.lifecycle.addObserver(obs)
+        onDispose {
+            ciclo.lifecycle.removeObserver(obs)
+            vm.parar()
+        }
     }
     val l by vm.leitura.collectAsState()
+    val mic by vm.mic.collectAsState()
     val semAnimacao = remember {
         Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
-    LaunchedEffect(l.festa) { if (l.festa > 0) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
+
+    val instIdx = l.instrumento.coerceIn(0, INSTRUMENTOS.size - 1)
+    val inst = INSTRUMENTOS[instIdx]
+    val afIdx = l.afinacao.coerceIn(0, inst.afinacoes.size - 1)
+    val af = inst.afinacoes[afIdx]
+    val n = af.cordas.size
+    val corda = l.corda.coerceIn(0, n - 1)
+    val cd = af.cordas[corda]
+    val acesas = if (l.estado == Estado.TUDO) n else l.afinadas.count { it < n }
+
+    // Festa: faíscas e vibração só quando uma corda acaba de afinar (não ao voltar para a tela)
+    var festaVista by remember { mutableIntStateOf(l.festa) }
+    var festaCorda by remember { mutableIntStateOf(-1) }
+    val faiscas = remember { Animatable(1f) }
+    LaunchedEffect(l.festa) {
+        val f = l.festa
+        if (f == festaVista) return@LaunchedEffect
+        festaVista = f
+        if (f <= 0) return@LaunchedEffect
+        festaCorda = l.corda
+        vibrar(ctx, longo = l.estado == Estado.TUDO)
+        if (!semAnimacao) {
+            faiscas.snapTo(0f)
+            faiscas.animateTo(1f, tween(1500, easing = LinearEasing))
+        }
+    }
 
     val corAlvo = when (l.estado) {
         Estado.OUVINDO -> c.ouvindo
         Estado.GRAVE -> c.grave
         Estado.AGUDO -> c.agudo
-        Estado.AFINADO, Estado.TUDO -> c.afinado
+        Estado.QUASE, Estado.AFINADO, Estado.TUDO -> c.afinado
     }
-    val cor by animateColorAsState(corAlvo, tween(450), label = "cor")
+    val cor by animateColorAsState(corAlvo, if (semAnimacao) snap<Color>() else tween<Color>(400), label = "cor")
+    val todas = acesas >= n
     val (frase, sub) = when (l.estado) {
-        Estado.OUVINDO -> "Toque a corda" to "Estou ouvindo pelo microfone."
-        Estado.GRAVE -> "Aperte um pouco" to "Está grave. Gire a tarraxa devagar."
-        Estado.AGUDO -> "Afrouxe um pouco" to "Passou do ponto. Volte um pouquinho."
-        Estado.AFINADO -> "Afinado!" to "Muito bem. Vamos para a próxima."
+        Estado.OUVINDO -> when {
+            l.tocandoNota >= 0 -> "Ouça a nota" to "Tocando ${af.cordas[l.tocandoNota.coerceIn(0, n - 1)].nome}. Compare com a sua corda."
+            ajustes.automatico -> "Toque a corda" to "Toque uma corda e deixe soar. Estou ouvindo."
+            else -> "Toque a corda" to "Toque a ${cd.numero} corda (${cd.nome}) e deixe soar."
+        }
+        Estado.GRAVE -> "Aperte um pouco" to "A corda ${cd.nome} está grave. Gire a tarraxa devagar."
+        Estado.AGUDO -> "Afrouxe um pouco" to "A corda ${cd.nome} passou do ponto. Volte um pouquinho."
+        Estado.QUASE -> "Quase lá…" to "Segure assim e deixe a corda soar."
+        Estado.AFINADO -> "Afinado!" to when {
+            todas -> "Todas as cordas estão afinadas."
+            ajustes.automatico -> "Muito bem. Agora toque a próxima corda."
+            else -> "Muito bem. Já vou para a próxima corda."
+        }
         Estado.TUDO -> "Tudo afinado!" to "Pronto para tocar. Bom som!"
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 16.dp)) {
             Titulo("Afinar")
             Spacer(Modifier.height(10.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                INSTRUMENTOS.forEachIndexed { i, ins -> Chip(ins.nome, i == instIdx) { instIdx = i; afIdx = 0 } }
+                INSTRUMENTOS.forEachIndexed { i, ins -> Chip(ins.nome, i == instIdx) { vm.escolher(i, 0) } }
             }
             if (inst.afinacoes.size > 1) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    inst.afinacoes.forEachIndexed { i, a -> Chip(a.nome, i == afIdx) { afIdx = i } }
+                    inst.afinacoes.forEachIndexed { i, a -> Chip(a.nome, i == afIdx) { vm.escolher(instIdx, i) } }
                 }
             }
         }
-        if (!permitido) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Para afinar, o Orfeu precisa ouvir o instrumento pelo microfone. Nada é gravado nem enviado.", fontSize = 20.sp, color = c.texto, textAlign = TextAlign.Center)
+
+        Mao(af, inst.emPares, l, corda, cor, semAnimacao, faiscas, festaCorda) { vm.escolherCorda(it) }
+
+        when {
+            !permitido -> CartaoAviso(
+                "Para afinar, o Orfeu precisa ouvir o instrumento pelo microfone. Nada é gravado nem enviado. " +
+                    "Sem o microfone, você ainda pode tocar a nota e afinar de ouvido.",
+            ) {
                 BotaoOuro("Deixar o Orfeu ouvir", Modifier.fillMaxWidth()) { pedir.launch(Manifest.permission.RECORD_AUDIO) }
+                if (negado) BotaoCartao("Abrir os ajustes do celular", Modifier.fillMaxWidth()) { abrirAjustesDoApp(ctx) }
             }
-            return@Column
-        }
-
-        // Mão do instrumento com tarraxas e cordas
-        val inf = rememberInfiniteTransition(label = "inf")
-        val vibra by inf.animateFloat(-2f, 2f, infiniteRepeatable(tween(45, easing = LinearEasing), RepeatMode.Reverse), label = "vibra")
-        val pulso by inf.animateFloat(1f, 1.7f, infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Restart), label = "pulso")
-        val halo by inf.animateFloat(1f, 1.06f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "halo")
-        val brilho by inf.animateFloat(0.25f, 0.7f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "brilho")
-        val n = af.cordas.size
-        val metade = (n + 1) / 2
-        val tocando = l.estado == Estado.GRAVE || l.estado == Estado.AGUDO
-        Box(Modifier.padding(top = 8.dp).width(342.dp).height(210.dp)) {
-            Canvas(Modifier.fillMaxSize()) {
-                val u = size.width / 342f
-                drawCircle(
-                    Brush.radialGradient(listOf(cor.copy(alpha = if (semAnimacao) 0.4f else brilho), Color.Transparent), center = Offset(171 * u, 80 * u), radius = 90 * u),
-                    radius = 90 * u, center = Offset(171 * u, 80 * u),
+            mic == Microfone.FALHOU -> CartaoAviso(
+                "Não consegui usar o microfone. Feche outros apps que estejam usando o microfone (chamada, gravador) e tente de novo.",
+            ) {
+                BotaoOuro("Tentar de novo", Modifier.fillMaxWidth()) { vm.iniciar() }
+            }
+            else -> {
+                Status(l, cor, frase, sub, semAnimacao)
+                Regua(l, cor, semAnimacao)
+                Coroa(af, l, corda, acesas, cor, semAnimacao, faiscas, ouvindo = mic == Microfone.LIGADO)
+                Text(
+                    "$acesas de $n cordas afinadas", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.ouro,
+                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
                 )
-                drawRoundRect(Brush.verticalGradient(listOf(c.madeira1, c.madeira2), startY = 6 * u, endY = 148 * u), Offset(111 * u, 6 * u), Size(120 * u, 142 * u), CornerRadius(36 * u))
-                drawRoundRect(c.ouro.copy(alpha = 0.4f), Offset(111 * u, 6 * u), Size(120 * u, 142 * u), CornerRadius(36 * u), style = Stroke(2 * u))
-                drawRect(c.braco, Offset(125 * u, 146 * u), Size(92 * u, 64 * u))
-                drawRect(Color(0xFFB9A27A), Offset(125 * u, 180 * u), Size(92 * u, 3 * u))
-                drawRoundRect(Color(0xFFF0E6CF), Offset(123 * u, 143 * u), Size(96 * u, 6 * u), CornerRadius(2 * u))
-                // eixos das tarraxas
-                for (i in 0 until n) {
-                    val esq = i < metade
-                    val pos = if (esq) metade - 1 - i else i - metade
-                    val k = if (esq) metade else n - metade
-                    val y = if (k < 2) 78f else 30f + pos * (96f / (k - 1))
-                    val x0 = if (esq) 76f else 231f
-                    drawRoundRect(Color(0xFFC9A85A), Offset(x0 * u, (y - 3) * u), Size(35 * u, 6 * u), CornerRadius(3 * u))
-                }
-                // cordas
-                val esp = 78f / (n - 1)
-                for (i in 0 until n) {
-                    val atual = i == l.corda
-                    val ok = i in l.afinadas || l.estado == Estado.TUDO
-                    val corCorda = if (atual) cor else if (ok) c.ouro else c.corda
-                    val dx = if (atual && tocando && !semAnimacao) vibra * u else 0f
-                    val x = (132f + i * esp - if (inst.emPares) 3f else 0f) * u + dx
-                    val w = (if (atual) 3f else 2f) * u
-                    if (atual) drawLine(cor.copy(alpha = 0.35f), Offset(x, 26 * u), Offset(x, 210 * u), strokeWidth = w * 4)
-                    drawLine(corCorda, Offset(x, 26 * u), Offset(x, 210 * u), strokeWidth = w)
-                    if (inst.emPares) drawLine(corCorda, Offset(x + 5 * u, 26 * u), Offset(x + 5 * u, 210 * u), strokeWidth = 1 * u)
-                }
-            }
-            Text("ORFEU", fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = c.ouro, modifier = Modifier.offset(x = 145.dp, y = 14.dp))
-            for (i in 0 until n) {
-                val esq = i < metade
-                val pos = if (esq) metade - 1 - i else i - metade
-                val k = if (esq) metade else n - metade
-                val y = if (k < 2) 78 else 30 + pos * (96 / (k - 1))
-                val x = if (esq) 50 else 292
-                val atual = i == l.corda
-                val ok = i in l.afinadas || l.estado == Estado.TUDO
-                val corda = af.cordas[i]
-                if (atual && l.estado != Estado.AFINADO && l.estado != Estado.TUDO && !semAnimacao) {
-                    Box(
-                        Modifier.offset(x = (x - 26).dp, y = (y - 26).dp).size(52.dp).scale(pulso)
-                            .border(3.dp, cor.copy(alpha = (1.7f - pulso) / 0.7f), CircleShape),
-                    )
-                }
-                Box(
-                    Modifier.offset(x = (x - 26).dp, y = (y - 26).dp).size(52.dp)
-                        .background(if (atual) cor else if (ok) c.tarraxaOk else c.cartao, CircleShape)
-                        .border(3.dp, if (atual) cor else if (ok) c.ouro else c.linha, CircleShape)
-                        .clickable(role = Role.Button) { vm.escolherCorda(i) }
-                        .semantics { contentDescription = "Corda ${corda.numero}, ${corda.nome}" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(corda.numero, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (atual) c.sobreOuroDe() else c.texto, lineHeight = 12.sp)
-                        Text(corda.nome, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (atual) c.sobreOuroDe() else c.texto, lineHeight = 17.sp)
-                    }
-                }
-                if (ok) {
-                    Box(
-                        Modifier.offset(x = (if (esq) x - 32 else x + 12).dp, y = (y - 26).dp).size(20.dp).background(c.ouro, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("✓", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.sobreOuro) }
-                }
             }
         }
 
-        // Coroa de louros, halo e nota
-        val acesas = if (l.estado == Estado.TUDO) n else l.afinadas.size
-        val faiscas = remember { Animatable(1f) }
-        LaunchedEffect(l.festa) {
-            if (l.festa > 0 && !semAnimacao) { faiscas.snapTo(0f); faiscas.animateTo(1f, tween(1600)) }
-        }
-        val semente = remember(l.festa) { Random(l.festa) }
-        val pontos = remember(l.festa) { List(14) { Triple(0.15f + semente.nextFloat() * 0.7f, semente.nextFloat() * 0.3f, 0.6f + semente.nextFloat() * 0.6f) } }
-        Box(Modifier.padding(top = 4.dp).width(260.dp).height(230.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val u = size.width / 260f
-                val centro = Offset(130 * u, 110 * u)
-                val escala = if (l.estado == Estado.AFINADO || l.estado == Estado.TUDO) halo else 1f
-                drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = 0.45f), Color.Transparent), center = centro, radius = 80 * u * escala), radius = 80 * u * escala, center = centro)
-                for (lado in 0..1) {
-                    for (i in 0 until n) {
-                        val a = if (lado == 0) 100f + i * (115f / (n - 1)) else 80f - i * (115f / (n - 1))
-                        val r = a * PI.toFloat() / 180f
-                        val p = Offset(centro.x + 104 * u * cos(r), centro.y + 104 * u * sin(r))
-                        val acesa = i < acesas
-                        rotate(a + (if (lado == 0) 110f else 70f), p) {
-                            if (acesa) drawOval(c.ouro.copy(alpha = 0.35f), Offset(p.x - 12 * u, p.y - 19 * u), Size(24 * u, 38 * u))
-                            drawOval(if (acesa) c.ouro else c.folhaApagada, Offset(p.x - 8 * u, p.y - 15 * u), Size(16 * u, 30 * u))
-                        }
-                    }
-                }
-                drawCircle(c.barra, radius = 68 * u, center = centro)
-                drawCircle(cor, radius = 68 * u, center = centro, style = Stroke(4 * u))
-                val t = faiscas.value
-                if (t < 1f) {
-                    pontos.forEach { (fx, atraso, vel) ->
-                        val tt = ((t - atraso) / (1 - atraso)).coerceIn(0f, 1f)
-                        if (tt > 0f) {
-                            val y = 150 * u - tt * 150 * u * vel
-                            drawCircle(Color(0xFFF0D78C).copy(alpha = 1 - tt), radius = (4 - 2 * tt) * u, center = Offset(fx * size.width, y))
-                        }
-                    }
-                }
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.offset(y = (-10).dp)) {
-                Text(af.cordas[l.corda.coerceAtMost(n - 1)].nome, fontSize = 50.sp, fontWeight = FontWeight.Bold, color = c.texto, lineHeight = 52.sp)
-                Text("${af.cordas[l.corda.coerceAtMost(n - 1)].numero} corda · ${af.cordas[l.corda.coerceAtMost(n - 1)].letra}", fontSize = 15.sp, color = c.apoio)
-            }
-        }
-
-        // Seta e frase
-        val seta by inf.animateFloat(0f, 8f, infiniteRepeatable(tween(450, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "seta")
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.padding(horizontal = 14.dp).height(44.dp)) {
-            when (l.estado) {
-                Estado.GRAVE -> Text("▲", fontSize = 28.sp, color = cor, modifier = Modifier.offset(y = if (semAnimacao) 0.dp else (-seta).dp))
-                Estado.AGUDO -> Text("▼", fontSize = 28.sp, color = cor, modifier = Modifier.offset(y = if (semAnimacao) 0.dp else seta.dp))
-                Estado.AFINADO, Estado.TUDO -> Text("✓", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = cor)
-                Estado.OUVINDO -> {}
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(frase, fontSize = 29.sp, fontWeight = FontWeight.Bold, color = cor)
-        }
-        Text(sub, fontSize = 18.sp, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 20.dp))
-
-        // Régua
-        val alvoX by animateFloatAsState(l.cents.toFloat().coerceIn(-50f, 50f), tween(if (semAnimacao) 0 else 600), label = "regua")
-        Box(Modifier.padding(top = 14.dp).width(280.dp).height(28.dp)) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawRoundRect(c.linha, Offset(0f, 11.dp.toPx()), Size(size.width, 6.dp.toPx()), CornerRadius(3.dp.toPx()))
-                drawRect(c.ouro, Offset(size.width / 2 - 2.dp.toPx(), 0f), Size(4.dp.toPx(), size.height))
-                if (l.estado != Estado.OUVINDO) {
-                    val x = size.width / 2 + alvoX / 50f * (size.width / 2 - 13.dp.toPx())
-                    drawCircle(cor, radius = 13.dp.toPx(), center = Offset(x, size.height / 2))
-                    drawCircle(c.texto, radius = 13.dp.toPx(), center = Offset(x, size.height / 2), style = Stroke(3.dp.toPx()))
-                }
-            }
-        }
-        Row(Modifier.width(290.dp).padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("grave", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.grave)
-            Text("no ponto", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
-            Text("agudo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.agudo)
-        }
-        Text("$acesas de $n cordas afinadas", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.ouro, modifier = Modifier.padding(top = 10.dp))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BotaoCartao("Ouvir a nota ${af.cordas[l.corda.coerceAtMost(n - 1)].nome}", Modifier.weight(1f)) { vm.tocarNota(l.corda.coerceAtMost(n - 1)) }
-            BotaoCartao("Recomeçar", Modifier.weight(0.7f)) { vm.recomecar() }
+        // um botão por linha: com letra grande, lado a lado as palavras quebravam no meio
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val tocando = l.tocandoNota == corda
+            BotaoCartao(if (tocando) "Tocando a nota ${cd.nome}…" else "Ouvir a nota ${cd.nome}", Modifier.fillMaxWidth()) { vm.tocarNota(corda) }
+            BotaoCartao("Recomeçar a afinação", Modifier.fillMaxWidth()) { vm.recomecar() }
         }
         Text(
             if (ajustes.automatico) "O Orfeu acha a corda sozinho. Para escolher, toque na tarraxa." else "Toque na tarraxa da corda que vai afinar.",
@@ -316,5 +258,509 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Mão do instrumento: cabeça de madeira, tarraxas (botões), cordas que vibram
+
+private const val LARG = 342f
+private const val ALT = 250f
+private const val PESTANA = 180f
+
+private class Geo(val esq: Boolean, val x: Float, val y: Float, val pino: Float)
+
+private fun geo(i: Int, n: Int): Geo {
+    val metade = (n + 1) / 2
+    val esq = i < metade
+    // a corda mais grave fica perto da pestana, como na maioria dos violões 3+3
+    val pos = if (esq) metade - 1 - i else i - metade
+    val k = if (esq) metade else n - metade
+    val y = if (k <= 1) 94f else {
+        val vao = if (k >= 3) 116f else 66f
+        94f - vao / 2 + pos * vao / (k - 1)
+    }
+    return Geo(esq, if (esq) 46f else 296f, y, if (esq) 124f else 218f)
+}
+
+@Composable
+private fun Mao(
+    af: Afinacao,
+    emPares: Boolean,
+    l: Leitura,
+    corda: Int,
+    cor: Color,
+    semAnimacao: Boolean,
+    faiscas: Animatable<Float, AnimationVector1D>,
+    festaCorda: Int,
+    aoEscolher: (Int) -> Unit,
+) {
+    val c = LocalCores.current
+    val n = af.cordas.size
+    val dens = LocalDensity.current
+    val inf = rememberInfiniteTransition(label = "mao")
+    val fase = inf.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(120, easing = LinearEasing)), label = "fase")
+    val brilho = inf.animateFloat(0.28f, 0.62f, infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "brilho")
+    val pulso = inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "pulso")
+    val amp = animateFloatAsState(
+        if (l.soando && !semAnimacao) 1f else 0f,
+        if (semAnimacao) snap<Float>() else tween<Float>(if (l.soando) 120 else 700),
+        label = "amp",
+    )
+    val parado = l.estado == Estado.AFINADO || l.estado == Estado.TUDO
+
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.TopCenter) {
+        val largura = if (maxWidth < 380.dp) maxWidth else 380.dp
+        val k = largura.value / LARG
+        Box(Modifier.width(largura).height((ALT * k).dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val u = size.width / LARG
+                fun o(x: Float, y: Float) = Offset(x * u, y * u)
+                // brilho do estado atrás da cabeça
+                val b = if (semAnimacao) 0.45f else brilho.value
+                drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = b), Color.Transparent), center = o(171f, 94f), radius = 118 * u), radius = 118 * u, center = o(171f, 94f))
+                // cabeça, braço, pestana e primeiro traste
+                drawRoundRect(Brush.verticalGradient(listOf(c.madeira1, c.madeira2), startY = 8 * u, endY = 182 * u), o(111f, 8f), Size(120 * u, 174 * u), CornerRadius(36 * u))
+                drawRoundRect(c.ouro.copy(alpha = 0.45f), o(111f, 8f), Size(120 * u, 174 * u), CornerRadius(36 * u), style = Stroke(2 * u))
+                drawRect(c.braco, o(125f, PESTANA), Size(92 * u, (ALT - PESTANA) * u))
+                drawRect(Color(0xFFB9A27A), o(125f, 218f), Size(92 * u, 3 * u))
+                // halos das tarraxas (atrás dos botões)
+                for (i in 0 until n) {
+                    val g = geo(i, n)
+                    val centro = o(g.x, g.y)
+                    val ok = i in l.afinadas || l.estado == Estado.TUDO
+                    if (i == corda) {
+                        drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = 0.6f), Color.Transparent), center = centro, radius = 50 * u), radius = 50 * u, center = centro)
+                        if (!semAnimacao && !parado) {
+                            val p = pulso.value
+                            drawCircle(cor.copy(alpha = (1 - p) * 0.8f), radius = (29 + 20 * p) * u, center = centro, style = Stroke(3 * u))
+                        }
+                    } else if (ok) {
+                        drawCircle(c.ouro.copy(alpha = 0.25f), radius = 34 * u, center = centro)
+                    }
+                    if (l.tocandoNota == i && !semAnimacao) {
+                        // ondas de som saindo da tarraxa enquanto a nota toca
+                        for (q in 0..1) {
+                            val p = (pulso.value * 2 + q * 0.5f) % 1f
+                            drawCircle(c.ouro.copy(alpha = (1 - p) * 0.7f), radius = (30 + 26 * p) * u, center = centro, style = Stroke(2.5f * u))
+                        }
+                    }
+                }
+                // eixos e pinos
+                for (i in 0 until n) {
+                    val g = geo(i, n)
+                    drawRoundRect(Color(0xFFC9A85A), o(if (g.esq) 72f else 218f, g.y - 3), Size(52 * u, 6 * u), CornerRadius(3 * u))
+                    drawCircle(Color(0xFFE0C47E), radius = 6.5f * u, center = o(g.pino, g.y))
+                    drawCircle(c.madeira2, radius = 2.5f * u, center = o(g.pino, g.y))
+                }
+                drawRoundRect(Color(0xFFF0E6CF), o(123f, PESTANA - 3), Size(96 * u, 6 * u), CornerRadius(2 * u))
+                // cordas: do pino até a pestana e descendo pelo braço
+                val esp = 78f / (n - 1)
+                for (i in 0 until n) {
+                    val g = geo(i, n)
+                    val atual = i == corda
+                    val ok = i in l.afinadas || l.estado == Estado.TUDO
+                    val corC = if (atual) cor else if (ok) c.ouro else c.corda
+                    val xn = 132f + i * esp
+                    // as graves são mais grossas
+                    val grossura = (2.6f - 1.2f * i / (n - 1).coerceAtLeast(1)) * (if (atual) 1.25f else 1f)
+                    val linhas = if (emPares) floatArrayOf(-2.2f, 2.2f) else floatArrayOf(0f)
+                    for (dx in linhas) {
+                        val w = (if (emPares) grossura * 0.75f else grossura) * u
+                        if (atual) drawLine(cor.copy(alpha = 0.3f), o(g.pino, g.y), o(xn + dx, PESTANA), strokeWidth = w * 3)
+                        drawLine(corC, o(g.pino, g.y), o(xn + dx, PESTANA), strokeWidth = w)
+                        val a = if (atual) amp.value else 0f
+                        if (a > 0.01f) {
+                            cordaVibrando(xn + dx, a * 4.5f, fase.value, corC, cor, w, u)
+                        } else {
+                            if (atual) drawLine(cor.copy(alpha = 0.3f), o(xn + dx, PESTANA), o(xn + dx, ALT), strokeWidth = w * 3)
+                            drawLine(corC, o(xn + dx, PESTANA), o(xn + dx, ALT), strokeWidth = w)
+                        }
+                    }
+                }
+            }
+            Text(
+                "ORFEU", fontFamily = Cinzel, fontWeight = FontWeight.Bold, color = c.ouro,
+                fontSize = with(dens) { (13 * k).dp.toSp() }, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().offset(y = (20 * k).dp).clearAndSetSemantics { },
+            )
+            for (i in 0 until n) {
+                val g = geo(i, n)
+                val atual = i == corda
+                val ok = i in l.afinadas || l.estado == Estado.TUDO
+                val cd = af.cordas[i]
+                val tam = 56 * k
+                val fundo = if (atual) cor else if (ok) c.tarraxaOk else c.cartao
+                val tinta = if (atual) c.sobreEstado() else c.texto
+                Box(
+                    Modifier.offset(x = ((g.x - 28) * k).dp, y = ((g.y - 28) * k).dp).size(tam.dp)
+                        .background(fundo, CircleShape)
+                        .border(3.dp, if (atual) cor else if (ok) c.ouro else c.linha, CircleShape)
+                        .clickable(role = Role.Button, onClickLabel = "afinar esta corda") { aoEscolher(i) }
+                        .semantics {
+                            contentDescription = "${cd.numero} corda, ${cd.nome}"
+                            stateDescription = when {
+                                ok && atual -> "afinada, escolhida"
+                                ok -> "afinada"
+                                atual -> "escolhida"
+                                else -> "falta afinar"
+                            }
+                            selected = atual
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clearAndSetSemantics { }) {
+                        Text(cd.numero, fontSize = with(dens) { (12 * k).dp.toSp() }, fontWeight = FontWeight.Bold, color = tinta, lineHeight = with(dens) { (13 * k).dp.toSp() })
+                        Text(cd.nome, fontSize = with(dens) { ((if (cd.nome.length > 3) 15 else 17) * k).dp.toSp() }, fontWeight = FontWeight.Bold, color = tinta, lineHeight = with(dens) { (18 * k).dp.toSp() })
+                    }
+                }
+            }
+            // selos de "afinada" e faíscas por cima das tarraxas
+            Canvas(Modifier.fillMaxSize()) {
+                val u = size.width / LARG
+                for (i in 0 until n) {
+                    val ok = i in l.afinadas || l.estado == Estado.TUDO
+                    if (!ok) continue
+                    val g = geo(i, n)
+                    val centro = Offset((g.x + if (g.esq) -22f else 22f) * u, (g.y - 22f) * u)
+                    drawCircle(c.ouro, radius = 10 * u, center = centro)
+                    visto(centro, 10 * u, c.sobreOuro)
+                }
+                val t = faiscas.value
+                if (t < 1f && festaCorda in 0 until n) {
+                    val g = geo(festaCorda, n)
+                    explosao(Offset(g.x * u, g.y * u), t, l.festa, 16, 28 * u, 46 * u, u)
+                }
+            }
+        }
+    }
+}
+
+/** Corda vibrando abaixo da pestana: um rastro (envelope) e a corda em si, em onda parada. */
+private fun DrawScope.cordaVibrando(x: Float, amplitude: Float, fase: Float, corCorda: Color, corEstado: Color, w: Float, u: Float) {
+    val passos = 16
+    val envelope = Path()
+    for (s in 0..passos) {
+        val y = PESTANA + (ALT - PESTANA) * s / passos
+        val d = amplitude * sin((PI / 2 * s / passos).toFloat())
+        if (s == 0) envelope.moveTo((x - d) * u, y * u) else envelope.lineTo((x - d) * u, y * u)
+    }
+    for (s in passos downTo 0) {
+        val y = PESTANA + (ALT - PESTANA) * s / passos
+        val d = amplitude * sin((PI / 2 * s / passos).toFloat())
+        envelope.lineTo((x + d) * u, y * u)
+    }
+    envelope.close()
+    drawPath(envelope, corEstado.copy(alpha = 0.25f))
+    val corda = Path()
+    val agora = cos(fase)
+    for (s in 0..passos) {
+        val y = PESTANA + (ALT - PESTANA) * s / passos
+        val d = amplitude * sin((PI / 2 * s / passos).toFloat()) * agora
+        if (s == 0) corda.moveTo((x + d) * u, y * u) else corda.lineTo((x + d) * u, y * u)
+    }
+    drawPath(corda, corCorda, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+/** Sinal de visto desenhado (não depende da fonte ter o caractere). */
+private fun DrawScope.visto(centro: Offset, r: Float, cor: Color, grossura: Float = r * 0.28f) {
+    val p = Path().apply {
+        moveTo(centro.x - r * 0.45f, centro.y + r * 0.02f)
+        lineTo(centro.x - r * 0.1f, centro.y + r * 0.38f)
+        lineTo(centro.x + r * 0.5f, centro.y - r * 0.35f)
+    }
+    drawPath(p, cor, style = Stroke(grossura, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+/** Faíscas douradas saindo de um ponto, com um pouco de gravidade. t vai de 0 a 1. */
+private fun DrawScope.explosao(centro: Offset, t: Float, semente: Int, quantas: Int, inicio: Float, alcance: Float, u: Float) {
+    val r = Random(semente * 31 + quantas)
+    // anel que se abre
+    if (t < 0.5f) {
+        val tt = t / 0.5f
+        drawCircle(FAISCA.copy(alpha = (1 - tt) * 0.8f), radius = inicio + alcance * 0.6f * tt, center = centro, style = Stroke(3 * u * (1 - tt) + u))
+    }
+    repeat(quantas) {
+        val ang = r.nextFloat() * 2 * PI.toFloat()
+        val vel = 0.55f + r.nextFloat() * 0.6f
+        val atraso = r.nextFloat() * 0.18f
+        val tam = 2.5f + r.nextFloat() * 3.5f
+        val tt = ((t - atraso) / (1 - atraso)).coerceIn(0f, 1f)
+        if (tt <= 0f || tt >= 1f) return@repeat
+        val sai = 1 - (1 - tt) * (1 - tt)
+        val p = Offset(
+            centro.x + cos(ang) * (inicio + alcance * vel * sai),
+            centro.y + sin(ang) * (inicio + alcance * vel * sai) + 30 * u * tt * tt,
+        )
+        val alfa = (1 - tt).coerceIn(0f, 1f)
+        estrela(p, tam * u * (1 - 0.4f * tt), FAISCA.copy(alpha = alfa))
+    }
+}
+
+/** Estrelinha de quatro pontas. */
+private fun DrawScope.estrela(p: Offset, r: Float, cor: Color) {
+    val e = Path().apply {
+        moveTo(p.x, p.y - r * 1.6f)
+        lineTo(p.x + r * 0.35f, p.y - r * 0.35f)
+        lineTo(p.x + r * 1.6f, p.y)
+        lineTo(p.x + r * 0.35f, p.y + r * 0.35f)
+        lineTo(p.x, p.y + r * 1.6f)
+        lineTo(p.x - r * 0.35f, p.y + r * 0.35f)
+        lineTo(p.x - r * 1.6f, p.y)
+        lineTo(p.x - r * 0.35f, p.y - r * 0.35f)
+        close()
+    }
+    drawPath(e, cor)
+    drawCircle(cor.copy(alpha = cor.alpha * 0.35f), radius = r * 1.2f, center = p)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Seta e frase
+
+@Composable
+private fun Status(l: Leitura, cor: Color, frase: String, sub: String, semAnimacao: Boolean) {
+    val c = LocalCores.current
+    val inf = rememberInfiniteTransition(label = "status")
+    val balanco = inf.animateFloat(0f, 1f, infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "seta")
+    // a frase dá um pulinho quando muda de estado
+    val pulo = remember { Animatable(1f) }
+    LaunchedEffect(l.estado) {
+        if (!semAnimacao) {
+            pulo.snapTo(1.1f)
+            pulo.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow))
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.heightIn(min = 52.dp).graphicsLayer { scaleX = pulo.value; scaleY = pulo.value },
+        ) {
+            val desenho = l.estado
+            if (desenho != Estado.OUVINDO && desenho != Estado.QUASE) {
+                Canvas(
+                    Modifier.size(34.dp).graphicsLayer {
+                        if (!semAnimacao) {
+                            val d = balanco.value * 7.dp.toPx()
+                            translationY = when (desenho) { Estado.GRAVE -> -d; Estado.AGUDO -> d; else -> 0f }
+                        }
+                    },
+                ) {
+                    val w = size.width
+                    when (desenho) {
+                        Estado.GRAVE -> drawPath(Path().apply { moveTo(w / 2, w * 0.12f); lineTo(w * 0.92f, w * 0.82f); lineTo(w * 0.08f, w * 0.82f); close() }, cor)
+                        Estado.AGUDO -> drawPath(Path().apply { moveTo(w / 2, w * 0.88f); lineTo(w * 0.92f, w * 0.18f); lineTo(w * 0.08f, w * 0.18f); close() }, cor)
+                        else -> {
+                            drawCircle(cor, radius = w / 2)
+                            visto(Offset(w / 2, w / 2), w * 0.42f, c.sobreEstado(), w * 0.12f)
+                        }
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(frase, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = cor, textAlign = TextAlign.Center, lineHeight = 34.sp, modifier = Modifier.weight(1f, fill = false))
+        }
+        Text(sub, fontSize = 18.sp, color = c.apoio, textAlign = TextAlign.Center, lineHeight = 24.sp)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Régua com marcador
+
+@Composable
+private fun Regua(l: Leitura, cor: Color, semAnimacao: Boolean) {
+    val c = LocalCores.current
+    val ativo = l.estado != Estado.OUVINDO
+    val alvo = l.cents.toFloat().coerceIn(-50f, 50f)
+    val pos = animateFloatAsState(
+        if (ativo) alvo else 0f,
+        if (semAnimacao) snap<Float>() else spring<Float>(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow),
+        label = "regua",
+    )
+    val vis = animateFloatAsState(if (ativo) 1f else 0f, if (semAnimacao) snap<Float>() else tween<Float>(300), label = "marcador")
+    val descricao = when (l.estado) {
+        Estado.OUVINDO -> "Ponteiro parado, esperando o som"
+        Estado.GRAVE -> if (alvo < -25) "Ponteiro bem para o lado grave" else "Ponteiro um pouco para o lado grave"
+        Estado.AGUDO -> if (alvo > 25) "Ponteiro bem para o lado agudo" else "Ponteiro um pouco para o lado agudo"
+        else -> "Ponteiro no ponto"
+    }
+    Column(
+        Modifier.widthIn(max = 340.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).clearAndSetSemantics { contentDescription = descricao },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(34.dp)) {
+            val meio = size.width / 2
+            val cy = size.height / 2
+            val raio = 14.dp.toPx()
+            val util = meio - raio
+            // trilho: azul no grave, verde no ponto, laranja no agudo
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(c.grave.copy(alpha = 0.55f), c.linha, c.linha, c.agudo.copy(alpha = 0.55f))),
+                Offset(0f, cy - 4.dp.toPx()), Size(size.width, 8.dp.toPx()), CornerRadius(4.dp.toPx()),
+            )
+            val zona = util * 5f / 50f
+            drawRoundRect(c.afinado.copy(alpha = 0.55f), Offset(meio - zona, cy - 6.dp.toPx()), Size(zona * 2, 12.dp.toPx()), CornerRadius(6.dp.toPx()))
+            for (k in -4..4) {
+                if (k == 0) continue
+                val x = meio + util * k / 5f
+                drawLine(c.apoio.copy(alpha = 0.6f), Offset(x, cy - 9.dp.toPx()), Offset(x, cy + 9.dp.toPx()), strokeWidth = 1.5.dp.toPx())
+            }
+            drawRect(c.ouro, Offset(meio - 2.dp.toPx(), 0f), Size(4.dp.toPx(), size.height))
+            val a = vis.value
+            if (a > 0.01f) {
+                val x = meio + pos.value / 50f * util
+                val centro = Offset(x, cy)
+                drawCircle(cor.copy(alpha = 0.3f * a), radius = raio * 1.5f, center = centro)
+                drawCircle(cor.copy(alpha = a), radius = raio, center = centro)
+                drawCircle(c.texto.copy(alpha = a), radius = raio, center = centro, style = Stroke(3.dp.toPx()))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("grave", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.grave)
+            Text("no ponto", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
+            Text("agudo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.agudo)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Coroa de louros com a nota no meio
+
+@Composable
+private fun Coroa(
+    af: Afinacao,
+    l: Leitura,
+    corda: Int,
+    acesas: Int,
+    cor: Color,
+    semAnimacao: Boolean,
+    faiscas: Animatable<Float, AnimationVector1D>,
+    ouvindo: Boolean,
+) {
+    val c = LocalCores.current
+    val dens = LocalDensity.current
+    val n = af.cordas.size
+    val cd = af.cordas[corda]
+    val inf = rememberInfiniteTransition(label = "coroa")
+    val respira = inf.animateFloat(1f, 1.08f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "respira")
+    val onda = inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "onda")
+    val giro = inf.animateFloat(0f, 360f, infiniteRepeatable(tween(14000, easing = LinearEasing)), label = "giro")
+    val folhas = animateFloatAsState(acesas.toFloat(), if (semAnimacao) snap<Float>() else tween<Float>(700, easing = FastOutSlowInEasing), label = "folhas")
+    val estado = l.estado
+    val festa = l.festa
+    Box(
+        Modifier.padding(top = 2.dp).size(width = 270.dp, height = 220.dp)
+            .clearAndSetSemantics { contentDescription = "Nota ${cd.nome}, ${cd.numero} corda. $acesas de $n cordas afinadas." },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val u = size.width / 270f
+            val centro = Offset(135 * u, 106 * u)
+            val noPonto = estado == Estado.AFINADO || estado == Estado.TUDO
+            // raios dourados girando quando está tudo afinado
+            if (estado == Estado.TUDO) {
+                rotate(if (semAnimacao) 0f else giro.value, centro) {
+                    for (k in 0 until 12) {
+                        val a = (k * 30f) * PI.toFloat() / 180f
+                        val p1 = Offset(centro.x + cos(a) * 70 * u, centro.y + sin(a) * 70 * u)
+                        val p2 = Offset(centro.x + cos(a) * 128 * u, centro.y + sin(a) * 128 * u)
+                        drawLine(Brush.linearGradient(listOf(c.ouro.copy(alpha = 0.55f), Color.Transparent), p1, p2), p1, p2, strokeWidth = 7 * u, cap = StrokeCap.Round)
+                    }
+                }
+            }
+            // halo da cor do estado
+            val esc = if (noPonto && !semAnimacao) respira.value else 1f
+            val forca = when (estado) { Estado.OUVINDO -> 0.25f; Estado.QUASE -> 0.4f; else -> 0.5f }
+            drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = forca), Color.Transparent), center = centro, radius = 92 * u * esc), radius = 92 * u * esc, center = centro)
+            // ondas de "estou ouvindo"
+            if (estado == Estado.OUVINDO && ouvindo && !semAnimacao) {
+                for (q in 0..1) {
+                    val p = (onda.value + q * 0.5f) % 1f
+                    drawCircle(c.ouvindo.copy(alpha = (1 - p) * 0.5f), radius = (68 + 30 * p) * u, center = centro, style = Stroke(2 * u))
+                }
+            }
+            // ramos
+            val arco = Size(208 * u, 208 * u)
+            val canto = Offset(centro.x - 104 * u, centro.y - 104 * u)
+            drawArc(c.ouro.copy(alpha = 0.5f), 98f, 122f, false, canto, arco, style = Stroke(2.2f * u, cap = StrokeCap.Round))
+            drawArc(c.ouro.copy(alpha = 0.5f), 82f, -122f, false, canto, arco, style = Stroke(2.2f * u, cap = StrokeCap.Round))
+            // folhas: uma de cada lado por corda, acendem de baixo para cima
+            val acesasAgora = folhas.value
+            for (lado in 0..1) {
+                for (i in 0 until n) {
+                    val passo = if (n > 1) 115f / (n - 1) else 0f
+                    val ang = if (lado == 0) 102f + i * passo else 78f - i * passo
+                    val r = ang * PI.toFloat() / 180f
+                    val p = Offset(centro.x + 104 * u * cos(r), centro.y + 104 * u * sin(r))
+                    // quanto desta folha está acesa (a nova acende aos poucos e cresce)
+                    val luz = (acesasAgora - i).coerceIn(0f, 1f)
+                    val cresce = 1f + 0.35f * sin((luz * PI).toFloat())
+                    rotate(ang + (if (lado == 0) 112f else 68f), p) {
+                        val fw = 9 * u * cresce
+                        val fh = 17 * u * cresce
+                        if (luz > 0f) drawOval(c.ouro.copy(alpha = 0.35f * luz), Offset(p.x - fw * 1.5f, p.y - fh * 1.3f), Size(fw * 3f, fh * 2.6f))
+                        drawOval(lerp(c.folhaApagada, c.ouro, luz), Offset(p.x - fw, p.y - fh), Size(fw * 2, fh * 2))
+                        drawLine(lerp(c.linha, c.madeira2, luz).copy(alpha = 0.7f), Offset(p.x, p.y - fh * 0.8f), Offset(p.x, p.y + fh * 0.8f), strokeWidth = 1.2f * u)
+                    }
+                }
+            }
+            drawCircle(c.ouro, radius = 4.5f * u, center = Offset(centro.x, centro.y + 104 * u))
+            // medalhão
+            drawCircle(c.barra, radius = 68 * u, center = centro)
+            drawCircle(c.ouro.copy(alpha = 0.5f), radius = 61 * u, center = centro, style = Stroke(1.2f * u))
+            drawCircle(cor, radius = 68 * u, center = centro, style = Stroke(4.5f * u))
+            // faíscas da festa
+            val t = faiscas.value
+            if (t < 1f) explosao(centro, t, festa, if (estado == Estado.TUDO) 34 else 20, 70 * u, if (estado == Estado.TUDO) 70 * u else 48 * u, u)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.offset(y = (-6).dp)) {
+            Text(
+                cd.nome, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center,
+                fontSize = with(dens) { (if (cd.nome.length > 3) 40 else 48).dp.toSp() }, lineHeight = with(dens) { 52.dp.toSp() },
+            )
+            Text(
+                "${cd.numero} corda · ${cd.letra}", color = c.apoio, textAlign = TextAlign.Center,
+                fontSize = with(dens) { 15.dp.toSp() }, lineHeight = with(dens) { 18.dp.toSp() },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun CartaoAviso(texto: String, botoes: @Composable () -> Unit) {
+    val c = LocalCores.current
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)
+            .background(c.cartao, RoundedCornerShape(20.dp)).border(1.dp, c.linha, RoundedCornerShape(20.dp))
+            .padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(texto, fontSize = 19.sp, lineHeight = 26.sp, color = c.texto, textAlign = TextAlign.Center)
+        botoes()
+    }
+}
+
+private fun abrirAjustesDoApp(ctx: Context) {
+    val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try { ctx.startActivity(i) } catch (_: Exception) { }
+}
+
+/** Vibração curta ao afinar uma corda; duas batidas quando termina tudo. */
+private fun vibrar(ctx: Context, longo: Boolean) {
+    val v: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+        ctx.getSystemService(VibratorManager::class.java)?.defaultVibrator
+    } else {
+        ctx.getSystemService(Vibrator::class.java)
+    }
+    if (v == null || !v.hasVibrator()) return
+    try {
+        if (longo) v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 120, 90, 220), -1))
+        else v.vibrate(VibrationEffect.createOneShot(140, VibrationEffect.DEFAULT_AMPLITUDE))
+    } catch (_: Exception) { }
+}
+
 /** Texto sobre a cor do estado: escuro no tema escuro, branco no claro. */
-private fun app.orfeu.ui.theme.Cores.sobreOuroDe(): Color = if (claro) Color.White else Color(0xFF0F172E)
+private fun Cores.sobreEstado(): Color = if (claro) Color.White else Color(0xFF0F172E)

@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.speech.RecognizerIntent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -24,14 +25,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -47,12 +52,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,8 +83,11 @@ import app.orfeu.ui.components.LinhaInterruptor
 import app.orfeu.ui.components.Louro
 import app.orfeu.ui.components.Titulo
 import app.orfeu.ui.components.Voltar
+import app.orfeu.ui.theme.AtkinsonMono
 import app.orfeu.ui.theme.Cinzel
 import app.orfeu.ui.theme.LocalCores
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -88,12 +102,20 @@ class Rotas(
     val voltar: () -> Unit,
 )
 
+/** "1 música" / "3 músicas". */
+private fun quantos(n: Int, um: String, varios: String) = if (n == 1) "1 $um" else "$n $varios"
+
+/** Abre uma música salva do jeito certo (PDF no leitor de PDF, o resto na tela da cifra). */
+private fun abrirMusica(r: Rotas, m: Musica) {
+    if (m.fonte == "pdf") r.abrirPdf(m) else r.abrirCifra(m.url.ifEmpty { null }, m.id)
+}
+
 @Composable
 fun lancadorVoz(aoOuvir: (String) -> Unit): () -> Unit {
     val ctx = LocalContext.current
     val l = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) {
-            r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(aoOuvir)
+            r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let(aoOuvir)
         }
     }
     return {
@@ -101,8 +123,10 @@ fun lancadorVoz(aoOuvir: (String) -> Unit): () -> Unit {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
             .putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale o nome da música")
-        try { l.launch(i) } catch (_: ActivityNotFoundException) {
-            android.widget.Toast.makeText(ctx, "Este celular não tem reconhecimento de voz.", android.widget.Toast.LENGTH_LONG).show()
+        try {
+            l.launch(i)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(ctx, "Este celular não tem reconhecimento de voz.", Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -113,40 +137,62 @@ fun lancadorPdf(aoEscolher: (Musica) -> Unit): () -> Unit {
     val escopo = rememberCoroutineScope()
     val l = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
+            // Permissão que vale depois de fechar o app: assim o PDF salvo abre de novo amanhã.
             runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            val nome = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
-                if (cur.moveToFirst()) cur.getString(0) else null
-            } ?: "Cifra em PDF"
-            val m = Repertorio.acharPorUrl(uri.toString()) ?: Musica(titulo = nome.removeSuffix(".pdf"), artista = "PDF", fonte = "pdf", url = uri.toString())
+            val nome = runCatching {
+                ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+                    if (cur.moveToFirst()) cur.getString(0) else null
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Cifra em PDF"
+            val titulo = nome.replace(Regex("\\.pdf$", RegexOption.IGNORE_CASE), "").ifBlank { "Cifra em PDF" }
+            val m = Repertorio.acharPorUrl(uri.toString()) ?: Musica(titulo = titulo, artista = "PDF", fonte = "pdf", url = uri.toString())
             escopo.launch { Repertorio.salvar(m) }
             aoEscolher(m)
         }
     }
-    return { l.launch(arrayOf("application/pdf")) }
+    return {
+        try {
+            l.launch(arrayOf("application/pdf"))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(ctx, "Este celular não tem um app para escolher arquivos.", Toast.LENGTH_LONG).show()
+        }
+    }
 }
 
 @Composable
 fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, aoFalar: () -> Unit) {
     val c = LocalCores.current
+    val foco = LocalFocusManager.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = valor, onValueChange = aoMudar, modifier = Modifier.weight(1f).heightIn(min = 62.dp),
             placeholder = { Text("Música ou cantor", fontSize = 19.sp, color = c.apoio) },
             leadingIcon = { Icon(Icones.Lupa, contentDescription = null, tint = c.ouro) },
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 19.sp, color = c.texto),
+            trailingIcon = if (valor.isNotEmpty()) {
+                {
+                    IconButton(onClick = { aoMudar("") }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Apagar o que foi escrito", tint = c.apoio)
+                    }
+                }
+            } else {
+                null
+            },
+            textStyle = TextStyle(fontSize = 19.sp, color = c.texto),
             singleLine = true, shape = RoundedCornerShape(18.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { aoBuscar() }),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, capitalization = KeyboardCapitalization.Sentences),
+            keyboardActions = KeyboardActions(onSearch = { foco.clearFocus(); aoBuscar() }),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = c.ouro, unfocusedBorderColor = c.ouro, focusedContainerColor = c.cartao, unfocusedContainerColor = c.cartao, cursorColor = c.ouro,
+                focusedBorderColor = c.ouro, unfocusedBorderColor = c.ouro, focusedContainerColor = c.cartao, unfocusedContainerColor = c.cartao,
+                cursorColor = c.ouro, focusedTextColor = c.texto, unfocusedTextColor = c.texto,
             ),
         )
         Column(
-            Modifier.size(62.dp).background(c.ouro, RoundedCornerShape(18.dp)).clickable(role = Role.Button, onClick = aoFalar),
+            Modifier.size(62.dp).clip(RoundedCornerShape(18.dp)).background(c.ouro)
+                .clickable(role = Role.Button, onClickLabel = "Falar o nome da música") { foco.clearFocus(); aoFalar() },
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
             Icon(Icones.Microfone, contentDescription = null, tint = c.sobreOuro)
-            Text("Falar", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.sobreOuro)
+            Text("Falar", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.sobreOuro, maxLines = 1)
         }
     }
 }
@@ -167,19 +213,19 @@ fun InicioTela(r: Rotas) {
             Text("ORFEU", fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 26.sp, color = c.ouro)
             Spacer(Modifier.weight(1f))
             Column(
-                Modifier.background(c.cartao, RoundedCornerShape(14.dp)).border(1.dp, c.linha, RoundedCornerShape(14.dp))
+                Modifier.widthIn(min = 64.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(c.cartao).border(1.dp, c.linha, RoundedCornerShape(14.dp))
                     .clickable(role = Role.Button, onClick = r.ajustes).padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 Icon(Icones.Engrenagem, contentDescription = null, tint = c.ouro)
-                Text("Ajustes", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.texto)
+                Text("Ajustes", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.texto, maxLines = 1)
             }
         }
         Column {
             Text(saudacao, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = c.texto)
             Text("O que vamos tocar hoje?", fontSize = 20.sp, color = c.apoio)
         }
-        CampoBusca(q, { q = it }, { if (q.isNotBlank()) r.buscar(q) }, falar)
+        CampoBusca(q, { q = it }, { if (q.isNotBlank()) r.buscar(q.trim()) }, falar)
         CartaoAcao(Icones.Afinar, "Afinar o instrumento", "Violão, viola ou cavaquinho", r.afinar)
         CartaoAcao(Icones.Pdf, "Abrir cifra em PDF", "Arquivos do celular", pdf)
         CartaoAcao(Icones.Tocar, "Ouvir no YouTube", "Para tocar junto", { r.ouvir("") })
@@ -192,8 +238,12 @@ fun InicioTela(r: Rotas) {
                 Text("TOCOU POR ÚLTIMO", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
                 Text(u.titulo, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = c.texto, textAlign = TextAlign.Center)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(listOf(u.artista, if (u.tom.isNotEmpty()) "Tom ${u.tom}" else "").filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 17.sp, color = c.apoio, modifier = Modifier.weight(1f))
-                    BotaoOuro("Abrir", altura = 48.dp, fonte = 17) { if (u.fonte == "pdf") r.abrirPdf(u) else r.abrirCifra(u.url.ifEmpty { null }, if (u.url.isEmpty()) u.id else null) }
+                    Text(
+                        listOf(u.artista, if (u.tom.isNotEmpty()) "Tom ${u.tom}" else "").filter { it.isNotEmpty() }.joinToString(" · "),
+                        fontSize = 17.sp, color = c.apoio, modifier = Modifier.weight(1f),
+                    )
+                    // Passa o id junto: assim abre a cópia guardada no celular, mesmo sem internet.
+                    BotaoOuro("Abrir", altura = 48.dp, fonte = 17) { abrirMusica(r, u) }
                 }
             }
         }
@@ -205,26 +255,42 @@ fun BuscaTela(inicial: String, r: Rotas) {
     val c = LocalCores.current
     var q by rememberSaveable { mutableStateOf(inicial) }
     var aba by rememberSaveable { mutableStateOf(0) }
+    var feita by rememberSaveable { mutableStateOf("") }
     var resultados by remember { mutableStateOf<List<Resultado>?>(null) }
     var buscando by remember { mutableStateOf(false) }
     var erro by remember { mutableStateOf<String?>(null) }
-    var colar by remember { mutableStateOf(false) }
+    var colar by rememberSaveable { mutableStateOf(false) }
+    var tarefa by remember { mutableStateOf<Job?>(null) }
     val escopo = rememberCoroutineScope()
     val salvas by Repertorio.lista.collectAsState()
     val pdf = lancadorPdf(r.abrirPdf)
     fun buscar() {
-        if (q.isBlank()) return
+        val termo = q.trim()
+        if (termo.isEmpty()) return
+        feita = termo
         buscando = true; erro = null; aba = 0
-        escopo.launch {
-            val res = runCatching { CifraClub.buscar(q) }
+        tarefa?.cancel()
+        tarefa = escopo.launch {
+            val res = runCatching { CifraClub.buscar(termo) }
+            // Uma busca nova cancelou esta: não mexe no que a nova vai mostrar.
+            if (!isActive) return@launch
             buscando = false
             resultados = res.getOrNull()
-            if (res.isFailure) erro = "Não consegui buscar agora. Confira a internet ou cole o link da cifra do Cifra Club."
-            else if (resultados.isNullOrEmpty()) erro = "Não achei. Tente \"nome da música - cantor\" ou cole o link da cifra."
+            erro = when {
+                res.isFailure -> "Não consegui buscar agora. Confira a internet ou cole o link da cifra do Cifra Club."
+                resultados.isNullOrEmpty() -> "Não achei. Tente \"nome da música - cantor\" ou cole o link da cifra."
+                else -> null
+            }
         }
     }
     val falar = lancadorVoz { q = it; buscar() }
-    LaunchedEffect(inicial) { if (inicial.isNotBlank() && resultados == null) buscar() }
+    // Veio uma busca nova da tela de Início (ou o app voltou depois de fechado): busca de novo.
+    LaunchedEffect(inicial) {
+        if (inicial.isNotBlank() && (inicial != feita || resultados == null)) {
+            q = inicial
+            buscar()
+        }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Titulo("Cifras")
@@ -234,22 +300,34 @@ fun BuscaTela(inicial: String, r: Rotas) {
             Chip("Salvas (${salvas.size})", aba == 1) { aba = 1 }
         }
         if (aba == 0) {
+            val lista = resultados
+            val msg = erro
             when {
                 buscando -> Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(color = c.ouro, modifier = Modifier.size(28.dp)); Spacer(Modifier.width(12.dp))
                     Text("Procurando…", fontSize = 19.sp, color = c.apoio)
                 }
-                erro != null -> Text(erro!!, fontSize = 19.sp, color = c.texto)
-                resultados != null -> {
-                    Text("${resultados!!.size} cifras encontradas", fontSize = 18.sp, color = c.apoio)
-                    resultados!!.forEach { res -> ItemMusica(res.titulo, res.artista, "Cifra Club") { r.abrirCifra(res.url, null) } }
+                msg != null -> Text(msg, fontSize = 19.sp, color = c.texto)
+                lista != null -> {
+                    Text("${quantos(lista.size, "cifra encontrada", "cifras encontradas")} no Cifra Club", fontSize = 18.sp, color = c.apoio)
+                    lista.forEach { res ->
+                        val guardada = Repertorio.acharPorUrl(res.url)
+                        ItemMusica(res.titulo, res.artista, if (guardada != null) "Cifra Club · salva" else "Cifra Club") {
+                            r.abrirCifra(res.url, guardada?.id)
+                        }
+                    }
                 }
                 else -> Text("Escreva ou fale o nome da música. Você também pode colar o link de uma cifra do Cifra Club.", fontSize = 18.sp, color = c.apoio)
             }
         } else {
-            val filtradas = salvas.filter { q.isBlank() || it.titulo.contains(q, true) || it.artista.contains(q, true) }
-            if (filtradas.isEmpty()) Text("Nenhuma música salva ainda.", fontSize = 18.sp, color = c.apoio)
-            filtradas.forEach { m -> ItemMusica(m.titulo, m.artista, if (m.fonte == "pdf") "PDF" else "Salva") { if (m.fonte == "pdf") r.abrirPdf(m) else r.abrirCifra(m.url.ifEmpty { null }, m.id) } }
+            val filtradas = salvas.filter { q.isBlank() || it.titulo.contains(q.trim(), true) || it.artista.contains(q.trim(), true) }
+            when {
+                salvas.isEmpty() -> Text("Nenhuma música salva ainda.", fontSize = 18.sp, color = c.apoio)
+                filtradas.isEmpty() -> Text("Nenhuma música salva com \"${q.trim()}\".", fontSize = 18.sp, color = c.apoio)
+            }
+            filtradas.forEach { m ->
+                ItemMusica(m.titulo, m.artista, when (m.fonte) { "pdf" -> "PDF"; "texto" -> "Colada"; else -> "Salva" }) { abrirMusica(r, m) }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BotaoCartao("Abrir um PDF", Modifier.weight(1f), fonte = 17, onClick = pdf)
@@ -263,12 +341,12 @@ fun BuscaTela(inicial: String, r: Rotas) {
 fun ItemMusica(titulo: String, artista: String, info: String, onClick: () -> Unit) {
     val c = LocalCores.current
     Row(
-        Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(20.dp)).border(1.dp, c.linha, RoundedCornerShape(20.dp))
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.cartao).border(1.dp, c.linha, RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button, onClickLabel = "Abrir", onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(46.dp).background(c.ouro.copy(alpha = 0.15f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Icon(Icones.Nota, contentDescription = null, tint = c.ouro)
+            Icon(if (info == "PDF") Icones.Pdf else Icones.Nota, contentDescription = null, tint = c.ouro)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -276,6 +354,7 @@ fun ItemMusica(titulo: String, artista: String, info: String, onClick: () -> Uni
             if (artista.isNotEmpty()) Text(artista, fontSize = 17.sp, color = c.apoio)
             Text(info, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
         }
+        Spacer(Modifier.width(8.dp))
         Text("Abrir", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.ouro)
     }
 }
@@ -283,20 +362,38 @@ fun ItemMusica(titulo: String, artista: String, info: String, onClick: () -> Uni
 @Composable
 fun ColarCifra(aoFechar: () -> Unit, aoSalvar: (Musica) -> Unit) {
     val c = LocalCores.current
-    var titulo by remember { mutableStateOf("") }
-    var texto by remember { mutableStateOf("") }
+    var titulo by rememberSaveable { mutableStateOf("") }
+    var texto by rememberSaveable { mutableStateOf("") }
+    val cores = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = c.ouro, unfocusedBorderColor = c.linha, focusedLabelColor = c.ouro, unfocusedLabelColor = c.apoio,
+        cursorColor = c.ouro, focusedTextColor = c.texto, unfocusedTextColor = c.texto,
+    )
     AlertDialog(
         onDismissRequest = aoFechar,
         title = { Text("Colar uma cifra", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(titulo, { titulo = it }, label = { Text("Nome da música") }, singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 18.sp, color = c.texto))
-                OutlinedTextField(texto, { texto = it }, label = { Text("Cifra (acordes em cima da letra)") }, modifier = Modifier.height(220.dp), textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = c.texto))
+                OutlinedTextField(
+                    titulo, { titulo = it }, label = { Text("Nome da música") }, singleLine = true,
+                    textStyle = TextStyle(fontSize = 18.sp, color = c.texto), colors = cores,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, capitalization = KeyboardCapitalization.Sentences),
+                )
+                OutlinedTextField(
+                    texto, { texto = it }, label = { Text("Cifra (acordes em cima da letra)") }, modifier = Modifier.height(220.dp),
+                    textStyle = TextStyle(fontSize = 16.sp, fontFamily = AtkinsonMono, color = c.texto), colors = cores,
+                )
             }
         },
-        confirmButton = { TextButton(onClick = { if (texto.isNotBlank()) aoSalvar(Musica(titulo = titulo.ifBlank { "Minha cifra" }, fonte = "texto", texto = texto)) }) { Text("Salvar", fontSize = 18.sp, color = c.ouro) } },
-        dismissButton = { TextButton(onClick = aoFechar) { Text("Cancelar", fontSize = 18.sp, color = c.texto) } },
-        containerColor = c.barra,
+        confirmButton = {
+            TextButton(
+                onClick = { aoSalvar(Musica(titulo = titulo.trim().ifBlank { "Minha cifra" }, fonte = "texto", texto = texto.trimEnd())) },
+                enabled = texto.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Salvar", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (texto.isNotBlank()) c.ouro else c.apoio) }
+        },
+        dismissButton = {
+            TextButton(onClick = aoFechar, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancelar", fontSize = 18.sp, color = c.texto) }
+        },
+        containerColor = c.barra, titleContentColor = c.texto, textContentColor = c.texto,
     )
 }
 
@@ -305,22 +402,39 @@ fun RepertorioTela(r: Rotas) {
     val c = LocalCores.current
     val salvas by Repertorio.lista.collectAsState()
     val escopo = rememberCoroutineScope()
-    var remover by remember { mutableStateOf<Musica?>(null) }
-    var colar by remember { mutableStateOf(false) }
+    var removerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var colar by rememberSaveable { mutableStateOf(false) }
     val pdf = lancadorPdf(r.abrirPdf)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Titulo("Repertório")
-        Text(if (salvas.isEmpty()) "Ainda não há músicas salvas. Abra uma cifra e toque em ☆ Salvar." else "${salvas.size} músicas salvas", fontSize = 18.sp, color = c.apoio)
+        Text(
+            if (salvas.isEmpty()) "Ainda não há músicas salvas. Abra uma cifra e toque em ☆ Salvar."
+            else quantos(salvas.size, "música salva", "músicas salvas"),
+            fontSize = 18.sp, color = c.apoio,
+        )
         salvas.forEach { m ->
             Row(
-                Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(18.dp)).border(1.dp, c.linha, RoundedCornerShape(18.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.cartao).border(1.dp, c.linha, RoundedCornerShape(18.dp))
+                    .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).clickable(role = Role.Button) { if (m.fonte == "pdf") r.abrirPdf(m) else r.abrirCifra(m.url.ifEmpty { null }, m.id) }.padding(vertical = 8.dp)) {
+                Column(
+                    Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button, onClickLabel = "Abrir") { abrirMusica(r, m) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
                     Text(m.titulo, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.texto)
-                    Text(listOf(m.artista, if (m.tom.isNotEmpty()) "Tom ${m.tom}" else "", when (m.fonte) { "pdf" -> "PDF"; "texto" -> "Colada"; else -> "Cifra Club" }).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 16.sp, color = c.apoio)
+                    Text(
+                        listOf(m.artista, if (m.tom.isNotEmpty()) "Tom ${m.tom}" else "", when (m.fonte) { "pdf" -> "PDF"; "texto" -> "Colada"; else -> "Cifra Club" })
+                            .filter { it.isNotEmpty() }.distinct().joinToString(" · "),
+                        fontSize = 16.sp, color = c.apoio,
+                    )
                 }
-                TextButton(onClick = { remover = m }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Tirar", fontSize = 16.sp, color = c.apoio) }
+                TextButton(
+                    onClick = { removerId = m.id },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Tirar ${m.titulo} do repertório" },
+                ) { Text("Tirar", fontSize = 16.sp, color = c.apoio) }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -328,62 +442,93 @@ fun RepertorioTela(r: Rotas) {
             BotaoCartao("+ Colar cifra", Modifier.weight(1f), fonte = 17) { colar = true }
         }
     }
-    remover?.let { m ->
+    val remover = removerId?.let { id -> salvas.firstOrNull { it.id == id } }
+    if (remover != null) {
         AlertDialog(
-            onDismissRequest = { remover = null },
+            onDismissRequest = { removerId = null },
             title = { Text("Tirar do repertório?", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
-            text = { Text("\"${m.titulo}\" sai da sua lista. Dá para salvar de novo depois.", fontSize = 18.sp) },
-            confirmButton = { TextButton(onClick = { escopo.launch { Repertorio.remover(m.id) }; remover = null }) { Text("Tirar", fontSize = 18.sp, color = c.ouro) } },
-            dismissButton = { TextButton(onClick = { remover = null }) { Text("Cancelar", fontSize = 18.sp, color = c.texto) } },
-            containerColor = c.barra,
+            text = { Text("\"${remover.titulo}\" sai da sua lista. Dá para salvar de novo depois.", fontSize = 18.sp) },
+            confirmButton = {
+                TextButton(onClick = { escopo.launch { Repertorio.remover(remover.id) }; removerId = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Tirar", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.ouro)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { removerId = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancelar", fontSize = 18.sp, color = c.texto) }
+            },
+            containerColor = c.barra, titleContentColor = c.texto, textContentColor = c.texto,
         )
     }
     if (colar) ColarCifra(aoFechar = { colar = false }) { m -> escopo.launch { Repertorio.salvar(m); colar = false; r.abrirCifra(null, m.id) } }
 }
 
+/** Caixa com título usada nos Ajustes. */
 @Composable
-fun AjustesTela(a: Ajustes, salvar: (Ajustes) -> Unit, voltar: () -> Unit) {
+private fun CaixaAjuste(titulo: String, explicacao: String = "", conteudo: @Composable () -> Unit) {
     val c = LocalCores.current
+    Column(
+        Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(18.dp)).border(1.dp, c.linha, RoundedCornerShape(18.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(titulo, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = c.texto)
+        if (explicacao.isNotEmpty()) Text(explicacao, fontSize = 16.sp, color = c.apoio)
+        conteudo()
+    }
+}
+
+/**
+ * Tela de Ajustes. [mudar] recebe uma função que parte do valor gravado agora
+ * (assim dois toques rápidos em "A+" contam os dois).
+ */
+@Composable
+fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () -> Unit) {
+    val c = LocalCores.current
+    val maxCifra = Tamanhos.cifraSp.size - 1
+    val maxLetra = Tamanhos.letraApp.size - 1
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Voltar(onClick = voltar)
         Titulo("Ajustes")
-        Column(
-            Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(18.dp)).border(1.dp, c.linha, RoundedCornerShape(18.dp)).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Tamanho da letra da cifra: ${Tamanhos.nomes[a.fonte]}", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = c.texto)
-            Text("Lá no alto da serra", fontSize = Tamanhos.cifraSp[a.fonte].sp, color = c.texto)
+        CaixaAjuste("Letras do app: ${Tamanhos.nomesLetraApp[a.letra]}", "Deixa maiores os botões e os textos de todas as telas.") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BotaoCartao("A− Menor", Modifier.weight(1f)) { salvar(a.copy(fonte = (a.fonte - 1).coerceAtLeast(0))) }
-                BotaoOuro("A+ Maior", Modifier.weight(1f)) { salvar(a.copy(fonte = (a.fonte + 1).coerceAtMost(3))) }
+                BotaoCartao("A− Menor", Modifier.weight(1f), habilitado = a.letra > 0) { mudar { it.copy(letra = (it.letra - 1).coerceAtLeast(0)) } }
+                BotaoOuro("A+ Maior", Modifier.weight(1f), habilitado = a.letra < maxLetra) { mudar { it.copy(letra = (it.letra + 1).coerceAtMost(maxLetra)) } }
             }
         }
-        LinhaInterruptor("Modo claro (creme)", a.claro) { salvar(a.copy(claro = it)) }
-        LinhaInterruptor("Alto contraste", a.contraste) { salvar(a.copy(contraste = it)) }
-        LinhaInterruptor("Afinador fala comigo", a.voz) { salvar(a.copy(voz = it)) }
-        LinhaInterruptor("Achar a corda sozinho", a.automatico) { salvar(a.copy(automatico = it)) }
-        Column(
-            Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(18.dp)).border(1.dp, c.linha, RoundedCornerShape(18.dp)).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Velocidade da rolagem: ${a.velocidade}", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = c.texto)
+        CaixaAjuste("Letra da cifra: ${Tamanhos.nomes[a.fonte]}") {
+            val tam = Tamanhos.cifraSp[a.fonte]
+            Column(Modifier.fillMaxWidth().background(c.fundo, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text("G          D", fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam.sp, color = c.acorde, maxLines = 1)
+                Text("Lá no alto da serra", fontFamily = AtkinsonMono, fontSize = tam.sp, color = c.texto)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BotaoCartao("Mais devagar", Modifier.weight(1f), fonte = 16) { salvar(a.copy(velocidade = (a.velocidade - 1).coerceAtLeast(1))) }
-                BotaoCartao("Mais rápido", Modifier.weight(1f), fonte = 16) { salvar(a.copy(velocidade = (a.velocidade + 1).coerceAtMost(6))) }
+                BotaoCartao("A− Menor", Modifier.weight(1f), habilitado = a.fonte > 0) { mudar { it.copy(fonte = (it.fonte - 1).coerceAtLeast(0)) } }
+                BotaoOuro("A+ Maior", Modifier.weight(1f), habilitado = a.fonte < maxCifra) { mudar { it.copy(fonte = (it.fonte + 1).coerceAtMost(maxCifra)) } }
             }
         }
-        Column(
-            Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(18.dp)).border(1.dp, c.linha, RoundedCornerShape(18.dp)).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Nota Lá de referência: ${a.la} Hz", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = c.texto)
-            Text("Deixe em 440 Hz, a menos que o grupo combine outra.", fontSize = 16.sp, color = c.apoio)
+        LinhaInterruptor("Modo claro (creme)", a.claro, "Fundo creme, bom para lugares bem iluminados.") { v -> mudar { it.copy(claro = v) } }
+        LinhaInterruptor("Alto contraste", a.contraste, "Cores mais fortes e bordas bem marcadas.") { v -> mudar { it.copy(contraste = v) } }
+        LinhaInterruptor("Afinador fala comigo", a.voz, "Diz em voz alta se a corda está grave, aguda ou afinada.") { v -> mudar { it.copy(voz = v) } }
+        LinhaInterruptor("Achar a corda sozinho", a.automatico, "O afinador descobre qual corda você tocou.") { v -> mudar { it.copy(automatico = v) } }
+        CaixaAjuste("Rolagem automática: ${a.velocidade} de ${Tamanhos.VEL_MAX}", "Quanto maior o número, mais rápido a cifra desce sozinha.") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BotaoCartao("− 1 Hz", Modifier.weight(1f)) { salvar(a.copy(la = (a.la - 1).coerceAtLeast(430))) }
-                BotaoCartao("440", Modifier.weight(1f)) { salvar(a.copy(la = 440)) }
-                BotaoCartao("+ 1 Hz", Modifier.weight(1f)) { salvar(a.copy(la = (a.la + 1).coerceAtMost(450))) }
+                BotaoCartao("Mais devagar", Modifier.weight(1f), fonte = 16, habilitado = a.velocidade > Tamanhos.VEL_MIN) {
+                    mudar { it.copy(velocidade = (it.velocidade - 1).coerceAtLeast(Tamanhos.VEL_MIN)) }
+                }
+                BotaoCartao("Mais rápido", Modifier.weight(1f), fonte = 16, habilitado = a.velocidade < Tamanhos.VEL_MAX) {
+                    mudar { it.copy(velocidade = (it.velocidade + 1).coerceAtMost(Tamanhos.VEL_MAX)) }
+                }
             }
         }
-        Text("Orfeu 0.1 · versão de teste. As cifras vêm do site Cifra Club e os vídeos do YouTube.", fontSize = 15.sp, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        CaixaAjuste("Nota Lá de referência: ${a.la} Hz", "Deixe em 440 Hz, a menos que o grupo combine outra.") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotaoCartao("− 1 Hz", Modifier.weight(1f), habilitado = a.la > Tamanhos.LA_MIN) { mudar { it.copy(la = (it.la - 1).coerceAtLeast(Tamanhos.LA_MIN)) } }
+                BotaoCartao("440", Modifier.weight(1f), habilitado = a.la != 440) { mudar { it.copy(la = 440) } }
+                BotaoCartao("+ 1 Hz", Modifier.weight(1f), habilitado = a.la < Tamanhos.LA_MAX) { mudar { it.copy(la = (it.la + 1).coerceAtMost(Tamanhos.LA_MAX)) } }
+            }
+        }
+        Text(
+            "Orfeu 0.1 · versão de teste. As cifras vêm do site Cifra Club e os vídeos do YouTube. Tudo fica guardado só neste celular.",
+            fontSize = 15.sp, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        )
     }
 }
