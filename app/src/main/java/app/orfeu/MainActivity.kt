@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -51,11 +52,13 @@ import app.orfeu.data.Musica
 import app.orfeu.data.Repertorio
 import app.orfeu.data.Tamanhos
 import app.orfeu.ui.components.Icones
+import app.orfeu.ui.components.Medalhao3D
 import app.orfeu.ui.screens.AfinadorTela
 import app.orfeu.ui.screens.AjustesTela
 import app.orfeu.ui.screens.BuscaTela
 import app.orfeu.ui.screens.CifraTela
 import app.orfeu.ui.screens.InicioTela
+import app.orfeu.ui.screens.MusicaTela
 import app.orfeu.ui.screens.PdfTela
 import app.orfeu.ui.screens.RepertorioTela
 import app.orfeu.ui.screens.Rotas
@@ -92,7 +95,9 @@ class MainActivity : ComponentActivity() {
                 if (ajustes == null || !repertorioPronto) {
                     // Um instante enquanto lê os ajustes e o repertório: as telas só abrem com tudo pronto
                     // (senão uma cifra salva reaberta depois do app fechado não acharia o texto).
-                    Box(Modifier.fillMaxSize().background(LocalCores.current.fundo))
+                    Box(Modifier.fillMaxSize().background(LocalCores.current.fundo), contentAlignment = Alignment.Center) {
+                        Medalhao3D(140.dp, descricao = "Orfeu")
+                    }
                 } else {
                     App(ajustes) { f -> escopo.launch { repo.mudar(f) } }
                 }
@@ -155,6 +160,15 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
             ouvir = { q -> nav.abrir(trava, "youtube?q=${enc(q)}&id=") },
             ajustes = { nav.abrir(trava, "ajustes") },
             voltar = { nav.voltarUma(trava) },
+            detalhe = { a ->
+                val v = a.versoes.first()
+                nav.abrir(trava, "musica?url=${enc(v.url)}&t=${enc(a.titulo)}&a=${enc(a.artista)}")
+            },
+            ouvirCifra = { m ->
+                Repertorio.ultima.value = m
+                val busca = if (m.artista.isNotEmpty()) "${m.titulo} ${m.artista}" else m.titulo
+                nav.abrir(trava, "youtube?q=${enc(busca)}&id=${enc(m.id)}")
+            },
         )
     }
     // O rótulo das abas cresce com as letras, mas até um limite para "Repertório" caber.
@@ -197,6 +211,19 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
                     BuscaTela(it.arguments?.getString("q") ?: "", rotas)
                 }
                 composable("afinar") { AfinadorTela(ajustes) }
+                composable(
+                    "musica?url={url}&t={t}&a={a}",
+                    arguments = listOf(
+                        navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("t") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("a") { type = NavType.StringType; defaultValue = "" },
+                    ),
+                ) { e ->
+                    MusicaTela(
+                        e.arguments?.getString("url").orEmpty(), e.arguments?.getString("t").orEmpty(),
+                        e.arguments?.getString("a").orEmpty(), ajustes, rotas,
+                    )
+                }
                 composable("repertorio") { RepertorioTela(rotas) }
                 composable("ajustes") { AjustesTela(ajustes, mudar) { nav.voltarUma(trava) } }
                 composable(

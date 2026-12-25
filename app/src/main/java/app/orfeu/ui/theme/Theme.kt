@@ -67,6 +67,8 @@ private val EscuroContraste = Escuro.copy(
     ouro = Color(0xFFE6CB86), ouroClaro = Color(0xFFF4E2B0), texto = Color(0xFFFFFFFF), apoio = Color(0xFFE4E8F5),
     sobreOuro = Color(0xFF060B1C), acorde = Color(0xFFFFDD8F),
     grave = Color(0xFFA9CBFF), agudo = Color(0xFFFFB680), afinado = Color(0xFF93F0B4), ouvindo = Color(0xFFD0D6EE),
+    // folhas apagadas e cordas ainda visíveis sobre o fundo (3:1 ou mais)
+    corda = Color(0xFFC4CAE0), folhaApagada = Color(0xFF56679F), tarraxaOk = Color(0xFF3A3420),
     contraste = true,
 )
 
@@ -76,10 +78,22 @@ private val ClaroContraste = Claro.copy(
     ouro = Color(0xFF654A0E), ouroClaro = Color(0xFF654A0E), texto = Color(0xFF000000), apoio = Color(0xFF1A2040),
     sobreOuro = Color(0xFFFFFFFF), acorde = Color(0xFF6B3F00),
     grave = Color(0xFF0F4A9E), agudo = Color(0xFF8F4300), afinado = Color(0xFF145A2B), ouvindo = Color(0xFF2E3658),
+    corda = Color(0xFF5E5746), folhaApagada = Color(0xFF8C8470), tarraxaOk = Color(0xFFF3E7C6),
     contraste = true,
 )
 
 val LocalCores = staticCompositionLocalOf { Escuro }
+
+/**
+ * Cores para uma "ilha escura" dentro do tema claro (ex.: a mão do instrumento no afinador):
+ * no claro, as cordas douradas e cinzas somem na madeira; sobre o azul-marinho elas aparecem.
+ * No tema escuro devolve as próprias cores.
+ */
+fun Cores.ilha(): Cores = when {
+    !claro -> this
+    contraste -> EscuroContraste
+    else -> Escuro
+}
 
 val Cinzel = FontFamily(Font(R.font.cinzel_bold, FontWeight.Bold))
 val Atkinson = FontFamily(

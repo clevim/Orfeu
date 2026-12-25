@@ -81,4 +81,6 @@ dependencies {
     implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:12.1.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    // org.json de verdade nos testes (o do Android nos testes de unidade é vazio)
+    testImplementation("org.json:json:20240303")
 }

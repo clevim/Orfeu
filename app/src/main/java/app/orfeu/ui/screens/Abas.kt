@@ -69,15 +69,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.orfeu.R
 import app.orfeu.data.Ajustes
-import app.orfeu.data.CifraClub
+import app.orfeu.data.Achado
+import app.orfeu.data.Fontes
 import app.orfeu.data.Musica
 import app.orfeu.data.Repertorio
-import app.orfeu.data.Resultado
 import app.orfeu.data.Tamanhos
 import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.BotaoOuro
 import app.orfeu.ui.components.CartaoAcao
+import app.orfeu.ui.components.CarregandoOrfeu
 import app.orfeu.ui.components.Chip
+import app.orfeu.ui.components.EntradaSuave
+import app.orfeu.ui.components.Medalhao3D
+import app.orfeu.ui.components.NotasFlutuando
+import app.orfeu.ui.components.toqueVivo
 import app.orfeu.ui.components.Icones
 import app.orfeu.ui.components.LinhaInterruptor
 import app.orfeu.ui.components.Louro
@@ -100,6 +105,10 @@ class Rotas(
     val ouvir: (String) -> Unit,
     val ajustes: () -> Unit,
     val voltar: () -> Unit,
+    /** página da música escolhida na busca (com as versões de todos os sites) */
+    val detalhe: (Achado) -> Unit = {},
+    /** tocar o YouTube com esta cifra embaixo */
+    val ouvirCifra: (Musica) -> Unit = {},
 )
 
 /** "1 música" / "3 músicas". */
@@ -206,19 +215,22 @@ fun InicioTela(r: Rotas) {
     val ultima by Repertorio.ultima.collectAsState()
     val hora = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val saudacao = when (hora) { in 5..11 -> "Bom dia!"; in 12..17 -> "Boa tarde!"; else -> "Boa noite!" }
+    Box(Modifier.fillMaxSize()) {
+    // Notinhas douradas subindo bem de leve ao fundo.
+    NotasFlutuando(Modifier.matchParentSize())
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(if (c.claro) R.drawable.simbolo_azul else R.drawable.simbolo_ouro), contentDescription = null, modifier = Modifier.width(40.dp).height(56.dp), contentScale = ContentScale.Fit)
+            Medalhao3D(56.dp)
             Spacer(Modifier.width(8.dp))
             Text("ORFEU", fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 26.sp, color = c.ouro)
             Spacer(Modifier.weight(1f))
             Column(
-                Modifier.widthIn(min = 64.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(c.cartao).border(1.dp, c.linha, RoundedCornerShape(14.dp))
+                Modifier.widthIn(min = 64.dp).heightIn(min = 56.dp).toqueVivo().clip(RoundedCornerShape(14.dp)).background(c.cartao).border(2.dp, c.linha, RoundedCornerShape(14.dp))
                     .clickable(role = Role.Button, onClick = r.ajustes).padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 Icon(Icones.Engrenagem, contentDescription = null, tint = c.ouro)
-                Text("Ajustes", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = c.texto, maxLines = 1)
+                Text("Ajustes", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.texto, maxLines = 1)
             }
         }
         Column {
@@ -226,12 +238,12 @@ fun InicioTela(r: Rotas) {
             Text("O que vamos tocar hoje?", fontSize = 20.sp, color = c.apoio)
         }
         CampoBusca(q, { q = it }, { if (q.isNotBlank()) r.buscar(q.trim()) }, falar)
-        CartaoAcao(Icones.Afinar, "Afinar o instrumento", "Violão, viola ou cavaquinho", r.afinar)
-        CartaoAcao(Icones.Pdf, "Abrir cifra em PDF", "Arquivos do celular", pdf)
-        CartaoAcao(Icones.Tocar, "Ouvir no YouTube", "Para tocar junto", { r.ouvir("") })
-        ultima?.let { u ->
+        EntradaSuave(0) { CartaoAcao(Icones.Afinar, "Afinar o instrumento", "Violão, viola ou cavaquinho", r.afinar) }
+        EntradaSuave(60) { CartaoAcao(Icones.Pdf, "Abrir cifra em PDF", "Arquivos do celular", pdf) }
+        EntradaSuave(120) { CartaoAcao(Icones.Tocar, "Ouvir no YouTube", "Para tocar junto", { r.ouvir("") }) }
+        ultima?.let { u -> EntradaSuave(180) {
             Column(
-                Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(22.dp)).border(1.dp, c.ouro.copy(alpha = 0.4f), RoundedCornerShape(22.dp)).padding(16.dp),
+                Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(22.dp)).border(2.dp, if (c.contraste) c.ouro else c.ouro.copy(alpha = 0.5f), RoundedCornerShape(22.dp)).padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Louro(150.dp)
@@ -243,10 +255,11 @@ fun InicioTela(r: Rotas) {
                         fontSize = 17.sp, color = c.apoio, modifier = Modifier.weight(1f),
                     )
                     // Passa o id junto: assim abre a cópia guardada no celular, mesmo sem internet.
-                    BotaoOuro("Abrir", altura = 48.dp, fonte = 17) { abrirMusica(r, u) }
+                    BotaoOuro("Abrir", altura = 52.dp, fonte = 17) { abrirMusica(r, u) }
                 }
             }
-        }
+        } }
+    }
     }
 }
 
@@ -256,7 +269,7 @@ fun BuscaTela(inicial: String, r: Rotas) {
     var q by rememberSaveable { mutableStateOf(inicial) }
     var aba by rememberSaveable { mutableStateOf(0) }
     var feita by rememberSaveable { mutableStateOf("") }
-    var resultados by remember { mutableStateOf<List<Resultado>?>(null) }
+    var resultados by remember { mutableStateOf<List<Achado>?>(null) }
     var buscando by remember { mutableStateOf(false) }
     var erro by remember { mutableStateOf<String?>(null) }
     var colar by rememberSaveable { mutableStateOf(false) }
@@ -271,14 +284,14 @@ fun BuscaTela(inicial: String, r: Rotas) {
         buscando = true; erro = null; aba = 0
         tarefa?.cancel()
         tarefa = escopo.launch {
-            val res = runCatching { CifraClub.buscar(termo) }
+            val res = runCatching { Fontes.buscar(termo) }
             // Uma busca nova cancelou esta: não mexe no que a nova vai mostrar.
             if (!isActive) return@launch
             buscando = false
             resultados = res.getOrNull()
             erro = when {
-                res.isFailure -> "Não consegui buscar agora. Confira a internet ou cole o link da cifra do Cifra Club."
-                resultados.isNullOrEmpty() -> "Não achei. Tente \"nome da música - cantor\" ou cole o link da cifra."
+                res.isFailure -> Fontes.mensagemDeErro(res.exceptionOrNull() ?: Exception())
+                resultados.isNullOrEmpty() -> "Não achei em nenhum site. Tente \"nome da música - cantor\" ou cole o link de uma cifra."
                 else -> null
             }
         }
@@ -296,28 +309,30 @@ fun BuscaTela(inicial: String, r: Rotas) {
         Titulo("Cifras")
         CampoBusca(q, { q = it }, { buscar() }, falar)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Cifra Club", aba == 0) { aba = 0 }
+            Chip("Todos os sites", aba == 0) { aba = 0 }
             Chip("Salvas (${salvas.size})", aba == 1) { aba = 1 }
         }
         if (aba == 0) {
             val lista = resultados
             val msg = erro
             when {
-                buscando -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(color = c.ouro, modifier = Modifier.size(28.dp)); Spacer(Modifier.width(12.dp))
-                    Text("Procurando…", fontSize = 19.sp, color = c.apoio)
-                }
+                buscando -> CarregandoOrfeu("Procurando no Cifra Club, Cifras.com.br, Ultimate Guitar e na web…")
                 msg != null -> Text(msg, fontSize = 19.sp, color = c.texto)
                 lista != null -> {
-                    Text("${quantos(lista.size, "cifra encontrada", "cifras encontradas")} no Cifra Club", fontSize = 18.sp, color = c.apoio)
-                    lista.forEach { res ->
-                        val guardada = Repertorio.acharPorUrl(res.url)
-                        ItemMusica(res.titulo, res.artista, if (guardada != null) "Cifra Club · salva" else "Cifra Club") {
-                            r.abrirCifra(res.url, guardada?.id)
+                    Text("${quantos(lista.size, "música encontrada", "músicas encontradas")}", fontSize = 18.sp, color = c.apoio)
+                    lista.forEachIndexed { i, a ->
+                        val guardada = a.versoes.any { v -> Repertorio.acharPorUrl(v.url) != null }
+                        val versoes = quantos(a.versoes.size, "versão", "versões")
+                        val info = (listOf(versoes) + a.sites.take(3)).joinToString(" · ") + if (guardada) " · salva" else ""
+                        EntradaSuave(atraso = i * 50) {
+                            ItemMusica(a.titulo, a.artista, info) {
+                                Selecao.achado = a
+                                r.detalhe(a)
+                            }
                         }
                     }
                 }
-                else -> Text("Escreva ou fale o nome da música. Você também pode colar o link de uma cifra do Cifra Club.", fontSize = 18.sp, color = c.apoio)
+                else -> Text("Escreva ou fale o nome da música. O Orfeu procura no Cifra Club, no Cifras.com.br, no Ultimate Guitar e em outros sites. Você também pode colar o link de uma cifra.", fontSize = 18.sp, color = c.apoio)
             }
         } else {
             val filtradas = salvas.filter { q.isBlank() || it.titulo.contains(q.trim(), true) || it.artista.contains(q.trim(), true) }
@@ -341,7 +356,7 @@ fun BuscaTela(inicial: String, r: Rotas) {
 fun ItemMusica(titulo: String, artista: String, info: String, onClick: () -> Unit) {
     val c = LocalCores.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.cartao).border(1.dp, c.linha, RoundedCornerShape(20.dp))
+        Modifier.fillMaxWidth().toqueVivo().clip(RoundedCornerShape(20.dp)).background(c.cartao).border(2.dp, c.linha, RoundedCornerShape(20.dp))
             .clickable(role = Role.Button, onClickLabel = "Abrir", onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

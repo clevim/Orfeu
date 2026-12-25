@@ -52,6 +52,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.scale
+import app.orfeu.ui.components.animacoesLigadas
+import app.orfeu.ui.theme.ilha
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -115,6 +122,8 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 private val FAISCA = Color(0xFFF0D78C)
+/** No tema claro, a faísca clara sumia no creme: um ouro mais fundo. */
+private val FAISCA_CLARO = Color(0xFFB08A2E)
 
 @Composable
 fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
@@ -149,9 +158,8 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     }
     val l by vm.leitura.collectAsState()
     val mic by vm.mic.collectAsState()
-    val semAnimacao = remember {
-        Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
+    // "Remover animações" do Android (escala de animação ou de transição em 0): tudo fica parado no estado final
+    val semAnimacao = !animacoesLigadas()
 
     val instIdx = l.instrumento.coerceIn(0, INSTRUMENTOS.size - 1)
     val inst = INSTRUMENTOS[instIdx]
@@ -179,12 +187,7 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         }
     }
 
-    val corAlvo = when (l.estado) {
-        Estado.OUVINDO -> c.ouvindo
-        Estado.GRAVE -> c.grave
-        Estado.AGUDO -> c.agudo
-        Estado.QUASE, Estado.AFINADO, Estado.TUDO -> c.afinado
-    }
+    val corAlvo = c.corDoEstado(l.estado)
     val cor by animateColorAsState(corAlvo, if (semAnimacao) snap<Color>() else tween<Color>(400), label = "cor")
     val todas = acesas >= n
     val (frase, sub) = when (l.estado) {
@@ -219,7 +222,12 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
             }
         }
 
-        Mao(af, inst.emPares, l, corda, cor, semAnimacao, faiscas, festaCorda) { vm.escolherCorda(it) }
+        // No tema claro, a mão vira uma "ilha escura": sobre a madeira clara as cordas não apareciam.
+        val ci = c.ilha()
+        val corIlha by animateColorAsState(ci.corDoEstado(l.estado), if (semAnimacao) snap<Color>() else tween<Color>(400), label = "corIlha")
+        CompositionLocalProvider(LocalCores provides ci) {
+            Mao(af, inst.emPares, l, corda, if (c.claro) corIlha else cor, semAnimacao, faiscas, festaCorda, ilha = c.claro) { vm.escolherCorda(it) }
+        }
 
         when {
             !permitido -> CartaoAviso(
@@ -290,6 +298,7 @@ private fun Mao(
     semAnimacao: Boolean,
     faiscas: Animatable<Float, AnimationVector1D>,
     festaCorda: Int,
+    ilha: Boolean = false,
     aoEscolher: (Int) -> Unit,
 ) {
     val c = LocalCores.current
@@ -306,13 +315,33 @@ private fun Mao(
     )
     val parado = l.estado == Estado.AFINADO || l.estado == Estado.TUDO
 
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.TopCenter) {
+    val fundoIlha = if (ilha) {
+        Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(28.dp))
+            .background(Brush.verticalGradient(listOf(c.barra, c.fundo))).padding(top = 4.dp)
+    } else Modifier
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp).then(fundoIlha), contentAlignment = Alignment.TopCenter) {
         val largura = if (maxWidth < 380.dp) maxWidth else 380.dp
         val k = largura.value / LARG
-        Box(Modifier.width(largura).height((ALT * k).dp)) {
+        // Leve inclinação em perspectiva: a cabeça do instrumento "deita" para trás, como na mão de quem toca.
+        // É fixa (não custa nada por quadro) e o toque nas tarraxas segue a mesma inclinação.
+        Box(
+            Modifier.width(largura).height((ALT * k).dp).graphicsLayer {
+                rotationX = 8f
+                cameraDistance = 12f * density
+                transformOrigin = TransformOrigin(0.5f, 1f)
+            },
+        ) {
             Canvas(Modifier.fillMaxSize()) {
                 val u = size.width / LARG
                 fun o(x: Float, y: Float) = Offset(x * u, y * u)
+                // sombra da cabeça na "mesa": dá profundidade à inclinação
+                for (q in 0..2) {
+                    val e = (q + 1) * 5f
+                    drawRoundRect(
+                        Color.Black.copy(alpha = 0.16f - q * 0.04f), o(111f - e * 0.4f + 6f, 8f + 12f - e * 0.2f),
+                        Size((120 + e * 0.8f) * u, (174 + e * 0.6f) * u), CornerRadius((36 + e) * u),
+                    )
+                }
                 // brilho do estado atrás da cabeça
                 val b = if (semAnimacao) 0.45f else brilho.value
                 drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = b), Color.Transparent), center = o(171f, 94f), radius = 118 * u), radius = 118 * u, center = o(171f, 94f))
@@ -395,7 +424,7 @@ private fun Mao(
                         .border(3.dp, if (atual) cor else if (ok) c.ouro else c.linha, CircleShape)
                         .clickable(role = Role.Button, onClickLabel = "afinar esta corda") { aoEscolher(i) }
                         .semantics {
-                            contentDescription = "${cd.numero} corda, ${cd.nome}"
+                            contentDescription = "${if (emPares) "Par" else "Corda"} ${cd.numero.trimEnd('ª')}, ${notaFalada(cd.nome)}"
                             stateDescription = when {
                                 ok && atual -> "afinada, escolhida"
                                 ok -> "afinada"
@@ -470,12 +499,12 @@ private fun DrawScope.visto(centro: Offset, r: Float, cor: Color, grossura: Floa
 }
 
 /** Faíscas douradas saindo de um ponto, com um pouco de gravidade. t vai de 0 a 1. */
-private fun DrawScope.explosao(centro: Offset, t: Float, semente: Int, quantas: Int, inicio: Float, alcance: Float, u: Float) {
+private fun DrawScope.explosao(centro: Offset, t: Float, semente: Int, quantas: Int, inicio: Float, alcance: Float, u: Float, cor: Color = FAISCA) {
     val r = Random(semente * 31 + quantas)
     // anel que se abre
     if (t < 0.5f) {
         val tt = t / 0.5f
-        drawCircle(FAISCA.copy(alpha = (1 - tt) * 0.8f), radius = inicio + alcance * 0.6f * tt, center = centro, style = Stroke(3 * u * (1 - tt) + u))
+        drawCircle(cor.copy(alpha = (1 - tt) * 0.8f), radius = inicio + alcance * 0.6f * tt, center = centro, style = Stroke(3 * u * (1 - tt) + u))
     }
     repeat(quantas) {
         val ang = r.nextFloat() * 2 * PI.toFloat()
@@ -490,7 +519,7 @@ private fun DrawScope.explosao(centro: Offset, t: Float, semente: Int, quantas: 
             centro.y + sin(ang) * (inicio + alcance * vel * sai) + 30 * u * tt * tt,
         )
         val alfa = (1 - tt).coerceIn(0f, 1f)
-        estrela(p, tam * u * (1 - 0.4f * tt), FAISCA.copy(alpha = alfa))
+        estrela(p, tam * u * (1 - 0.4f * tt), cor.copy(alpha = alfa))
     }
 }
 
@@ -647,80 +676,136 @@ private fun Coroa(
     val folhas = animateFloatAsState(acesas.toFloat(), if (semAnimacao) snap<Float>() else tween<Float>(700, easing = FastOutSlowInEasing), label = "folhas")
     val estado = l.estado
     val festa = l.festa
-    Box(
-        Modifier.padding(top = 2.dp).size(width = 270.dp, height = 220.dp)
-            .clearAndSetSemantics { contentDescription = "Nota ${cd.nome}, ${cd.numero} corda. $acesas de $n cordas afinadas." },
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val u = size.width / 270f
-            val centro = Offset(135 * u, 106 * u)
-            val noPonto = estado == Estado.AFINADO || estado == Estado.TUDO
-            // raios dourados girando quando está tudo afinado
-            if (estado == Estado.TUDO) {
-                rotate(if (semAnimacao) 0f else giro.value, centro) {
-                    for (k in 0 until 12) {
-                        val a = (k * 30f) * PI.toFloat() / 180f
-                        val p1 = Offset(centro.x + cos(a) * 70 * u, centro.y + sin(a) * 70 * u)
-                        val p2 = Offset(centro.x + cos(a) * 128 * u, centro.y + sin(a) * 128 * u)
-                        drawLine(Brush.linearGradient(listOf(c.ouro.copy(alpha = 0.55f), Color.Transparent), p1, p2), p1, p2, strokeWidth = 7 * u, cap = StrokeCap.Round)
+    val faisca = if (c.claro) FAISCA_CLARO else FAISCA
+
+    // Medalhão vira em 3D quando uma corda afina: mostra o visto do outro lado e volta para a nota.
+    val virada = remember { Animatable(0f) }
+    var festaVista by remember { mutableIntStateOf(festa) }
+    LaunchedEffect(festa) {
+        if (festa == festaVista) return@LaunchedEffect
+        festaVista = festa
+        if (festa <= 0 || semAnimacao) return@LaunchedEffect
+        virada.snapTo(0f)
+        virada.animateTo(180f, tween(520, easing = FastOutSlowInEasing))
+        delay(if (estado == Estado.TUDO) 1400 else 750)
+        virada.animateTo(360f, tween(520, easing = FastOutSlowInEasing))
+        virada.snapTo(0f)
+    }
+
+    // A coroa encolhe junto com a tela (exibição grande / celular estreito); o desenho foi feito para 270 dp.
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.TopCenter) {
+        val k = ((maxWidth - 16.dp) / 270.dp).coerceIn(0.6f, 1f)
+        Box(
+            Modifier.size(width = (270 * k).dp, height = (220 * k).dp)
+                .clearAndSetSemantics { contentDescription = "Nota ${notaFalada(cd.nome)}, ${cd.numero} corda. $acesas de $n cordas afinadas." },
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val u = size.width / 270f
+                val centro = Offset(135 * u, 106 * u)
+                val noPonto = estado == Estado.AFINADO || estado == Estado.TUDO
+                // raios dourados girando quando está tudo afinado
+                if (estado == Estado.TUDO) {
+                    rotate(if (semAnimacao) 0f else giro.value, centro) {
+                        for (q in 0 until 12) {
+                            val a = (q * 30f) * PI.toFloat() / 180f
+                            val p1 = Offset(centro.x + cos(a) * 70 * u, centro.y + sin(a) * 70 * u)
+                            val p2 = Offset(centro.x + cos(a) * 128 * u, centro.y + sin(a) * 128 * u)
+                            drawLine(Brush.linearGradient(listOf(c.ouro.copy(alpha = 0.55f), Color.Transparent), p1, p2), p1, p2, strokeWidth = 7 * u, cap = StrokeCap.Round)
+                        }
+                    }
+                }
+                // halo da cor do estado
+                val esc = if (noPonto && !semAnimacao) respira.value else 1f
+                val forca = when (estado) { Estado.OUVINDO -> 0.25f; Estado.QUASE -> 0.4f; else -> 0.5f }
+                drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = forca), Color.Transparent), center = centro, radius = 92 * u * esc), radius = 92 * u * esc, center = centro)
+                // ondas de "estou ouvindo"
+                if (estado == Estado.OUVINDO && ouvindo && !semAnimacao) {
+                    for (q in 0..1) {
+                        val p = (onda.value + q * 0.5f) % 1f
+                        drawCircle(c.ouvindo.copy(alpha = (1 - p) * 0.5f), radius = (68 + 30 * p) * u, center = centro, style = Stroke(2 * u))
+                    }
+                }
+                // ramos
+                val arco = Size(208 * u, 208 * u)
+                val canto = Offset(centro.x - 104 * u, centro.y - 104 * u)
+                drawArc(c.ouro.copy(alpha = 0.5f), 98f, 122f, false, canto, arco, style = Stroke(2.2f * u, cap = StrokeCap.Round))
+                drawArc(c.ouro.copy(alpha = 0.5f), 82f, -122f, false, canto, arco, style = Stroke(2.2f * u, cap = StrokeCap.Round))
+                // folhas: uma de cada lado por corda, acendem de baixo para cima
+                val acesasAgora = folhas.value
+                for (lado in 0..1) {
+                    for (i in 0 until n) {
+                        val passo = if (n > 1) 115f / (n - 1) else 0f
+                        val ang = if (lado == 0) 102f + i * passo else 78f - i * passo
+                        val r = ang * PI.toFloat() / 180f
+                        val p = Offset(centro.x + 104 * u * cos(r), centro.y + 104 * u * sin(r))
+                        // quanto desta folha está acesa (a nova acende aos poucos e cresce)
+                        val luz = (acesasAgora - i).coerceIn(0f, 1f)
+                        val cresce = 1f + 0.35f * sin((luz * PI).toFloat())
+                        rotate(ang + (if (lado == 0) 112f else 68f), p) {
+                            val fw = 9 * u * cresce
+                            val fh = 17 * u * cresce
+                            if (luz > 0f) drawOval(c.ouro.copy(alpha = 0.35f * luz), Offset(p.x - fw * 1.5f, p.y - fh * 1.3f), Size(fw * 3f, fh * 2.6f))
+                            drawOval(lerp(c.folhaApagada, c.ouro, luz), Offset(p.x - fw, p.y - fh), Size(fw * 2, fh * 2))
+                            drawLine(lerp(c.linha, c.madeira2, luz).copy(alpha = 0.7f), Offset(p.x, p.y - fh * 0.8f), Offset(p.x, p.y + fh * 0.8f), strokeWidth = 1.2f * u)
+                        }
+                    }
+                }
+                drawCircle(c.ouro, radius = 4.5f * u, center = Offset(centro.x, centro.y + 104 * u))
+                // sombra do medalhão: fica mais estreita enquanto ele está de lado
+                val lado = kotlin.math.abs(cos(virada.value * PI.toFloat() / 180f))
+                drawOval(
+                    Color.Black.copy(alpha = if (c.claro) 0.10f else 0.28f),
+                    Offset(centro.x - 64 * u * (0.35f + 0.65f * lado), centro.y + 58 * u), Size(128 * u * (0.35f + 0.65f * lado), 22 * u),
+                )
+            }
+            // medalhão com a nota (frente) e o visto (verso), numa camada que gira em 3D
+            Box(
+                Modifier.offset(x = (67 * k).dp, y = (38 * k).dp).size((136 * k).dp)
+                    .graphicsLayer {
+                        rotationY = virada.value
+                        cameraDistance = 10f * density
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                val angulo = virada.value % 360f
+                val verso = angulo > 90f && angulo < 270f
+                Canvas(Modifier.fillMaxSize()) {
+                    val u = size.width / 136f
+                    val centro = Offset(68 * u, 68 * u)
+                    if (verso) {
+                        // verso dourado com o visto (desenhado espelhado para não ficar ao contrário)
+                        drawCircle(c.ouro, radius = 68 * u, center = centro)
+                        drawCircle(c.sobreOuro.copy(alpha = 0.35f), radius = 58 * u, center = centro, style = Stroke(1.5f * u))
+                        scale(-1f, 1f, centro) { visto(centro, 38 * u, c.sobreOuro, 9 * u) }
+                    } else {
+                        drawCircle(c.barra, radius = 68 * u, center = centro)
+                        drawCircle(c.ouro.copy(alpha = 0.5f), radius = 61 * u, center = centro, style = Stroke(1.2f * u))
+                        drawCircle(cor, radius = 68 * u, center = centro, style = Stroke(4.5f * u))
+                    }
+                    // borda da moeda: um aro mais escuro aparece quando ela está de lado
+                    val s = kotlin.math.abs(sin(virada.value * PI.toFloat() / 180f))
+                    if (s > 0.05f) drawCircle(c.madeira2.copy(alpha = 0.5f * s), radius = 67 * u, center = centro, style = Stroke(5 * u * s))
+                }
+                if (!verso) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.offset(y = (-4 * k).dp)) {
+                        Text(
+                            cd.nome, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center,
+                            fontSize = with(dens) { ((if (cd.nome.length > 3) 40 else 48) * k).dp.toSp() }, lineHeight = with(dens) { (52 * k).dp.toSp() },
+                        )
+                        Text(
+                            "${cd.numero} corda · ${cd.letra}", color = c.apoio, textAlign = TextAlign.Center,
+                            fontSize = with(dens) { (15 * k).dp.toSp() }, lineHeight = with(dens) { (18 * k).dp.toSp() },
+                        )
                     }
                 }
             }
-            // halo da cor do estado
-            val esc = if (noPonto && !semAnimacao) respira.value else 1f
-            val forca = when (estado) { Estado.OUVINDO -> 0.25f; Estado.QUASE -> 0.4f; else -> 0.5f }
-            drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = forca), Color.Transparent), center = centro, radius = 92 * u * esc), radius = 92 * u * esc, center = centro)
-            // ondas de "estou ouvindo"
-            if (estado == Estado.OUVINDO && ouvindo && !semAnimacao) {
-                for (q in 0..1) {
-                    val p = (onda.value + q * 0.5f) % 1f
-                    drawCircle(c.ouvindo.copy(alpha = (1 - p) * 0.5f), radius = (68 + 30 * p) * u, center = centro, style = Stroke(2 * u))
-                }
+            // faíscas da festa por cima de tudo
+            Canvas(Modifier.fillMaxSize()) {
+                val u = size.width / 270f
+                val centro = Offset(135 * u, 106 * u)
+                val t = faiscas.value
+                if (t < 1f) explosao(centro, t, festa, if (estado == Estado.TUDO) 34 else 20, 70 * u, if (estado == Estado.TUDO) 70 * u else 48 * u, u, faisca)
             }
-            // ramos
-            val arco = Size(208 * u, 208 * u)
-            val canto = Offset(centro.x - 104 * u, centro.y - 104 * u)
-            drawArc(c.ouro.copy(alpha = 0.5f), 98f, 122f, false, canto, arco, style = Stroke(2.2f * u, cap = StrokeCap.Round))
-            drawArc(c.ouro.copy(alpha = 0.5f), 82f, -122f, false, canto, arco, style = Stroke(2.2f * u, cap = StrokeCap.Round))
-            // folhas: uma de cada lado por corda, acendem de baixo para cima
-            val acesasAgora = folhas.value
-            for (lado in 0..1) {
-                for (i in 0 until n) {
-                    val passo = if (n > 1) 115f / (n - 1) else 0f
-                    val ang = if (lado == 0) 102f + i * passo else 78f - i * passo
-                    val r = ang * PI.toFloat() / 180f
-                    val p = Offset(centro.x + 104 * u * cos(r), centro.y + 104 * u * sin(r))
-                    // quanto desta folha está acesa (a nova acende aos poucos e cresce)
-                    val luz = (acesasAgora - i).coerceIn(0f, 1f)
-                    val cresce = 1f + 0.35f * sin((luz * PI).toFloat())
-                    rotate(ang + (if (lado == 0) 112f else 68f), p) {
-                        val fw = 9 * u * cresce
-                        val fh = 17 * u * cresce
-                        if (luz > 0f) drawOval(c.ouro.copy(alpha = 0.35f * luz), Offset(p.x - fw * 1.5f, p.y - fh * 1.3f), Size(fw * 3f, fh * 2.6f))
-                        drawOval(lerp(c.folhaApagada, c.ouro, luz), Offset(p.x - fw, p.y - fh), Size(fw * 2, fh * 2))
-                        drawLine(lerp(c.linha, c.madeira2, luz).copy(alpha = 0.7f), Offset(p.x, p.y - fh * 0.8f), Offset(p.x, p.y + fh * 0.8f), strokeWidth = 1.2f * u)
-                    }
-                }
-            }
-            drawCircle(c.ouro, radius = 4.5f * u, center = Offset(centro.x, centro.y + 104 * u))
-            // medalhão
-            drawCircle(c.barra, radius = 68 * u, center = centro)
-            drawCircle(c.ouro.copy(alpha = 0.5f), radius = 61 * u, center = centro, style = Stroke(1.2f * u))
-            drawCircle(cor, radius = 68 * u, center = centro, style = Stroke(4.5f * u))
-            // faíscas da festa
-            val t = faiscas.value
-            if (t < 1f) explosao(centro, t, festa, if (estado == Estado.TUDO) 34 else 20, 70 * u, if (estado == Estado.TUDO) 70 * u else 48 * u, u)
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.offset(y = (-6).dp)) {
-            Text(
-                cd.nome, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center,
-                fontSize = with(dens) { (if (cd.nome.length > 3) 40 else 48).dp.toSp() }, lineHeight = with(dens) { 52.dp.toSp() },
-            )
-            Text(
-                "${cd.numero} corda · ${cd.letra}", color = c.apoio, textAlign = TextAlign.Center,
-                fontSize = with(dens) { 15.dp.toSp() }, lineHeight = with(dens) { 18.dp.toSp() },
-            )
         }
     }
 }
@@ -764,3 +849,14 @@ private fun vibrar(ctx: Context, longo: Boolean) {
 
 /** Texto sobre a cor do estado: escuro no tema escuro, branco no claro. */
 private fun Cores.sobreEstado(): Color = if (claro) Color.White else Color(0xFF0F172E)
+
+/** Cor de cada estado do afinador no conjunto de cores [this]. */
+private fun Cores.corDoEstado(e: Estado): Color = when (e) {
+    Estado.OUVINDO -> ouvindo
+    Estado.GRAVE -> grave
+    Estado.AGUDO -> agudo
+    Estado.QUASE, Estado.AFINADO, Estado.TUDO -> afinado
+}
+
+/** Nome da nota como se fala: "Sol#" vira "Sol sustenido" (o leitor de tela lia "Sol cerquilha"). */
+private fun notaFalada(nome: String): String = nome.replace("#", " sustenido").replace(Regex("(?<=[a-zà-ú])b$"), " bemol")

@@ -50,7 +50,19 @@ object Rede {
 
 data class Resultado(val titulo: String, val artista: String, val url: String)
 
-data class CifraBaixada(val titulo: String, val artista: String, val tom: String, val texto: String, val url: String)
+data class CifraBaixada(
+    val titulo: String,
+    val artista: String,
+    val tom: String,
+    val texto: String,
+    val url: String,
+    /** id da fonte (cifraclub, cifrascombr, ultimate, web) */
+    val fonte: String = "cifraclub",
+    /** outras versões que a própria página aponta (simplificada, viola, cavaco...) */
+    val versoes: List<Versao> = emptyList(),
+    /** "Composição de ..." quando a página traz */
+    val composicao: String = "",
+)
 
 /**
  * Leitura da cifra direto da página do Cifra Club (não existe API oficial).
@@ -172,7 +184,10 @@ object CifraClub {
                 ?.replaceFirstChar { it.uppercase() }
         }
         val texto = if (avisos.isEmpty()) corpo else avisos.joinToString("\n") + "\n\n" + corpo
-        return CifraBaixada(titulo, artista, tom, texto, url)
+        val base = normalizarLink(url)?.let { u -> if (u.endsWith(".html")) u.substringBeforeLast('/') + "/" else u }
+        val versoes = if (base == null) emptyList() else Fontes.versoesDaPagina(doc, base, "cifraclub", url)
+        val comp = doc.selectFirst(".cifra_footer, .cifra-footer")?.text()?.let { Regex("Composição de ([^.]+)").find(it)?.groupValues?.get(1)?.trim() }.orEmpty()
+        return CifraBaixada(titulo, artista, tom, texto, url, "cifraclub", versoes, comp)
     }
 
     /** Arruma quebras de linha, espaços especiais e tabulações; tira linhas vazias do começo e do fim. */

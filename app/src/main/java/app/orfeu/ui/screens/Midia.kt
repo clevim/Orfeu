@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,7 +31,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,13 +48,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -69,10 +75,14 @@ import app.orfeu.data.Tamanhos
 import app.orfeu.data.Video
 import app.orfeu.data.YouTube
 import app.orfeu.music.Acordes
+import app.orfeu.ui.components.ALVO_MIN
 import app.orfeu.ui.components.BotaoCartao
+import app.orfeu.ui.components.CarregandoOrfeu
+import app.orfeu.ui.components.EntradaSuave
 import app.orfeu.ui.components.BotaoOuro
 import app.orfeu.ui.components.Titulo
 import app.orfeu.ui.components.Voltar
+import app.orfeu.ui.components.toqueVivo
 import app.orfeu.ui.theme.AtkinsonMono
 import app.orfeu.ui.theme.Cinzel
 import app.orfeu.ui.theme.LocalCores
@@ -315,10 +325,7 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit) {
                     Text(e, fontSize = 20.sp, color = c.texto)
                     BotaoOuro("Voltar", Modifier.fillMaxWidth(), onClick = voltar)
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        CircularProgressIndicator(color = c.ouro)
-                        Text("Abrindo o PDF…", fontSize = 20.sp, color = c.apoio)
-                    }
+                    CarregandoOrfeu("Abrindo o PDF…", compacto = true)
                 }
             }
             return@Column
@@ -328,9 +335,19 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit) {
             val larguraPagina = maxWidth * ESCALAS[zoom]
             val larguraPx = with(densidade) { larguraPagina.roundToPx() }
             // Uma rolagem de lado só para o documento inteiro (com zoom, todas as páginas andam juntas).
+            // Tocar na página enquanto rola pausa a rolagem. Sem clickable: ele juntava todas as
+            // páginas num botão só para o leitor de tela, mesmo com a rolagem parada.
             Box(
                 Modifier.fillMaxSize()
-                    .clickable(enabled = rolar, role = Role.Button, onClickLabel = "Parar a rolagem") { rolar = false }
+                    .pointerInput(rolar) { if (rolar) detectTapGestures(onTap = { rolar = false }) }
+                    .semantics {
+                        if (rolar) {
+                            onClick(label = "Parar a rolagem") {
+                                rolar = false
+                                true
+                            }
+                        }
+                    }
                     .horizontalScroll(horizontal),
             ) {
                 LazyColumn(
@@ -349,22 +366,33 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit) {
                 Modifier.fillMaxWidth().background(c.barra).padding(start = 10.dp, end = 10.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                BotaoCartao("Mais devagar", Modifier.weight(1f), 48.dp, 15) { mudarVelocidade(-1) }
-                Text("Velocidade $vel", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.texto)
-                BotaoCartao("Mais rápido", Modifier.weight(1f), 48.dp, 15) { mudarVelocidade(+1) }
+                BotaoCartao("Mais devagar", Modifier.weight(1f), 52.dp, 15, habilitado = vel > VEL_MIN) { mudarVelocidade(-1) }
+                Text("Velocidade $vel", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center)
+                BotaoCartao("Mais rápido", Modifier.weight(1f), 52.dp, 15, habilitado = vel < VEL_MAX) { mudarVelocidade(+1) }
             }
         }
-        Row(Modifier.fillMaxWidth().background(c.barra).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BotaoCartao("‹ Página", Modifier.weight(1f), fonte = 16) {
-                escopo.launch { lista.animateScrollToItem((paginaAtual - 1).coerceAtLeast(0)) }
+        // Duas linhas de dois botões: quatro numa linha só quebravam as palavras a 360 dp.
+        Column(Modifier.fillMaxWidth().background(c.barra).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotaoCartao("‹ Página anterior", Modifier.weight(1f), fonte = 16, habilitado = paginaAtual > 0, descricao = "Página anterior") {
+                    escopo.launch { lista.animateScrollToItem((paginaAtual - 1).coerceAtLeast(0)) }
+                }
+                BotaoCartao("Próxima página ›", Modifier.weight(1f), fonte = 16, habilitado = paginaAtual < l.paginas - 1, descricao = "Próxima página") {
+                    escopo.launch { lista.animateScrollToItem((paginaAtual + 1).coerceAtMost(l.paginas - 1)) }
+                }
             }
-            BotaoCartao("Página ›", Modifier.weight(1f), fonte = 16) {
-                escopo.launch { lista.animateScrollToItem((paginaAtual + 1).coerceAtMost(l.paginas - 1)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotaoCartao(
+                    if (zoom < ESCALAS.size - 1) "Ampliar +" else "Tamanho normal", Modifier.weight(1f), fonte = 16,
+                    descricao = if (zoom < ESCALAS.size - 1) "Ampliar a página" else "Voltar ao tamanho normal",
+                ) {
+                    zoom = (zoom + 1) % ESCALAS.size
+                }
+                BotaoOuro(
+                    if (rolar) "Parar" else "Rolar", Modifier.weight(1f), fonte = 16,
+                    descricao = if (rolar) "Parar a rolagem" else "Rolar a página sozinha",
+                ) { rolar = !rolar }
             }
-            BotaoCartao(if (zoom < ESCALAS.size - 1) "Ampliar +" else "Tamanho normal", Modifier.weight(1f), fonte = 15) {
-                zoom = (zoom + 1) % ESCALAS.size
-            }
-            BotaoOuro(if (rolar) "Parar" else "Rolar", Modifier.weight(1f), fonte = 16) { rolar = !rolar }
         }
     }
 }
@@ -392,7 +420,7 @@ private fun PaginaPdf(l: LeitorPdf, i: Int, largura: Dp, larguraPx: Int, maxPixe
             Text("Não consegui mostrar a página ${i + 1}.", fontSize = 18.sp, color = c.texto, textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
         }
         else -> Box(tamanho.background(c.cartao), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = c.ouro)
+            CarregandoOrfeu("Abrindo a página ${i + 1}…", compacto = true)
         }
     }
 }
@@ -557,7 +585,7 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                 if (sub.isNotEmpty()) Text(sub, fontSize = 16.sp, color = c.apoio)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BotaoOuro(if (tocando) "Pausar" else "Tocar", Modifier.weight(1f), 60.dp, 21) {
+                BotaoOuro(if (tocando) "Pausar" else "Tocar", Modifier.weight(1f), 60.dp, 21, descricao = if (tocando) "Pausar o vídeo" else "Tocar o vídeo") {
                     val p = player
                     if (p != null && atual != null) {
                         if (tocando) p.pause() else p.play()
@@ -574,8 +602,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                 }
             }
             when {
-                buscando -> Text("Procurando vídeos…", fontSize = 18.sp, color = c.apoio)
-                atual != null && player == null -> Text("Preparando o vídeo…", fontSize = 18.sp, color = c.apoio)
+                buscando -> CarregandoOrfeu("Procurando vídeos…", compacto = true)
+                atual != null && player == null -> CarregandoOrfeu("Preparando o vídeo…", compacto = true)
             }
             aviso?.let { Text(it, fontSize = 18.sp, color = c.apoio) }
             erro?.let { Text(it, fontSize = 18.sp, color = c.texto) }
@@ -609,14 +637,20 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
             val outras = videos.filter { it.id != atual?.id && it.id !in falhos }
             if (outras.isNotEmpty()) {
                 Text("OUTRAS VERSÕES", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
-                outras.forEach { v ->
-                    Column(
-                        Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(16.dp)).border(1.dp, c.linha, RoundedCornerShape(16.dp))
-                            .clickable(role = Role.Button) { aviso = null; tocar(v) }.padding(14.dp),
-                    ) {
-                        Text(v.titulo, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.texto)
-                        val sub = listOf(v.canal, if (v.aoVivo) "ao vivo" else v.duracao).filter { it.isNotEmpty() }.joinToString(" · ")
-                        if (sub.isNotEmpty()) Text(sub, fontSize = 16.sp, color = c.apoio)
+                outras.forEachIndexed { i, v ->
+                    key(v.id) {
+                        EntradaSuave(atraso = i * 60) {
+                            Column(
+                                Modifier.fillMaxWidth().toqueVivo().background(c.cartao, RoundedCornerShape(16.dp)).border(2.dp, c.linha, RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(role = Role.Button, onClickLabel = "Tocar esta versão") { aviso = null; tocar(v) }
+                                    .heightIn(min = ALVO_MIN).padding(14.dp),
+                            ) {
+                                Text(v.titulo, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.texto)
+                                val sub = listOf(v.canal, if (v.aoVivo) "ao vivo" else v.duracao).filter { it.isNotEmpty() }.joinToString(" · ")
+                                if (sub.isNotEmpty()) Text(sub, fontSize = 16.sp, color = c.apoio)
+                            }
+                        }
                     }
                 }
             }

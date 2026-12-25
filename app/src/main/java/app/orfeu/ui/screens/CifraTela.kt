@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,7 +27,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +45,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -55,7 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.orfeu.data.Ajustes
-import app.orfeu.data.CifraClub
+import app.orfeu.data.Fontes
 import app.orfeu.data.Musica
 import app.orfeu.data.Repertorio
 import app.orfeu.data.Tamanhos
@@ -64,10 +68,14 @@ import app.orfeu.music.Cifra
 import app.orfeu.music.Formas
 import app.orfeu.music.TipoLinha
 import app.orfeu.tuner.INSTRUMENTOS
+import app.orfeu.ui.components.ALVO_MIN
 import app.orfeu.ui.components.BotaoCartao
+import app.orfeu.ui.components.CarregandoOrfeu
+import app.orfeu.ui.components.EntradaSuave
 import app.orfeu.ui.components.BotaoOuro
 import app.orfeu.ui.components.Diagrama
 import app.orfeu.ui.components.Voltar
+import app.orfeu.ui.components.toqueVivo
 import app.orfeu.ui.theme.AtkinsonMono
 import app.orfeu.ui.theme.Cinzel
 import app.orfeu.ui.theme.LocalCores
@@ -120,13 +128,13 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
         val m: Musica? = when {
             salva != null && salva.texto.isNotEmpty() -> salva
             url != null -> try {
-                val b = CifraClub.baixar(url)
+                val b = Fontes.baixar(url)
                 salva?.copy(titulo = b.titulo, artista = b.artista, tom = b.tom, texto = b.texto)
-                    ?: Musica(titulo = b.titulo, artista = b.artista, fonte = "cifraclub", url = url, tom = b.tom, texto = b.texto)
+                    ?: Musica(titulo = b.titulo, artista = b.artista, fonte = b.fonte, url = url, tom = b.tom, texto = b.texto)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                erro = CifraClub.mensagemDeErro(e)
+                erro = Fontes.mensagemDeErro(e)
                 podeTentar = true
                 null
             }
@@ -212,7 +220,10 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                 Spacer(Modifier.weight(1f))
                 if (m != null) {
                     val salva = salvaDe(m)
-                    BotaoCartao(if (salva != null) "★ Salva" else "☆ Salvar", altura = 48.dp, fonte = 16) {
+                    BotaoCartao(
+                        if (salva != null) "★ Salva" else "☆ Salvar", altura = 52.dp, fonte = 16,
+                        descricao = if (salva != null) "Salva no repertório. Tocar para tirar" else "Salvar no repertório",
+                    ) {
                         if (salva != null) {
                             confirmarTirar = true
                         } else {
@@ -221,7 +232,7 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                         }
                     }
                     Spacer(Modifier.width(6.dp))
-                    BotaoOuro("▶ Ouvir", altura = 48.dp, fonte = 16) {
+                    BotaoOuro("▶ Ouvir", altura = 52.dp, fonte = 16, descricao = "Ouvir a música") {
                         rolar = false
                         ouvir(m.copy(transposicao = transp, velocidade = velMusica))
                     }
@@ -245,16 +256,16 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                 AnimatedVisibility(visible = !rolar) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            BotaoBarra("Tom −", Modifier.weight(1f)) { mudarTom(-1) }
+                            BotaoBarra("Tom −", Modifier.weight(1f), descricao = "Baixar meio tom") { mudarTom(-1) }
                             BotaoBarra("Tom original", Modifier.weight(1f), ouro = transp == 0, fonte = 15) {
                                 transp = 0
                                 lembrarEscolhas()
                             }
-                            BotaoBarra("Tom +", Modifier.weight(1f)) { mudarTom(1) }
+                            BotaoBarra("Tom +", Modifier.weight(1f), descricao = "Subir meio tom") { mudarTom(1) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            BotaoBarra("A− Letra menor", Modifier.weight(1f), fonte = 15) { fonte = (fonte - 1).coerceAtLeast(0) }
-                            BotaoBarra("A+ Letra maior", Modifier.weight(1f), fonte = 15) { fonte = (fonte + 1).coerceAtMost(Tamanhos.cifraSp.size - 1) }
+                            BotaoBarra("A− Letra menor", Modifier.weight(1f), fonte = 15, descricao = "Letra menor") { fonte = (fonte - 1).coerceAtLeast(0) }
+                            BotaoBarra("A+ Letra maior", Modifier.weight(1f), fonte = 15, descricao = "Letra maior") { fonte = (fonte + 1).coerceAtMost(Tamanhos.cifraSp.size - 1) }
                             if (m.texto.isNotBlank()) {
                                 BotaoBarra(if (verAcordes) "Esconder acordes" else "Ver acordes", Modifier.weight(1f), fonte = 15) {
                                     verAcordes = !verAcordes
@@ -267,17 +278,15 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
             }
         }
         when {
-            erro != null -> Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(erro.orEmpty(), fontSize = 20.sp, color = c.texto, lineHeight = 27.sp)
-                if (podeTentar) BotaoOuro("Tentar de novo", Modifier.fillMaxWidth()) { tentativa++ }
-                BotaoCartao("Voltar", Modifier.fillMaxWidth(), onClick = voltar)
+            erro != null -> EntradaSuave {
+                Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text(erro.orEmpty(), fontSize = 20.sp, color = c.texto, lineHeight = 27.sp)
+                    if (podeTentar) BotaoOuro("Tentar de novo", Modifier.fillMaxWidth()) { tentativa++ }
+                    BotaoCartao("Voltar", Modifier.fillMaxWidth(), onClick = voltar)
+                }
             }
             m == null -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = c.ouro)
-                    Spacer(Modifier.height(12.dp))
-                    Text("Abrindo a cifra…", fontSize = 19.sp, color = c.apoio)
-                }
+                CarregandoOrfeu("Abrindo a cifra…")
             }
             else -> {
                 val tomBase = remember(m.tom, m.texto) { m.tom.ifEmpty { Acordes.acordesDoTexto(m.texto, 0).firstOrNull().orEmpty() } }
@@ -288,14 +297,24 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                     (medidor.measure(AnnotatedString("M".repeat(20)), estilo).size.width / 20f).coerceAtLeast(1f)
                 }
                 val margemPx = with(densidade) { 36.dp.toPx() }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                // a cifra aparece com um fade curto ao abrir (uma vez; nada anima enquanto ela rola)
+                EntradaSuave(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
                     // Quantas letras cabem numa linha: o que passar disso desce junto com o acorde de cima.
                     val colunas = (((constraints.maxWidth - margemPx) / larguraLetra).toInt() - 1).coerceAtLeast(12)
                     val blocos = remember(m.texto, transp, bemol, colunas) { Cifra.agrupar(Cifra.montar(m.texto, transp, bemol, colunas)) }
                     Column(
                         Modifier.fillMaxSize().verticalScroll(rolagem)
-                            // tocar na cifra enquanto ela rola pausa a rolagem
+                            // tocar na cifra enquanto ela rola pausa a rolagem (e o leitor de tela ganha a ação com nome)
                             .pointerInput(rolar) { if (rolar) detectTapGestures(onTap = { rolar = false }) }
+                            .semantics {
+                                if (rolar) {
+                                    onClick(label = "Parar a rolagem") {
+                                        rolar = false
+                                        true
+                                    }
+                                }
+                            }
                             .padding(horizontal = 18.dp, vertical = 12.dp),
                     ) {
                         blocos.forEach { bloco ->
@@ -327,6 +346,7 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                         Spacer(Modifier.height(80.dp))
                     }
                 }
+                }
                 val acordes = remember(m.texto, transp, bemol) { Acordes.acordesDoTexto(m.texto, transp, bemol) }
                 if (verAcordes && acordes.isNotEmpty()) {
                     val inst = INSTRUMENTOS[instDiag.coerceIn(0, INSTRUMENTOS.size - 1)]
@@ -342,7 +362,7 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                                 }
                                 val ativo = i == instDiag
                                 Box(
-                                    Modifier.weight(1f).heightIn(min = 48.dp)
+                                    Modifier.weight(1f).heightIn(min = ALVO_MIN).toqueVivo()
                                         .background(if (ativo) c.ouro else c.cartao, RoundedCornerShape(12.dp))
                                         .selectable(selected = ativo, role = Role.Tab) {
                                             instDiag = i
@@ -356,7 +376,7 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                         if (inst.id == "viola" && inst.afinacoes.size > 1) {
                             BotaoBarra(
                                 "Afinação: ${afinacao.nome} (tocar para trocar)", Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                altura = 48.dp, fonte = 15,
+                                altura = 52.dp, fonte = 15,
                             ) {
                                 afinViola = (afinViola + 1) % inst.afinacoes.size
                                 SessaoCifra.afinacaoViola = afinViola
@@ -375,12 +395,18 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     BotaoBarra("Mais\ndevagar", Modifier.weight(1f), fonte = 15, habilitado = vel > Tamanhos.VEL_MIN) { mudarVelocidade(-1) }
-                    Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        Modifier.width(64.dp).clearAndSetSemantics { contentDescription = "Velocidade $vel de ${Tamanhos.VEL_MAX}" },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text("Velocidade", fontSize = 14.sp, color = c.apoio, maxLines = 1)
                         Text("$vel", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = c.texto)
                     }
                     BotaoBarra("Mais\nrápido", Modifier.weight(1f), fonte = 15, habilitado = vel < Tamanhos.VEL_MAX) { mudarVelocidade(1) }
-                    BotaoBarra(if (rolar) "■ Parar" else "▶ Rolar", Modifier.weight(1.3f), ouro = true, fonte = 18) { alternarRolagem() }
+                    BotaoBarra(
+                        if (rolar) "■ Parar" else "▶ Rolar", Modifier.weight(1.3f), ouro = true, fonte = 18,
+                        descricao = if (rolar) "Parar a rolagem" else "Rolar a cifra sozinha",
+                    ) { alternarRolagem() }
                 }
             }
         }
@@ -424,9 +450,11 @@ private fun BotaoBarra(
     altura: Dp = 54.dp,
     fonte: Int = 17,
     habilitado: Boolean = true,
+    descricao: String? = null,
     onClick: () -> Unit,
 ) {
     val c = LocalCores.current
+    val fonteToque = remember { MutableInteractionSource() }
     val cores = if (ouro) {
         ButtonDefaults.buttonColors(containerColor = c.ouro, contentColor = c.sobreOuro, disabledContainerColor = c.linha, disabledContentColor = c.apoio)
     } else {
@@ -434,13 +462,17 @@ private fun BotaoBarra(
     }
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = maxOf(altura, 48.dp)),
+        modifier = modifier.toqueVivo(fonteToque).heightIn(min = maxOf(altura, ALVO_MIN)),
         enabled = habilitado,
         shape = RoundedCornerShape(if (ouro) 16.dp else 14.dp),
         colors = cores,
-        border = if (ouro) null else BorderStroke(1.dp, c.linha),
+        border = if (ouro) null else BorderStroke(2.dp, c.linha),
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+        interactionSource = fonteToque,
     ) {
-        Text(texto, fontWeight = FontWeight.Bold, fontSize = fonte.sp, lineHeight = (fonte + 3).sp, textAlign = TextAlign.Center)
+        Text(
+            texto, fontWeight = FontWeight.Bold, fontSize = fonte.sp, lineHeight = (fonte + 3).sp, textAlign = TextAlign.Center,
+            modifier = if (descricao != null) Modifier.clearAndSetSemantics { contentDescription = descricao } else Modifier,
+        )
     }
 }

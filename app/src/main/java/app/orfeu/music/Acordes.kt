@@ -321,6 +321,25 @@ object Cifra {
         return out
     }
 
+    /** Só a letra: tira acordes e tablaturas, mantém os títulos de parte ([Refrão]) e uma linha vazia entre estrofes. */
+    fun letra(texto: String): List<LinhaCifra> {
+        val out = mutableListOf<LinhaCifra>()
+        for (l in limpar(texto)) {
+            when (tipo(l)) {
+                TipoLinha.LETRA -> out += LinhaCifra(l.trim().replace(Regex("\\s{2,}"), " "), TipoLinha.LETRA)
+                TipoLinha.SECAO -> {
+                    if (out.isNotEmpty() && out.last().tipo != TipoLinha.VAZIA) out += LinhaCifra("", TipoLinha.VAZIA)
+                    out += LinhaCifra(l.trim().trim('[', ']', ':').trim(), TipoLinha.SECAO)
+                }
+                TipoLinha.VAZIA -> if (out.isNotEmpty() && out.last().tipo != TipoLinha.VAZIA) out += LinhaCifra("", TipoLinha.VAZIA)
+                else -> Unit
+            }
+        }
+        while (out.isNotEmpty() && out.last().tipo == TipoLinha.VAZIA) out.removeAt(out.size - 1)
+        // Títulos de parte sem letra embaixo (ex.: [Intro], [Solo]) não interessam na letra.
+        return out.filterIndexed { i, l -> l.tipo != TipoLinha.SECAO || out.getOrNull(i + 1)?.tipo == TipoLinha.LETRA }
+    }
+
     /** Linhas de tablatura seguidas ficam num bloco só (rolam juntas para o lado). */
     fun agrupar(linhas: List<LinhaCifra>): List<List<LinhaCifra>> {
         val out = mutableListOf<MutableList<LinhaCifra>>()
