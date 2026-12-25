@@ -28,3 +28,7 @@ A chave `app/orfeu-teste.jks` é só para testes, não para publicar na Play Sto
 - `./gradlew testDebugUnitTest assembleDebug` gera `app/build/outputs/apk/debug/app-debug.apk`
   (pacote `app.orfeu.teste`, instala ao lado de uma futura versão da loja).
 - No GitHub Actions o `versionCode` é o número da execução, então cada APK novo instala por cima do anterior.
+
+## Créditos
+
+- Ícones baseados no Lucide (ISC), https://lucide.dev.

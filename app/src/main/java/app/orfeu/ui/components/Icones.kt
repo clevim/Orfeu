@@ -8,7 +8,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
-/** Ícones de traço do Orfeu, desenhados a partir dos mesmos caminhos do design. */
+/**
+ * Ícones de traço do Orfeu: grade de 24, traço de 2, pontas e cantos arredondados.
+ * Baseados no Lucide (https://lucide.dev, licença ISC).
+ * Use com `Icon(Icones.X, tint = ...)`: a cor vem do tint.
+ */
 object Icones {
     private fun traco(nome: String, vararg caminhos: String): ImageVector {
         val b = ImageVector.Builder(name = nome, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
@@ -25,18 +29,83 @@ object Icones {
         return b.build()
     }
 
-    private const val circ = "a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0 -3.2 0"
+    /** Círculo como caminho (o PathParser não tem <circle>). */
+    private fun circulo(cx: Float, cy: Float, r: Float) = "M${cx - r} ${cy}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0"
 
-    val Casa = traco("casa", "M3 11l9-7 9 7v9H3z", "M10 20v-6h4v6")
-    val Lupa = traco("lupa", "M4 11a7 7 0 1 0 14 0a7 7 0 1 0 -14 0", "M20 20l-4-4")
-    val Afinar = traco("afinar", "M8 2h8l-1 7H9z", "M12 9v13", "M3.4 4$circ", "M3.4 8$circ", "M17.4 4$circ", "M17.4 8$circ")
-    val Coracao = traco("coracao", "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z")
-    val Pdf = traco("pdf", "M6 2h9l5 5v15H6z", "M14 2v6h6", "M9 13h8", "M9 17h6")
-    val Microfone = traco("mic", "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1 -6 0z", "M5 11a7 7 0 0 0 14 0", "M12 18v3")
-    val Nota = traco("nota", "M9 18V5l11-2v13", "M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M14 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0")
-    val Violao = traco("violao", "M4 16a5 5 0 1 0 10 0a5 5 0 1 0 -10 0", "M8.5 10a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0", "M14 8l7-6")
-    val Engrenagem = traco("eng", "M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1")
-    val Tocar = traco("tocar", "M8 5v14l11-7z")
-    val Pausar = traco("pausar", "M8 5v14", "M16 5v14")
-    val Som = traco("som", "M4 9v6h4l5 4V5L8 9z", "M16 9a4 4 0 0 1 0 6", "M18.5 6.5a8 8 0 0 1 0 11")
+    /** Lucide "house". */
+    val Casa = traco(
+        "casa",
+        "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",
+        "M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    )
+
+    /** Lucide "search". */
+    val Lupa = traco("lupa", circulo(11f, 11f, 8f), "M21 21l-4.3-4.3")
+
+    /** Medidor de afinador (Lucide "gauge"): o mesmo arco com ponteiro da tela de afinar. */
+    val Afinar = traco("afinar", "M12 14l4-4", "M3.34 19a10 10 0 1 1 17.32 0")
+
+    /** Lucide "heart". */
+    val Coracao = traco(
+        "coracao",
+        "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7z",
+    )
+
+    /** Lucide "file-text". */
+    val Pdf = traco(
+        "pdf",
+        "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z",
+        "M14 2v4a2 2 0 0 0 2 2h4",
+        "M10 9H8",
+        "M16 13H8",
+        "M16 17H8",
+    )
+
+    /** Lucide "mic". */
+    val Microfone = traco(
+        "mic",
+        "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z",
+        "M19 10v2a7 7 0 0 1-14 0v-2",
+        "M12 19v3",
+    )
+
+    /** Lucide "music". */
+    val Nota = traco("nota", "M9 18V5l12-2v13", circulo(6f, 18f, 3f), circulo(18f, 16f, 3f))
+
+    /** Lucide "guitar". */
+    val Violao = traco(
+        "violao",
+        "M11.9 12.1l4.514-4.514",
+        "M20.1 2.3a1 1 0 0 0-1.4 0l-1.114 1.114A2 2 0 0 0 17 4.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 17.828 7h1.344a2 2 0 0 0 1.414-.586L21.7 5.3a1 1 0 0 0 0-1.4z",
+        "M6 16l2 2",
+        "M8.2 9.9C8.7 8.8 9.8 8 11 8c2.8 0 5 2.2 5 5 0 1.2-.8 2.3-1.9 2.8l-.9.4A2 2 0 0 0 12 18a4 4 0 0 1-4 4c-3.3 0-6-2.7-6-6a4 4 0 0 1 4-4 2 2 0 0 0 1.8-1.2z",
+    )
+
+    /** Lucide "settings". */
+    val Engrenagem = traco(
+        "eng",
+        "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z",
+        circulo(12f, 12f, 3f),
+    )
+
+    /** Lucide "play". */
+    val Tocar = traco("tocar", "M6 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 6 19z")
+
+    /** Lucide "pause". */
+    val Pausar = traco(
+        "pausar",
+        "M7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z",
+        "M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z",
+    )
+
+    /** Lucide "volume-2". */
+    val Som = traco(
+        "som",
+        "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z",
+        "M16 9a5 5 0 0 1 0 6",
+        "M19.364 18.364a9 9 0 0 0 0-12.728",
+    )
+
+    /** Lucide "rotate-ccw". */
+    val Recomecar = traco("recomecar", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5")
 }

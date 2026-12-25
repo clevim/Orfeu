@@ -49,10 +49,11 @@ import androidx.navigation.navArgument
 import app.orfeu.data.Ajustes
 import app.orfeu.data.AjustesRepo
 import app.orfeu.data.Musica
+import app.orfeu.data.Rede
 import app.orfeu.data.Repertorio
 import app.orfeu.data.Tamanhos
 import app.orfeu.ui.components.Icones
-import app.orfeu.ui.components.Medalhao3D
+import app.orfeu.ui.components.SimboloOrfeu
 import app.orfeu.ui.screens.AfinadorTela
 import app.orfeu.ui.screens.AjustesTela
 import app.orfeu.ui.screens.BuscaTela
@@ -72,6 +73,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repo = AjustesRepo(applicationContext)
+        // O navegador oculto (para sites de cifra que recusam pedidos diretos) usa o contexto do app.
+        Rede.contexto = applicationContext
         setContent {
             val ajustesLidos by repo.fluxo.collectAsState(initial = null)
             val repertorioPronto by Repertorio.pronto.collectAsState()
@@ -96,7 +99,7 @@ class MainActivity : ComponentActivity() {
                     // Um instante enquanto lê os ajustes e o repertório: as telas só abrem com tudo pronto
                     // (senão uma cifra salva reaberta depois do app fechado não acharia o texto).
                     Box(Modifier.fillMaxSize().background(LocalCores.current.fundo), contentAlignment = Alignment.Center) {
-                        Medalhao3D(140.dp, descricao = "Orfeu")
+                        SimboloOrfeu(140.dp, descricao = "Orfeu")
                     }
                 } else {
                     App(ajustes) { f -> escopo.launch { repo.mudar(f) } }
@@ -161,8 +164,8 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
             ajustes = { nav.abrir(trava, "ajustes") },
             voltar = { nav.voltarUma(trava) },
             detalhe = { a ->
-                val v = a.versoes.first()
-                nav.abrir(trava, "musica?url=${enc(v.url)}&t=${enc(a.titulo)}&a=${enc(a.artista)}")
+                val v = a.versoes.firstOrNull()
+                if (v != null) nav.abrir(trava, "musica?url=${enc(v.url)}&t=${enc(a.titulo)}&a=${enc(a.artista)}")
             },
             ouvirCifra = { m ->
                 Repertorio.ultima.value = m
@@ -173,7 +176,8 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
     }
     // O rótulo das abas cresce com as letras, mas até um limite para "Repertório" caber.
     val escala = LocalDensity.current.fontScale
-    val tamRotulo = if (escala > 1.2f) (15f * 1.2f / escala).sp else 15.sp
+    // O rótulo cresce com a letra do celular só até caber "Repertório" (testado em 320 e 360 dp até 200%).
+    val tamRotulo = if (escala <= 1f) 15.sp else (14f / escala).sp
     Scaffold(
         containerColor = c.fundo,
         contentColor = c.texto,

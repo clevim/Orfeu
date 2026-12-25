@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
 
 data class Ajustes(
     /** tamanho da letra da cifra (índice em [Tamanhos.cifraSp]) */
-    val fonte: Int = 1,
+    val fonte: Int = 0,
     val claro: Boolean = false,
     val contraste: Boolean = false,
     val voz: Boolean = true,
@@ -55,7 +55,7 @@ class AjustesRepo(private val ctx: Context) {
     }
 
     private fun ler(p: Preferences) = Ajustes(
-        fonte = (p[K.fonte] ?: 1).coerceIn(0, Tamanhos.cifraSp.size - 1),
+        fonte = (p[K.fonte] ?: 0).coerceIn(0, Tamanhos.cifraSp.size - 1),
         claro = p[K.claro] ?: false,
         contraste = p[K.contraste] ?: false,
         voz = p[K.voz] ?: true,

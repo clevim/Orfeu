@@ -205,9 +205,8 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun abrirMicrofone(taxa: Int, bytes: Int): AudioRecord? {
-        // VOICE_RECOGNITION costuma vir sem controle automático de ganho e sem redução de ruído
-        for (fonte in intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)) {
+    private fun abrirMicrofone(taxa: Int, bytes: Int, fontes: IntArray): AudioRecord? {
+        for (fonte in fontes) {
             val rec = try {
                 AudioRecord(fonte, taxa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bytes)
             } catch (e: Exception) {
@@ -222,21 +221,37 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     /** Roda na thread de fundo: lê o microfone, filtra, detecta e manda a frequência (-1 sem nota, NaN pausado). */
     private fun CoroutineScope.ouvir(saida: SendChannel<Double>) {
         val taxa = 44100
+        val minBuf = AudioRecord.getMinBufferSize(taxa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        // VOICE_RECOGNITION costuma vir sem controle automático de ganho e sem redução de ruído,
+        // mas em alguns celulares ela entrega só silêncio: aí o laço reabre com o microfone comum (MIC).
+        var fontes = intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+        while (isActive) {
+            val trocar = ouvirCom(saida, taxa, minBuf, fontes)
+            if (!trocar) return
+            fontes = intArrayOf(MediaRecorder.AudioSource.MIC)
+        }
+    }
+
+    /** Devolve true quando a fonte só deu silêncio e vale tentar o microfone comum. */
+    private fun CoroutineScope.ouvirCom(saida: SendChannel<Double>, taxa: Int, minBuf: Int, fontes: IntArray): Boolean {
         val tam = 4096
         val passo = 2048
-        val minBuf = AudioRecord.getMinBufferSize(taxa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val rec = if (minBuf > 0) abrirMicrofone(taxa, maxOf(minBuf, taxa)) else null
+        val rec = if (minBuf > 0) abrirMicrofone(taxa, maxOf(minBuf, taxa), fontes) else null
         if (rec == null) {
             _mic.value = Microfone.FALHOU
             saida.close()
-            return
+            return false
         }
         var falhou = false
+        var trocar = false
+        var pico = 0f
+        val inicio = SystemClock.elapsedRealtime()
+        val podeTrocar = fontes.size > 1
         try {
             rec.startRecording()
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 falhou = true
-                return
+                return false
             }
             _mic.value = Microfone.LIGADO
             val detector = Detector(taxa)
@@ -256,7 +271,13 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
                     continue
                 }
                 erros = 0
-                for (i in 0 until n) bloco[i] = curta[i] / 32768f
+                for (i in 0 until n) {
+                    bloco[i] = curta[i] / 32768f
+                    val a = kotlin.math.abs(bloco[i])
+                    if (a > pico) pico = a
+                }
+                // 2 s de silêncio absoluto (zeros) = a fonte não entrega áudio neste celular
+                if (podeTrocar && pico < 0.0005f && SystemClock.elapsedRealtime() - inicio > 2000) { trocar = true; break }
                 filtro.aplicar(bloco, n)
                 System.arraycopy(janela, n, janela, 0, tam - n)
                 System.arraycopy(bloco, 0, janela, tam - n, n)
@@ -278,9 +299,12 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         } finally {
             try { rec.stop() } catch (_: Exception) { }
             rec.release()
-            _mic.value = if (falhou) Microfone.FALHOU else Microfone.DESLIGADO
-            saida.close()
+            if (!trocar) {
+                _mic.value = if (falhou) Microfone.FALHOU else Microfone.DESLIGADO
+                saida.close()
+            }
         }
+        return trocar
     }
 
     // ---------------- Análise (thread principal) ----------------

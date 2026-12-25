@@ -6,7 +6,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import app.orfeu.music.Cifra
+import app.orfeu.music.TipoLinha
+import app.orfeu.ui.theme.AtkinsonMono
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,17 +61,59 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.orfeu.music.Forma
 import app.orfeu.ui.theme.Cinzel
 import app.orfeu.ui.theme.LocalCores
 
+// ---------------------------------------------------------------------------------------------
+// Letra grande do celular
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Verdadeiro quando a letra do celular (com o aumento dos Ajustes) está bem grande (a partir de 145%).
+ * As telas trocam então para arranjos empilhados: lado a lado, as palavras quebravam no meio.
+ * No Android 14 ou mais novo a letra cresce menos que a escala (não linear), então isto é cauteloso.
+ */
+@Composable
+fun letraGrande(): Boolean = LocalDensity.current.fontScale >= 1.45f
+
+/**
+ * Tamanho de letra que acompanha a letra do celular só até [maxEscala].
+ * Para rótulos que precisam caber numa linha (abas, logotipo, rótulos de botão pequenos).
+ */
+@Composable
+fun spAte(sp: Float, maxEscala: Float = 1.3f): TextUnit {
+    val e = LocalDensity.current.fontScale
+    return if (e > maxEscala) (sp * maxEscala / e).sp else sp.sp
+}
+
+/**
+ * Tamanho da letra da cifra: o tamanho escolhido nos Ajustes do Orfeu, com o aumento do celular só até 130%.
+ * Com a letra do celular no dobro, os acordes já não cabiam em cima da sílaba e as palavras quebravam no meio;
+ * quem quer maior usa o "A+" da própria cifra.
+ */
+@Composable
+fun spCifra(tamSp: Int): TextUnit = spAte(tamSp.toFloat(), 1.3f)
+
+/**
+ * Junta informações curtas com " · ". As partes curtas não quebram no meio
+ * ("4 versões", "Cifra Club"); as compridas ("Ultimate Guitar", nome de cantor) quebram entre as palavras.
+ */
+fun juntarInfo(partes: List<String>): String =
+    partes.map { it.trim() }.filter { it.isNotEmpty() }
+        .joinToString(" · ") { if (it.length <= 11) it.replace(' ', '\u00A0') else it }
+
 @Composable
 fun Titulo(texto: String, modifier: Modifier = Modifier) {
     val c = LocalCores.current
-    Text(texto, modifier = modifier.semantics { heading() }, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 27.sp, color = c.texto, lineHeight = 31.sp)
+    // Até 140%: em Cinzel (maiúsculas largas) "REPERTÓRIO" quebrava no meio com a letra no dobro.
+    val tam = spAte(27f, 1.4f)
+    Text(texto, modifier = modifier.semantics { heading() }, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = tam, color = c.texto, lineHeight = tam * 1.15f)
 }
 
 @Composable
@@ -72,7 +125,7 @@ fun Voltar(texto: String = "Voltar", onClick: () -> Unit) {
     ) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = c.ouro)
         Spacer(Modifier.width(6.dp))
-        Text(texto, color = c.ouro, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+        Text(texto, color = c.ouro, fontWeight = FontWeight.Bold, fontSize = spAte(19f, 1.5f))
     }
 }
 
@@ -87,11 +140,20 @@ val RECUO_BOTAO = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
 
 /** Texto do botão; com [descricao], o leitor de tela lê a descrição no lugar dos símbolos (★ ▶ − A+). */
 @Composable
-private fun TextoBotao(texto: String, fonte: Int, descricao: String?) {
-    Text(
-        texto, fontWeight = FontWeight.Bold, fontSize = fonte.sp, lineHeight = (fonte + 4).sp, textAlign = TextAlign.Center,
-        modifier = if (descricao != null) Modifier.clearAndSetSemantics { contentDescription = descricao } else Modifier,
-    )
+internal fun TextoBotao(texto: String, fonte: Int, descricao: String?, icone: ImageVector? = null) {
+    val sem = if (descricao != null) Modifier.clearAndSetSemantics { contentDescription = descricao } else Modifier
+    if (icone == null) {
+        Text(texto, fontWeight = FontWeight.Bold, fontSize = fonte.sp, lineHeight = (fonte + 4).sp, textAlign = TextAlign.Center, modifier = sem)
+    } else {
+        // Ícone desenhado no lugar de "▶" e "■": o caractere virava emoji colorido em alguns celulares.
+        Row(sem, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Icon(icone, contentDescription = null, modifier = Modifier.size(if (texto.isEmpty()) 28.dp else 22.dp))
+            if (texto.isNotEmpty()) {
+                Spacer(Modifier.width(6.dp))
+                Text(texto, fontWeight = FontWeight.Bold, fontSize = fonte.sp, lineHeight = (fonte + 4).sp, textAlign = TextAlign.Center)
+            }
+        }
+    }
 }
 
 @Composable
@@ -102,6 +164,7 @@ fun BotaoOuro(
     fonte: Int = 19,
     habilitado: Boolean = true,
     descricao: String? = null,
+    icone: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     val c = LocalCores.current
@@ -110,11 +173,12 @@ fun BotaoOuro(
         onClick = onClick, modifier = modifier.toqueVivo(fonteToque).heightIn(min = maxOf(altura, ALVO_MIN)), enabled = habilitado, shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = c.ouro, contentColor = c.sobreOuro,
-            disabledContainerColor = c.linha, disabledContentColor = c.apoio,
+            // Apagado continua dourado (mais claro): o roxo de antes parecia um botão quebrado.
+            disabledContainerColor = c.ouro.copy(alpha = 0.30f), disabledContentColor = c.texto.copy(alpha = 0.6f),
         ),
         contentPadding = RECUO_BOTAO,
         interactionSource = fonteToque,
-    ) { TextoBotao(texto, fonte, descricao) }
+    ) { TextoBotao(texto, fonte, descricao, icone) }
 }
 
 @Composable
@@ -125,6 +189,7 @@ fun BotaoCartao(
     fonte: Int = 18,
     habilitado: Boolean = true,
     descricao: String? = null,
+    icone: ImageVector? = null,
     onClick: () -> Unit,
 ) {
     val c = LocalCores.current
@@ -138,26 +203,41 @@ fun BotaoCartao(
         ),
         contentPadding = RECUO_BOTAO,
         interactionSource = fonteToque,
-    ) { TextoBotao(texto, fonte, descricao) }
+    ) { TextoBotao(texto, fonte, descricao, icone) }
 }
 
 @Composable
 fun CartaoAcao(icone: ImageVector, titulo: String, sub: String, onClick: () -> Unit) {
     val c = LocalCores.current
-    Row(
-        Modifier.fillMaxWidth().toqueVivo().clip(RoundedCornerShape(20.dp)).background(c.cartao).border(2.dp, c.linha, RoundedCornerShape(20.dp))
-            .clickable(role = Role.Button, onClick = onClick).heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val grande = letraGrande()
+    val base = Modifier.fillMaxWidth().toqueVivo().clip(RoundedCornerShape(20.dp)).background(c.cartao).border(2.dp, c.linha, RoundedCornerShape(20.dp))
+        .clickable(role = Role.Button, onClick = onClick).heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 14.dp)
+    val circulo: @Composable () -> Unit = {
         Box(Modifier.size(50.dp).border(2.dp, c.ouro, CircleShape), contentAlignment = Alignment.Center) {
             Icon(icone, contentDescription = null, tint = c.ouro, modifier = Modifier.size(26.dp))
         }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
+    }
+    if (grande) {
+        // Letra grande: o ícone vai para cima e o texto ganha a largura toda (ao lado, "instrumento" quebrava no meio).
+        Column(base, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                circulo()
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro, modifier = Modifier.size(32.dp))
+            }
             Text(titulo, fontWeight = FontWeight.Bold, fontSize = 21.sp, color = c.texto)
             if (sub.isNotEmpty()) Text(sub, fontSize = 17.sp, color = c.apoio)
         }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro)
+    } else {
+        Row(base, verticalAlignment = Alignment.CenterVertically) {
+            circulo()
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(titulo, fontWeight = FontWeight.Bold, fontSize = 21.sp, color = c.texto)
+                if (sub.isNotEmpty()) Text(sub, fontSize = 17.sp, color = c.apoio)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro)
+        }
     }
 }
 
@@ -235,10 +315,11 @@ fun Diagrama(nome: String, forma: Forma?, cordas: Int) {
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.width(96.dp).clearAndSetSemantics { contentDescription = falado },
     ) {
-        Text(nome, color = c.acorde, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        // Numa linha só: "E/G#" quebrava em duas com a letra grande e empurrava o desenho para baixo.
+        Text(nome, color = c.acorde, fontWeight = FontWeight.Bold, fontSize = spAte(20f, 1.25f), maxLines = 1, softWrap = false)
         if (forma == null) {
             Box(Modifier.height(86.dp), contentAlignment = Alignment.Center) {
-                Text("sem desenho", fontSize = 15.sp, color = c.apoio, textAlign = TextAlign.Center)
+                Text("sem desenho", fontSize = spAte(15f, 1.3f), lineHeight = spAte(19f, 1.3f), color = c.apoio, textAlign = TextAlign.Center)
             }
             return@Column
         }
@@ -291,4 +372,97 @@ fun descreverAcorde(nome: String, forma: Forma?, cordas: Int): String {
         }
     }
     return "Acorde $falado. " + partes.joinToString(", ") + "."
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cifra desenhada pelo motor do Orfeu (página da música e "Tocar junto")
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A cifra no motor do Orfeu: acordes em ouro em cima da sílaba, letra embaixo, linhas compridas
+ * quebradas junto com o acorde de cima (a quebra comum separava o acorde da sílaba dele).
+ * [tamSp] é o tamanho dos Ajustes; o aumento do celular entra só até 130% (ver [spCifra]).
+ */
+@Composable
+fun CifraDesenhada(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int, modifier: Modifier = Modifier) {
+    val c = LocalCores.current
+    val tam = spCifra(tamSp)
+    val medidor = rememberTextMeasurer()
+    val densidade = LocalDensity.current
+    val larguraLetra = remember(tam, medidor, densidade) {
+        val estilo = TextStyle(fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam)
+        (medidor.measure(AnnotatedString("M".repeat(20)), estilo).size.width / 20f).coerceAtLeast(1f)
+    }
+    BoxWithConstraints(modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(16.dp)).padding(14.dp)) {
+        // Uma coluna de folga; sem mínimo alto (com mínimo 12 a letra enorme passava da borda e quebrava no meio).
+        val colunas = ((constraints.maxWidth / larguraLetra).toInt() - 1).coerceAtLeast(8)
+        val blocos = remember(texto, transposicao, bemol, colunas) { Cifra.agrupar(Cifra.montar(texto, transposicao, bemol, colunas)) }
+        Column {
+            blocos.forEach { bloco ->
+                val l = bloco.first()
+                when (l.tipo) {
+                    TipoLinha.TAB -> Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                        val t = tam * 0.75f
+                        Text(bloco.joinToString("\n") { it.texto }, fontFamily = AtkinsonMono, fontSize = t, lineHeight = t * 1.2f, color = c.texto, softWrap = false)
+                    }
+                    TipoLinha.ACORDES -> Text(l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.25f, color = c.acorde)
+                    TipoLinha.SECAO -> Text(l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.3f, color = c.ouro)
+                    TipoLinha.VAZIA -> Spacer(Modifier.height(with(densidade) { (tam * 0.6f).toDp() }))
+                    TipoLinha.LETRA -> Text(l.texto, fontFamily = AtkinsonMono, fontSize = tam, lineHeight = tam * 1.3f, color = c.texto)
+                }
+            }
+        }
+    }
+}
+
+/** Os acordes da música como fichas douradas que quebram em linhas (antes era um texto solto com espaços). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FichasAcordes(acordes: List<String>, modifier: Modifier = Modifier) {
+    val c = LocalCores.current
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        acordes.forEach { a ->
+            Box(
+                Modifier.heightIn(min = 40.dp).background(c.ouro.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                    .border(1.dp, c.ouro.copy(alpha = 0.45f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(a, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = spAte(20f, 1.5f), color = c.acorde, maxLines = 1, softWrap = false) }
+        }
+    }
+}
+
+/** Aviso de erro com cara de cartão (antes era só um texto solto na tela). */
+@Composable
+fun CaixaAviso(texto: String, modifier: Modifier = Modifier, acoes: @Composable () -> Unit = {}) {
+    val c = LocalCores.current
+    Column(
+        modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(18.dp)).border(2.dp, c.ouro.copy(alpha = 0.45f), RoundedCornerShape(18.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(Modifier.size(30.dp).border(2.dp, c.ouro, CircleShape), contentAlignment = Alignment.Center) {
+                // Altura de linha igual à letra: a altura padrão (28 sp) crescia com a letra do celular e empurrava o "!" para fora do círculo.
+                Text("!", color = c.ouro, fontWeight = FontWeight.Bold, fontSize = spAte(17f, 1f), lineHeight = spAte(17f, 1f), maxLines = 1)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(texto, fontSize = 19.sp, lineHeight = 26.sp, color = c.texto, modifier = Modifier.weight(1f))
+        }
+        acoes()
+    }
+}
+
+/** Aviso por cima do player do YouTube enquanto ainda não há vídeo (antes era só um retângulo preto). */
+@Composable
+fun AvisoPlayer(texto: String, modifier: Modifier = Modifier) {
+    val c = LocalCores.current
+    Column(
+        modifier.background(Color(0xFF05091A)).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.size(56.dp).border(2.dp, c.ouro.copy(alpha = 0.7f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icones.Tocar, contentDescription = null, tint = c.ouro, modifier = Modifier.size(28.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(texto, color = Color(0xFFDCE2F2), fontSize = spAte(17f, 1.3f), textAlign = TextAlign.Center, maxLines = 3)
+    }
 }

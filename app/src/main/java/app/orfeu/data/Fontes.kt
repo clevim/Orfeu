@@ -146,7 +146,7 @@ object Fontes {
         synchronized(guardadas) { guardadas[url] }?.let { return@withContext it }
         val f = paraUrl(url)
         val endereco = f?.endereco(url) ?: url
-        val html = Rede.texto(endereco)
+        val html = if (f === FonteCifraClub) CifraClub.baixarHtml(endereco) else Rede.pagina(endereco)
         val b = if (f != null) f.lerPagina(html, endereco) else Generica.lerPagina(html, endereco)
         synchronized(guardadas) { guardadas[url] = b }
         b
@@ -245,7 +245,7 @@ object Fontes {
 object FonteCifraClub : Fonte {
     override val id = "cifraclub"
     override val nome = "Cifra Club"
-    override fun eDaqui(url: String) = url.contains("cifraclub.com.br", ignoreCase = true)
+    override fun eDaqui(url: String) = Regex("cifraclub\\.com(\\.br)?(/|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)
     override fun endereco(url: String) = CifraClub.normalizarLink(url) ?: url
     override suspend fun buscar(q: String): List<Achado> = CifraClub.buscar(q).map { r ->
         Achado(r.titulo, r.artista, listOf(Versao(id, r.url, "Principal"), Versao(id, r.url + "simplificada.html", "Simplificada")))
@@ -300,7 +300,7 @@ object FonteUltimateGuitar : Fonte {
     }
 
     override suspend fun buscar(q: String): List<Achado> = withContext(Dispatchers.IO) {
-        val html = Rede.texto("https://www.ultimate-guitar.com/search.php?search_type=title&value=${Rede.cod(q)}")
+        val html = Rede.pagina("https://www.ultimate-guitar.com/search.php?search_type=title&value=${Rede.cod(q)}")
         lerBusca(html)
     }
 
@@ -389,7 +389,7 @@ object Generica {
  * Só ficam os sites de cifra conhecidos, para não trazer página qualquer.
  */
 object BuscaNaWeb {
-    private val SITES = listOf("cifraclub.com.br", "cifras.com.br", "ultimate-guitar.com", "e-chords.com", "cifrasonline.com.br")
+    private val SITES = listOf("cifraclub.com.br", "cifraclub.com", "cifras.com.br", "ultimate-guitar.com", "e-chords.com", "cifrasonline.com.br")
 
     suspend fun buscar(q: String): List<Achado> = withContext(Dispatchers.IO) {
         val termo = "cifra $q"

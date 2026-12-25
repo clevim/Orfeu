@@ -25,18 +25,53 @@ object Rede {
         .build()
 
     private const val AGENTE =
-        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-    /** Baixa a página como texto. Sem internet: IOException. Resposta de erro: ErroHttp. */
+    /** Contexto do app (posto pela MainActivity), para o navegador oculto. */
+    @Volatile
+    var contexto: android.content.Context? = null
+
+    /**
+     * Baixa a página como texto, com os mesmos cabeçalhos de um navegador de celular
+     * (sem eles alguns sites de cifra respondem 403). Sem internet: IOException. Resposta de erro: ErroHttp.
+     */
     fun texto(url: String): String {
         val req = Request.Builder().url(url)
             .header("User-Agent", AGENTE)
-            .header("Accept-Language", "pt-BR,pt;q=0.9")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+            .header("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7")
+            .header("Referer", "https://www.google.com/")
+            .header("Upgrade-Insecure-Requests", "1")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "cross-site")
+            .header("Sec-Fetch-User", "?1")
+            .header("sec-ch-ua", "\"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\", \"Google Chrome\";v=\"131\"")
+            .header("sec-ch-ua-mobile", "?1")
+            .header("sec-ch-ua-platform", "\"Android\"")
             .build()
         cliente.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw ErroHttp(r.code)
             return r.body?.string() ?: ""
         }
+    }
+
+    /**
+     * Página de cifra: tenta o pedido direto (rápido) e, se o site recusar (403/429/503)
+     * ou mandar a checagem anti-robô, abre num navegador de verdade escondido (WebView).
+     */
+    suspend fun pagina(url: String): String {
+        val direto = try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { texto(url) }
+        } catch (e: ErroHttp) {
+            if (e.codigo != 403 && e.codigo != 429 && e.codigo != 503) throw e
+            null
+        }
+        if (direto != null && !NavegadorOculto.ehChecagem(direto)) return direto
+        val ctx = contexto ?: throw ErroHttp(403)
+        val html = NavegadorOculto.baixar(ctx, url)
+        if (html.isNullOrBlank()) throw ErroHttp(403)
+        return html
     }
 
     fun cod(s: String): String = URLEncoder.encode(s, "UTF-8")
@@ -74,7 +109,7 @@ object CifraClub {
     /** Sugestões usadas pelo campo de busca do próprio site. Endereço não confirmado: se falhar, usamos os planos B. */
     private const val SUGESTOES = "https://solr.sscdn.co/cc/h2/?q="
 
-    private val RE_LINK = Regex("(?:https?://)?(?:[a-z0-9-]+\\.)*cifraclub\\.com\\.br(/\\S*)?", RegexOption.IGNORE_CASE)
+    private val RE_LINK = Regex("(?:https?://)?(?:[a-z0-9-]+\\.)*cifraclub\\.com(?:\\.br)?(/\\S*)?", RegexOption.IGNORE_CASE)
     private val RE_TOM = Regex("[A-G][#b]?(?:m(?!aj))?")
 
     /**
@@ -155,9 +190,23 @@ object CifraClub {
         return listOf(Resultado(musica, artista, "$SITE/$sa/$sm/"))
     }
 
-    suspend fun baixar(url: String): CifraBaixada = withContext(Dispatchers.IO) {
+    suspend fun baixar(url: String): CifraBaixada {
         val endereco = normalizarLink(url) ?: url
-        lerPagina(Rede.texto(endereco), url)
+        return lerPagina(baixarHtml(endereco), url)
+    }
+
+    /**
+     * O Cifra Club passou a usar também www.cifraclub.com (o .com.br redireciona).
+     * Tenta os dois endereços; cada um já cai no navegador oculto se o site recusar.
+     */
+    suspend fun baixarHtml(endereco: String): String {
+        val alternativo = if (endereco.contains("cifraclub.com.br")) endereco.replace("cifraclub.com.br", "cifraclub.com") else null
+        return try {
+            Rede.pagina(endereco)
+        } catch (e: ErroHttp) {
+            if (alternativo == null || e.codigo == 404) throw e
+            Rede.pagina(alternativo)
+        }
     }
 
     /** Tira a cifra, o título, o artista e o tom da página da música. */
