@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Orfeu" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/marinho</item>
+        <item name="android:statusBarColor">@color/marinho</item>
+        <item name="android:navigationBarColor">@color/marinho</item>
+    </style>
+</resources>
