@@ -17,24 +17,29 @@ android {
         versionName = "0.1.0"
     }
 
+    // Chave de teste: fica fora do repositório (ele é público). No GitHub Actions ela é criada uma vez
+    // e guardada no cache, para cada APK novo instalar por cima do anterior. Sem ela, usa a chave de debug.
+    val chave = file("orfeu-teste.jks")
     signingConfigs {
-        create("teste") {
-            storeFile = file("orfeu-teste.jks")
-            storePassword = "orfeuteste"
-            keyAlias = "orfeu"
-            keyPassword = "orfeuteste"
+        if (chave.exists()) {
+            create("teste") {
+                storeFile = chave
+                storePassword = System.getenv("ORFEU_SENHA") ?: "orfeuteste"
+                keyAlias = "orfeu"
+                keyPassword = System.getenv("ORFEU_SENHA") ?: "orfeuteste"
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("teste")
+            if (chave.exists()) signingConfig = signingConfigs.getByName("teste")
             applicationIdSuffix = ".teste"
             versionNameSuffix = "-teste"
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("teste")
+            if (chave.exists()) signingConfig = signingConfigs.getByName("teste")
         }
     }
     compileOptions {

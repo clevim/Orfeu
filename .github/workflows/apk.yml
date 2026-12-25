@@ -3,7 +3,6 @@ name: APK de teste
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -24,6 +23,18 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      # A chave de teste não vai para o repositório público: é criada uma vez e fica no cache do Actions.
+      - name: Chave de teste (cache)
+        uses: actions/cache@v4
+        with:
+          path: app/orfeu-teste.jks
+          key: orfeu-chave-teste-v1
+      - name: Criar a chave de teste (só na primeira vez)
+        run: |
+          if [ ! -f app/orfeu-teste.jks ]; then
+            keytool -genkeypair -v -keystore app/orfeu-teste.jks -alias orfeu -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass orfeuteste -keypass orfeuteste -dname "CN=Orfeu teste, O=Orfeu, C=BR"
+          fi
       - name: Testes de lógica
         run: chmod +x gradlew && ./gradlew testDebugUnitTest --stacktrace
       - name: Relatório dos testes (se falhar)
@@ -42,7 +53,6 @@ jobs:
           name: orfeu-teste
           path: orfeu-teste-*.apk
       - name: Publicar na página de testes
-        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
