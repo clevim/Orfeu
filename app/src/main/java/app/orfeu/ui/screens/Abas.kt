@@ -316,8 +316,16 @@ fun BuscaTela(inicial: String, r: Rotas) {
                 resultados.isNullOrEmpty() -> "Não achei em nenhum site. Tente \"nome da música - cantor\" ou cole o link de uma cifra."
                 else -> null
             }
+            // Testa em segundo plano se as primeiras músicas abrem: as que abrem sobem na lista,
+            // as que o site não deixa ler descem para o fim. A cifra testada já fica guardada.
+            resultados.orEmpty().take(8).forEach { a ->
+                launch {
+                    for (v in a.versoes.take(2)) if (Fontes.verificar(v.url)) break
+                }
+            }
         }
     }
+    val estado by Fontes.acessivel.collectAsState()
     val falar = lancadorVoz { q = it; buscar() }
     // Veio uma busca nova da tela de Início (ou o app voltou depois de fechado): busca de novo.
     LaunchedEffect(inicial) {
@@ -343,14 +351,21 @@ fun BuscaTela(inicial: String, r: Rotas) {
                 msg != null -> Text(msg, fontSize = 19.sp, color = c.texto)
                 lista != null -> {
                     Text("${quantos(lista.size, "música encontrada", "músicas encontradas")}", fontSize = 18.sp, color = c.apoio)
-                    lista.forEachIndexed { i, a ->
+                    val ordem = remember(lista, estado) { Fontes.ordenarAchados(lista, estado) }
+                    ordem.forEachIndexed { i, a ->
+                        val fechada = a.versoes.isNotEmpty() && a.versoes.all { estado[it.url] == false }
                         val guardada = a.versoes.any { v -> Repertorio.acharPorUrl(v.url) != null }
                         val versoes = quantos(a.versoes.size, "versão", "versões")
-                        val info = juntarInfo(listOf(versoes) + a.sites.take(3) + listOfNotNull(if (guardada) "salva" else null))
-                        EntradaSuave(atraso = i * 50) {
-                            ItemMusica(a.titulo, a.artista, info) {
-                                Selecao.achado = a
-                                r.detalhe(a)
+                        val info = juntarInfo(
+                            listOf(versoes) + a.sites.take(3) + listOfNotNull(if (guardada) "salva" else null, if (fechada) "não abre agora" else null),
+                        )
+                        // chave fixa por música: quando a lista se reordena, cada cartão vai junto com a sua música
+                        androidx.compose.runtime.key(a.chave) {
+                            EntradaSuave(atraso = i * 50) {
+                                ItemMusica(a.titulo, a.artista, info) {
+                                    Selecao.achado = a
+                                    r.detalhe(a)
+                                }
                             }
                         }
                     }

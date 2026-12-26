@@ -386,6 +386,13 @@ fun descreverAcorde(nome: String, forma: Forma?, cordas: Int): String {
 @Composable
 fun CifraDesenhada(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int, modifier: Modifier = Modifier) {
     val c = LocalCores.current
+    CifraSemCaixa(texto, transposicao, bemol, tamSp, modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(16.dp)).padding(14.dp))
+}
+
+/** A mesma cifra do [CifraDesenhada], sem o cartão em volta (a cifra solta na página, com a largura toda). */
+@Composable
+fun CifraSemCaixa(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int, modifier: Modifier = Modifier) {
+    val c = LocalCores.current
     val tam = spCifra(tamSp)
     val medidor = rememberTextMeasurer()
     val densidade = LocalDensity.current
@@ -393,7 +400,7 @@ fun CifraDesenhada(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int,
         val estilo = TextStyle(fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam)
         (medidor.measure(AnnotatedString("M".repeat(20)), estilo).size.width / 20f).coerceAtLeast(1f)
     }
-    BoxWithConstraints(modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(16.dp)).padding(14.dp)) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
         // Uma coluna de folga; sem mínimo alto (com mínimo 12 a letra enorme passava da borda e quebrava no meio).
         val colunas = ((constraints.maxWidth / larguraLetra).toInt() - 1).coerceAtLeast(8)
         val blocos = remember(texto, transposicao, bemol, colunas) { Cifra.agrupar(Cifra.montar(texto, transposicao, bemol, colunas)) }
@@ -464,5 +471,32 @@ fun AvisoPlayer(texto: String, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(10.dp))
         Text(texto, color = Color(0xFFDCE2F2), fontSize = spAte(17f, 1.3f), textAlign = TextAlign.Center, maxLines = 3)
+    }
+}
+
+/**
+ * Botão só com ícone, do tamanho mínimo de toque (52 dp). [descricao] é o nome lido pelo leitor de tela.
+ * [contorno] desenha um aro fino (para não parecer um enfeite solto); [ativo] pinta de dourado.
+ */
+@Composable
+fun BotaoIcone(
+    icone: ImageVector,
+    descricao: String,
+    modifier: Modifier = Modifier,
+    contorno: Boolean = false,
+    ativo: Boolean = false,
+    tamanhoIcone: Dp = 26.dp,
+    onClick: () -> Unit,
+) {
+    val c = LocalCores.current
+    Box(
+        modifier.size(ALVO_MIN).toqueVivo().clip(CircleShape)
+            .background(if (ativo) c.ouro else Color.Transparent)
+            .then(if (contorno && !ativo) Modifier.border(1.5.dp, c.linha, CircleShape) else Modifier)
+            .clickable(role = Role.Button, onClickLabel = null, onClick = onClick)
+            .semantics { contentDescription = descricao },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icone, contentDescription = null, tint = if (ativo) c.sobreOuro else c.ouro, modifier = Modifier.size(tamanhoIcone))
     }
 }

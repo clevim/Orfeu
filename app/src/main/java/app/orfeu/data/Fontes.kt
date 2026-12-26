@@ -8,6 +8,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -135,6 +136,60 @@ object Fontes {
 
     private fun limparUrl(u: String) = u.substringBefore('#').substringBefore('?').trimEnd('/').lowercase()
         .replace("://m.", "://www.").replace("http://", "https://")
+
+    private val _acessivel = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
+    /**
+     * Endereços já testados: true = a cifra abriu, false = o site não deixou ler (ou não tem cifra).
+     * A busca e a página da música usam isso para pôr primeiro as versões que abrem.
+     */
+    val acessivel: kotlinx.coroutines.flow.StateFlow<Map<String, Boolean>> = _acessivel
+
+    private val testes = kotlinx.coroutines.sync.Semaphore(3)
+
+    /** Testa se a versão abre (baixando de verdade; o resultado fica guardado e a cifra também). */
+    suspend fun verificar(url: String): Boolean {
+        _acessivel.value[url]?.let { return it }
+        val ok = testes.withPermit {
+            _acessivel.value[url] ?: try {
+                baixar(url)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                // sem internet não quer dizer que a versão é ruim: não marca
+                return@withPermit null
+            } catch (e: Exception) {
+                false
+            }
+        } ?: return true
+        _acessivel.value = _acessivel.value + (url to ok)
+        return ok
+    }
+
+    /** Marca o resultado de um download feito fora do teste (ex.: a pessoa abriu a versão). */
+    fun marcar(url: String, ok: Boolean) {
+        _acessivel.value = _acessivel.value + (url to ok)
+    }
+
+    /**
+     * Ordena para cima o que abre: versões testadas que abriram primeiro, depois as ainda não testadas,
+     * e por último as que o site não deixou ler. Dentro de cada grupo mantém a ordem original.
+     */
+    fun ordenarVersoes(v: List<Versao>, estado: Map<String, Boolean>): List<Versao> =
+        v.withIndex().sortedWith(compareBy<IndexedValue<Versao>> { when (estado[it.value.url]) { true -> 0; null -> 1; false -> 2 } }.thenBy { it.index }).map { it.value }
+
+    fun ordenarAchados(a: List<Achado>, estado: Map<String, Boolean>): List<Achado> =
+        a.map { it.copy(versoes = ordenarVersoes(it.versoes, estado)) }.withIndex().sortedWith(
+            compareBy<IndexedValue<Achado>> { iv ->
+                val ach = iv.value
+                when {
+                    ach.versoes.any { estado[it.url] == true } -> 0
+                    ach.versoes.all { estado[it.url] == false } -> 2
+                    else -> 1
+                }
+            }.thenBy { it.index },
+        ).map { it.value }
 
     /** Cifras baixadas há pouco (a página da música e a tela da cifra usam a mesma, sem baixar duas vezes). */
     private val guardadas = object : LinkedHashMap<String, CifraBaixada>(16, 0.75f, true) {
