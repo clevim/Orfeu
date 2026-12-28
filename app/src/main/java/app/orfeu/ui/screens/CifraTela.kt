@@ -1,7 +1,5 @@
 package app.orfeu.ui.screens
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -10,11 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.disabled
-import app.orfeu.ui.components.BotaoIcone
 import app.orfeu.ui.components.LinhaInterruptor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -25,10 +21,14 @@ import app.orfeu.ui.components.spAte
 import app.orfeu.ui.components.letraGrande
 import app.orfeu.ui.components.juntarInfo
 import app.orfeu.ui.components.CaixaAviso
+import app.orfeu.ui.components.Ajustador
+import app.orfeu.ui.components.BarraVoltarInicio
+import app.orfeu.ui.components.RolarSozinho
+import app.orfeu.ui.components.linhasPorMinuto
+import app.orfeu.ui.theme.Atkinson
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -63,7 +63,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,13 +98,11 @@ import app.orfeu.ui.components.CarregandoOrfeu
 import app.orfeu.ui.components.EntradaSuave
 import app.orfeu.ui.components.BotaoOuro
 import app.orfeu.ui.components.Diagrama
-import app.orfeu.ui.components.Voltar
 import app.orfeu.ui.components.toqueVivo
 import app.orfeu.ui.theme.AtkinsonMono
 import app.orfeu.ui.theme.Cinzel
 import app.orfeu.ui.theme.LocalCores
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** Escolhas que valem enquanto o app está aberto: o próximo acorde abre com o mesmo instrumento. */
@@ -116,15 +113,21 @@ private object SessaoCifra {
     var verAcordes = false
 }
 
-/** Linhas da cifra por minuto em cada velocidade (1 = bem devagar ... 6 = rápido). */
-private val LINHAS_POR_MINUTO = listOf(8f, 12f, 17f, 23f, 30f, 38f)
-
-private fun linhasPorMinuto(vel: Int): Float =
-    LINHAS_POR_MINUTO[(vel - Tamanhos.VEL_MIN).coerceIn(0, LINHAS_POR_MINUTO.size - 1)]
+/** Abaixo de tantas letras por linha a cifra quebra demais: aparece a dica de virar o celular. */
+private const val COLUNAS_APERTADAS = 28
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, ouvir: (Musica) -> Unit) {
+fun CifraTela(
+    url: String?,
+    id: String?,
+    ajustes: Ajustes,
+    voltar: () -> Unit,
+    ouvir: (Musica) -> Unit,
+    inicio: () -> Unit = voltar,
+    /** grava nos Ajustes (o tamanho da letra escolhido aqui vale para as próximas cifras) */
+    mudarAjustes: ((Ajustes) -> Ajustes) -> Unit = {},
+) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val densidade = LocalDensity.current
@@ -142,7 +145,7 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
     var afinViola by remember { mutableIntStateOf(SessaoCifra.afinacaoViola) }
     var confirmarTirar by remember { mutableStateOf(false) }
     val grande = letraGrande()
-    // Tom, letra, desenhos, salvar e ouvir ficam guardados no painel de ajustes: a cifra ocupa a tela.
+    // Letra, desenhos, salvar e ouvir ficam no painel de ajustes; o tom fica também na barra de baixo.
     var ajustesAbertos by remember { mutableStateOf(false) }
     var verAcordes by remember { mutableStateOf(SessaoCifra.verAcordes) }
     val salvas by Repertorio.lista.collectAsState()
@@ -210,6 +213,13 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
         lembrarEscolhas()
     }
 
+    /** A+ / A−: muda na hora e grava nos Ajustes (antes voltava ao tamanho antigo na próxima cifra). */
+    fun mudarFonte(d: Int) {
+        val nova = (fonte + d).coerceIn(0, Tamanhos.cifraSp.size - 1)
+        fonte = nova
+        mudarAjustes { it.copy(fonte = nova) }
+    }
+
     fun alternarRolagem() {
         if (!rolar && rolagem.maxValue > 0 && rolagem.value >= rolagem.maxValue) {
             // Chegou no fim: começa de novo lá de cima.
@@ -227,26 +237,7 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
     // Tamanho de verdade na tela: o dos Ajustes, com o aumento do celular só até 130% (ver spCifra).
     val tam = spCifra(tamSp)
     val pxPorSegundo = with(densidade) { (tam * 1.3f).toPx() } * linhasPorMinuto(vel) / 60f
-    LaunchedEffect(rolar, pxPorSegundo) {
-        if (!rolar) return@LaunchedEffect
-        var antes = withFrameNanos { it }
-        while (isActive) {
-            val agora = withFrameNanos { it }
-            val dt = ((agora - antes) / 1_000_000_000f).coerceIn(0f, 0.1f)
-            antes = agora
-            if (rolagem.isScrollInProgress) continue
-            if (rolagem.value >= rolagem.maxValue) {
-                rolar = false
-                break
-            }
-            try {
-                rolagem.scrollBy(pxPorSegundo * dt)
-            } catch (e: CancellationException) {
-                // o dedo do usuário tomou a rolagem: só seguimos se a tela ainda está rolando
-                if (!isActive) throw e
-            }
-        }
-    }
+    RolarSozinho(rolar, rolagem, pxPorSegundo) { rolar = false }
 
     val m0 = musica
     val tomAtual = if (m0 != null && m0.tom.isNotEmpty()) Acordes.transpor(m0.tom, transp, Acordes.bemolPara(m0.tom, transp)) else ""
@@ -254,27 +245,18 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
     val descTransp = if (transp == 0) null else Acordes.descreverTransposicao(transp)
     Column(Modifier.fillMaxSize()) {
         val m = musica
-        // Barra de cima fina: voltar, nome da música (uma linha) e o botão dos ajustes. O resto fica no painel.
-        Row(
-            Modifier.fillMaxWidth().background(c.barra).heightIn(min = 60.dp).padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BotaoIcone(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onClick = voltar)
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                if (m != null) {
-                    Text(
-                        m.titulo, fontWeight = FontWeight.Bold, fontSize = spAte(19f, 1.3f), lineHeight = spAte(23f, 1.3f), color = c.texto,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
-                    )
-                    val sub = juntarInfo(listOfNotNull(m.artista.ifEmpty { null }, tomAtual.ifEmpty { null }?.let { "Tom $it" }, descTransp))
-                    if (sub.isNotEmpty()) {
-                        Text(sub, fontSize = spAte(14f, 1.3f), lineHeight = spAte(18f, 1.3f), color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+        // Barra de cima: "← Voltar" e "Início"; embaixo o nome da música e o tom (uma linha cada).
+        Column(Modifier.fillMaxWidth().background(c.barra).padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 6.dp)) {
+            BarraVoltarInicio(voltar, inicio)
             if (m != null) {
-                BotaoIcone(Icones.Engrenagem, "Ajustes da cifra: tom, letra, desenhos dos acordes, salvar e ouvir", contorno = true) {
-                    ajustesAbertos = true
+                Text(
+                    m.titulo, fontWeight = FontWeight.Bold, fontSize = spAte(19f, 1.3f), lineHeight = spAte(23f, 1.3f), color = c.texto,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp).semantics { heading() },
+                )
+                // Só o essencial: o tom (e quanto mudou). O artista sai daqui quando há tom (a linha era cortada no meio).
+                val sub = if (tomAtual.isNotEmpty()) juntarInfo(listOfNotNull("Tom $tomAtual", descTransp)) else m.artista
+                if (sub.isNotEmpty()) {
+                    Text(sub, fontSize = spAte(15f, 1.3f), lineHeight = spAte(19f, 1.3f), color = c.apoio, maxLines = 2, modifier = Modifier.padding(start = 4.dp))
                 }
             }
         }
@@ -318,6 +300,13 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                             }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
+                        if (colunas < COLUNAS_APERTADAS) {
+                            // Letra grande numa tela estreita: as frases quebram no meio. Deitado cabe mais.
+                            Text(
+                                "Vire o celular de lado para caber melhor.", fontSize = spAte(15f, 1.3f), lineHeight = spAte(19f, 1.3f),
+                                color = c.apoio, modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                        }
                         blocos.forEach { bloco ->
                             val l = bloco.first()
                             when (l.tipo) {
@@ -334,9 +323,10 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                                     l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam,
                                     lineHeight = tam * 1.25f, color = c.acorde,
                                 )
+                                // Nome da parte sem colchetes, em destaque ("Primeira Parte", "Refrão").
                                 TipoLinha.SECAO -> Text(
-                                    l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam,
-                                    lineHeight = tam * 1.3f, color = c.ouro,
+                                    l.texto, fontFamily = Atkinson, fontWeight = FontWeight.Bold, fontSize = tam,
+                                    lineHeight = tam * 1.3f, color = c.ouro, modifier = Modifier.padding(top = 4.dp).semantics { heading() },
                                 )
                                 TipoLinha.VAZIA -> Spacer(Modifier.height(with(densidade) { (tam * 0.6f).toDp() }))
                                 TipoLinha.LETRA -> Text(
@@ -363,22 +353,40 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                         }
                     }
                 }
-                // Rolagem automática: uma linha fina embaixo, perto do polegar. Enquanto rola fica mais discreta.
-                Row(
-                    Modifier.fillMaxWidth().alpha(if (rolar) 0.75f else 1f).background(c.barra).padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // Barra de baixo, perto do polegar: o tom à vista ("Tom − G +") com "Ajustes" ao lado,
+                // e "Rolar" com a velocidade. Com a letra grande, a velocidade ganha uma linha só dela.
+                // Enquanto rola os botões continuam inteiros (antes ficavam meio apagados e pareciam desligados).
+                val tom: @Composable () -> Unit = {
+                    Ajustador(
+                        "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
+                        descricao = if (tomAtual.isNotEmpty()) "Tom $tomAtual" + (descTransp?.let { ", $it" } ?: "") else "Tom",
+                        menos = "Baixar meio tom", mais = "Subir meio tom", aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
+                    )
+                }
+                val velocidade: @Composable () -> Unit = {
+                    Ajustador(
+                        "Velocidade", "$vel", descricao = "Velocidade $vel de ${Tamanhos.VEL_MAX}", menos = "Mais devagar", mais = "Mais rápido",
+                        podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
+                        aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+                    )
+                }
+                Column(
+                    Modifier.fillMaxWidth().background(c.barra).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    BotaoRolar(rolar, Modifier.weight(1f)) { alternarRolagem() }
-                    Spacer(Modifier.width(2.dp))
-                    BotaoRedondo("−", "Mais devagar", vel > Tamanhos.VEL_MIN) { mudarVelocidade(-1) }
-                    Column(
-                        Modifier.widthIn(min = 40.dp).clearAndSetSemantics { contentDescription = "Velocidade $vel de ${Tamanhos.VEL_MAX}" },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        if (!grande) Text("veloc.", fontSize = spAte(12f, 1.15f), lineHeight = spAte(14f, 1.15f), color = c.apoio, maxLines = 1, softWrap = false)
-                        Text("$vel", fontSize = spAte(22f, 1.3f), lineHeight = spAte(25f, 1.3f), fontWeight = FontWeight.Bold, color = c.texto, maxLines = 1)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        tom()
+                        BotaoAjustes(Modifier.weight(1f)) { ajustesAbertos = true }
                     }
-                    BotaoRedondo("+", "Mais rápido", vel < Tamanhos.VEL_MAX) { mudarVelocidade(1) }
+                    if (grande) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { velocidade() }
+                        BotaoRolar(rolar, Modifier.fillMaxWidth()) { alternarRolagem() }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BotaoRolar(rolar, Modifier.weight(1f)) { alternarRolagem() }
+                            velocidade()
+                        }
+                    }
                 }
             }
         }
@@ -406,8 +414,9 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                     listOf(
                         { mod ->
                             BotaoCartao(
-                                if (salva != null) "★ Salva" else "☆ Salvar", mod, altura = 54.dp, fonte = 17,
-                                descricao = if (salva != null) "Salva no repertório. Tocar para tirar" else "Salvar no repertório",
+                                if (salva != null) "Salvo" else "Salvar", mod, altura = 54.dp, fonte = 17,
+                                descricao = if (salva != null) "Salvo no repertório. Tocar para remover" else "Salvar no repertório",
+                                icone = if (salva != null) Icones.EstrelaCheia else Icones.Estrela,
                             ) {
                                 if (salva != null) {
                                     confirmarTirar = true
@@ -418,7 +427,7 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                             }
                         },
                         { mod ->
-                            BotaoOuro("Ouvir", mod, altura = 54.dp, fonte = 17, descricao = "Ouvir a música no YouTube", icone = Icones.Tocar) {
+                            BotaoCartao("Vídeo + cifra", mod, altura = 54.dp, fonte = 17, descricao = "Ver o vídeo do YouTube com a cifra embaixo", icone = Icones.Tocar) {
                                 rolar = false
                                 ajustesAbertos = false
                                 ouvir(mp.copy(transposicao = transp, velocidade = velMusica))
@@ -427,36 +436,34 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                     ),
                 )
                 RotuloPainel("TOM")
-                if (tomAtual.isNotEmpty() || descTransp != null) {
-                    Text(
-                        juntarInfo(listOfNotNull(tomAtual.ifEmpty { null }?.let { "Tom $it (${Acordes.nomeTom(it)})" }, descTransp ?: "tom original")),
-                        fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio,
-                    )
-                }
-                // Três por linha; com a letra grande, dois (três quebravam "origin-al").
-                val porLinha = if (grande) 2 else 3
-                GradeBotoes(
-                    porLinha,
-                    run {
-                        val menos: @Composable (Modifier) -> Unit = { mod -> BotaoBarra("Tom −", mod, descricao = "Baixar meio tom") { mudarTom(-1) } }
-                        val mais: @Composable (Modifier) -> Unit = { mod -> BotaoBarra("Tom +", mod, descricao = "Subir meio tom") { mudarTom(1) } }
-                        val original: @Composable (Modifier) -> Unit = { mod ->
-                            BotaoBarra("Tom original", mod, ouro = transp == 0, fonte = 15) {
-                                transp = 0
-                                lembrarEscolhas()
-                            }
-                        }
-                        // Em duas colunas, "−" e "+" ficam juntos em cima e o "original" embaixo.
-                        if (porLinha == 2) listOf(menos, mais, original) else listOf(menos, original, mais)
-                    },
+                Text(
+                    juntarInfo(listOfNotNull(tomAtual.ifEmpty { null }?.let { "Tom $it (${Acordes.nomeTom(it)})" }, descTransp ?: "tom original")),
+                    fontSize = 17.sp, lineHeight = 22.sp, color = c.texto,
                 )
+                Text("Cada toque muda meio tom.", fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BotaoBarra("Tom −", Modifier.weight(1f), descricao = "Baixar meio tom") { mudarTom(-1) }
+                    BotaoBarra("Tom +", Modifier.weight(1f), descricao = "Subir meio tom") { mudarTom(1) }
+                }
+                // Voltar ao original é secundário: um botão de texto, não o dourado principal.
+                if (transp != 0) {
+                    TextButton(
+                        onClick = { transp = 0; lembrarEscolhas() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = ALVO_MIN),
+                    ) {
+                        Icon(Icones.Recomecar, contentDescription = null, tint = c.ouro, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Voltar ao tom original", fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, color = c.ouro, textAlign = TextAlign.Center)
+                    }
+                }
                 RotuloPainel("TAMANHO DA LETRA")
+                Text(Tamanhos.nomes[fonte.coerceIn(0, Tamanhos.nomes.size - 1)] + " (fica guardado para as próximas cifras)", fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BotaoBarra(if (grande) "A−" else "A− Menor", Modifier.weight(1f), fonte = 17, descricao = "Letra menor", habilitado = fonte > 0) {
-                        fonte = (fonte - 1).coerceAtLeast(0)
+                        mudarFonte(-1)
                     }
                     BotaoBarra(if (grande) "A+" else "A+ Maior", Modifier.weight(1f), fonte = 17, descricao = "Letra maior", habilitado = fonte < Tamanhos.cifraSp.size - 1) {
-                        fonte = (fonte + 1).coerceAtMost(Tamanhos.cifraSp.size - 1)
+                        mudarFonte(1)
                     }
                 }
                 if (mp.texto.isNotBlank()) {
@@ -496,6 +503,11 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                         }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                // Um jeito claro de fechar (antes só tocando fora do painel).
+                BotaoOuro("Pronto", Modifier.fillMaxWidth(), fonte = 19) {
+                    escopo.launch { estadoPainel.hide() }.invokeOnCompletion { ajustesAbertos = false }
+                }
             }
         }
     }
@@ -505,10 +517,10 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
         val s = m?.let { salvaDe(it) }
         AlertDialog(
             onDismissRequest = { confirmarTirar = false },
-            title = { Text("Tirar do repertório?", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("Remover do repertório?", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    if (m?.fonte == "texto") "Esta cifra foi colada por você. Se tirar, ela some do celular."
+                    if (m?.fonte == "texto") "Esta cifra foi colada por você. Se remover, ela some do celular."
                     else "\"${m?.titulo.orEmpty()}\" sai da sua lista. Dá para salvar de novo depois.",
                     fontSize = 18.sp,
                 )
@@ -517,7 +529,7 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
                 TextButton(onClick = {
                     confirmarTirar = false
                     if (s != null) escopo.launch { Repertorio.remover(s.id) }
-                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Tirar", fontSize = 18.sp, color = c.ouro) }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remover", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.ouro) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmarTirar = false }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -618,23 +630,22 @@ private fun BotaoRolar(rolando: Boolean, modifier: Modifier = Modifier, onClick:
     }
 }
 
-/** Botão redondo de 52 dp com um sinal ("−" / "+"), para a velocidade. */
+/** "Ajustes" com a engrenagem e a palavra (antes era só a engrenagem, sem nome). */
 @Composable
-private fun BotaoRedondo(sinal: String, descricao: String, habilitado: Boolean, onClick: () -> Unit) {
+private fun BotaoAjustes(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalCores.current
-    Box(
-        Modifier.size(ALVO_MIN).toqueVivo().clip(CircleShape).background(c.cartao)
-            .border(1.5.dp, if (habilitado) c.linha else c.linha.copy(alpha = 0.4f), CircleShape)
-            .clickable(enabled = habilitado, role = Role.Button, onClick = onClick)
-            .clearAndSetSemantics {
-                contentDescription = descricao
-                if (habilitado) onClick { onClick(); true } else disabled()
-            },
-        contentAlignment = Alignment.Center,
+    val fonteToque = remember { MutableInteractionSource() }
+    Button(
+        onClick = onClick,
+        modifier = modifier.toqueVivo(fonteToque).heightIn(min = ALVO_MIN),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = c.cartao, contentColor = c.texto),
+        border = BorderStroke(2.dp, c.linha),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        interactionSource = fonteToque,
     ) {
-        Text(
-            sinal, fontSize = spAte(26f, 1f), lineHeight = spAte(26f, 1f), fontWeight = FontWeight.Bold,
-            color = if (habilitado) c.texto else c.apoio.copy(alpha = 0.5f), maxLines = 1,
-        )
+        Icon(Icones.Engrenagem, contentDescription = null, tint = c.ouro, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Ajustes", fontWeight = FontWeight.Bold, fontSize = spAte(17f, 1.3f), lineHeight = spAte(21f, 1.3f), maxLines = 1, softWrap = false)
     }
 }

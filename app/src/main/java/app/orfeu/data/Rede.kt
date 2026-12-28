@@ -1,9 +1,11 @@
 package app.orfeu.data
 
+import app.orfeu.music.Acordes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -11,6 +13,8 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import java.io.IOException
 import java.net.URLEncoder
 import java.text.Normalizer
@@ -56,8 +60,8 @@ object Rede {
      * tela fechada), o pedido é cancelado junto. Com execute(), o withTimeout só valia depois que o
      * site respondesse (até 15 s para conectar mais 25 s para ler).
      */
-    suspend fun executar(req: Request): String = suspendCancellableCoroutine { cont ->
-        val chamada = cliente.newCall(req)
+    suspend fun executar(req: Request, cli: OkHttpClient = cliente): String = suspendCancellableCoroutine { cont ->
+        val chamada = cli.newCall(req)
         cont.invokeOnCancellation { chamada.cancel() }
         chamada.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -75,6 +79,23 @@ object Rede {
             }
         })
     }
+
+    /** Cliente que não segue redirecionamento (a API do Cifra Club redireciona para página de erro). */
+    private val semRedirecionar: OkHttpClient by lazy { cliente.newBuilder().followRedirects(false).followSslRedirects(false).build() }
+
+    /**
+     * Pedido a uma API que responde JSON, como o app do site faz: Accept JSON, o site como Referer
+     * (sem ele alguns servidores respondem 401) e sem seguir redirecionamento (um 3xx vira [ErroHttp]).
+     */
+    suspend fun json(url: String, referer: String): String = executar(
+        Request.Builder().url(url)
+            .header("User-Agent", AGENTE)
+            .header("Accept", "application/json")
+            .header("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7")
+            .header("Referer", referer)
+            .build(),
+        semRedirecionar,
+    )
 
     private fun pedidoDeNavegador(url: String): Request {
         return Request.Builder().url(url)
@@ -134,6 +155,8 @@ data class CifraBaixada(
     val versoes: List<Versao> = emptyList(),
     /** "Composição de ..." quando a página traz */
     val composicao: String = "",
+    /** id do vídeo do YouTube que o próprio site liga à música (11 caracteres), ou "" quando não veio */
+    val youtubeId: String = "",
 )
 
 /**
@@ -148,6 +171,13 @@ object CifraClub {
 
     private val RE_LINK = Regex("(?:https?://)?(?:[a-z0-9-]+\\.)*cifraclub\\.com(?:\\.br)?(/\\S*)?", RegexOption.IGNORE_CASE)
     private val RE_TOM = Regex("[A-G][#b]?(?:m(?!aj))?")
+    private val RE_TOM_EXATO = Regex("^[A-G][#b]?m?$")
+    private val RE_YT = Regex("^[A-Za-z0-9_-]{11}$")
+    private val RE_TAB_API = Regex("#t(\\d)#[\\s\\S]*?#/t\\1#")
+
+    /** API de versão usada pelo app do Cifra Club (responde JSON; a página às vezes responde 403). */
+    private const val API = "https://api.cifraclub.com.br/v3/version/"
+    private const val TEMPO_API = 8_000L
 
     /**
      * Acha um link do Cifra Club no texto (pode vir colado no meio de uma mensagem)
@@ -227,9 +257,138 @@ object CifraClub {
         return listOf(Resultado(musica, artista, "$SITE/$sa/$sm/"))
     }
 
+    /**
+     * Baixa a cifra. Ordem: 1) a API que o app do Cifra Club usa (JSON, leve, e não costuma dar 403);
+     * 2) a página; 3) a página no navegador oculto (já dentro de [Rede.pagina]).
+     * A API só dá a versão principal: para simplificada, viola etc. (link terminando em .html) vai direto à página.
+     */
     suspend fun baixar(url: String): CifraBaixada {
         val endereco = normalizarLink(url) ?: url
+        if (!endereco.substringBefore('?').endsWith(".html")) {
+            daApi(endereco, url)?.let { return it }
+        }
         return lerPagina(baixarHtml(endereco), url)
+    }
+
+    /** Endereço da API de versão para o link da música, ou null se o link não tiver artista e música limpos. */
+    fun enderecoApi(url: String): String? {
+        val (a, m) = slugs(url) ?: return null
+        return "$API$a/$m"
+    }
+
+    /** Os dois primeiros pedaços do caminho (artista e música), em minúsculas e só com [a-z0-9-]. */
+    fun slugs(url: String): Pair<String, String>? {
+        val caminho = RE_LINK.find(url.trim())?.groupValues?.get(1) ?: return null
+        val partes = caminho.substringBefore('#').substringBefore('?').split('/').filter { it.isNotEmpty() }.map { it.lowercase() }
+        if (partes.size < 2) return null
+        val ok = Regex("^[a-z0-9-]+$")
+        if (!ok.matches(partes[0]) || !ok.matches(partes[1])) return null
+        return partes[0] to partes[1]
+    }
+
+    /** Tenta a API (no máximo [TEMPO_API] ms); qualquer falha devolve null e quem chamou segue para a página. */
+    private suspend fun daApi(endereco: String, url: String): CifraBaixada? {
+        val api = enderecoApi(endereco) ?: return null
+        val bruto = try {
+            withTimeoutOrNull(TEMPO_API) { Rede.json(api, "$SITE/") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        val b = lerApi(bruto, url) ?: return null
+        // A API não lista as outras versões; a simplificada existe na maioria das músicas (a busca já supõe isso).
+        val base = normalizarLink(url)
+        return if (base == null) b else b.copy(versoes = listOf(Versao("cifraclub", base + "simplificada.html", "Simplificada")))
+    }
+
+    /**
+     * Lê a resposta da API de versão (v3/version/{artista}/{musica}). Devolve null se não for JSON
+     * ou não tiver a cifra escrita. Campos: content (cifra com <b>acorde</b>), stdShapeKey (o tom
+     * mostrado no site; "key" muda com o capotraste), capo, youtubeId, music.name, artist.name.
+     */
+    fun lerApi(json: String, url: String): CifraBaixada? {
+        val o = try {
+            JSONObject(json.trim())
+        } catch (e: Exception) {
+            return null
+        }
+        val conteudo = o.optString("content")
+        if (conteudo.isBlank()) return null
+        val semTab = tirarTabsDaApi(conteudo)
+        val texto = tirarPontos(limparTexto(Jsoup.parse("<pre>$semTab</pre>").selectFirst("pre")?.wholeText().orEmpty()))
+        if (texto.isBlank()) return null
+        val tom = o.optString("stdShapeKey").trim().takeIf { RE_TOM_EXATO.matches(it) }.orEmpty()
+        val capo = o.optInt("capo", 0)
+        val corpo = if (capo in 1..12) "Capotraste na ${capo}ª casa\n\n$texto" else texto
+        val yt = o.optString("youtubeId").trim().takeIf { RE_YT.matches(it) }.orEmpty()
+        return CifraBaixada(
+            o.optJSONObject("music")?.optString("name")?.trim().orEmpty().ifEmpty { "Cifra" },
+            o.optJSONObject("artist")?.optString("name")?.trim().orEmpty(),
+            tom, corpo, url, "cifraclub", youtubeId = yt,
+        )
+    }
+
+    /** Na API a tablatura vem entre #t1#...#/t1# (e #t2#...#/t2# dentro): sai inteira. */
+    fun tirarTabsDaApi(s: String): String {
+        var t = s
+        repeat(4) {
+            val novo = RE_TAB_API.replace(t, "")
+            if (novo == t) return t
+            t = novo
+        }
+        return t
+    }
+
+    /**
+     * O layout novo do Cifra Club põe um ponto na letra onde o acorde ataca ("U.ma", "f.az", ".O").
+     * Os acordes estão alinhados com a letra COM os pontos: tira cada ponto e puxa uma coluna para a
+     * esquerda os acordes que vêm depois dele, para continuar alinhado. Só mexe em letra logo abaixo de
+     * uma linha de acordes, e só em ponto colado numa letra (reticências e fim de frase ficam).
+     */
+    fun tirarPontos(texto: String): String {
+        val linhas = texto.lines().toMutableList()
+        for (i in 1 until linhas.size) {
+            val acima = linhas[i - 1]
+            val letra = linhas[i]
+            if (acima.isBlank() || !Acordes.linhaDeAcordes(acima) || Acordes.linhaDeAcordes(letra) || Acordes.linhaDeTablatura(letra)) continue
+            val pontos = (letra.indices).filter { c -> pontoDeAcorde(letra, c) }
+            if (pontos.isEmpty()) continue
+            val sb = StringBuilder(letra)
+            for (c in pontos.asReversed()) sb.deleteCharAt(c)
+            linhas[i] = sb.toString()
+            linhas[i - 1] = puxarAcordes(acima, pontos)
+        }
+        return linhas.joinToString("\n")
+    }
+
+    private fun pontoDeAcorde(l: String, c: Int): Boolean {
+        if (l[c] != '.') return false
+        val depois = l.getOrNull(c + 1) ?: return false
+        val antes = l.getOrNull(c - 1)
+        if (antes == '.' || depois == '.') return false
+        return (depois.isLetter() || depois == '-') && (antes == null || antes.isLetter() || antes == ' ')
+    }
+
+    /** Cada acorde que começa depois de um ponto tirado anda uma coluna para a esquerda (sem grudar no anterior). */
+    private fun puxarAcordes(linha: String, pontos: List<Int>): String {
+        val toks = Regex("\\S+").findAll(linha).map { it.range.first to it.value }.toList()
+        val sb = StringBuilder()
+        for ((ini, tok) in toks) {
+            var novo = ini - pontos.count { it < ini }
+            if (sb.isNotEmpty()) novo = maxOf(novo, sb.length + 1)
+            while (sb.length < novo) sb.append(' ')
+            sb.append(tok)
+        }
+        return sb.toString()
+    }
+
+    /** id do YouTube que a página liga à música (o clipe; a videoaula vem depois de "videoLesson" e é ignorada). */
+    fun youtubeDaPagina(html: String): String {
+        val vista = html.replace("\\\"", "\"")
+        val corte = vista.indexOf("\"videoLesson\"")
+        val cabeca = if (corte >= 0) vista.substring(0, corte) else vista
+        return Regex("\"youtubeI[Dd]\"\\s*:\\s*\"([A-Za-z0-9_-]{11})\"").find(cabeca)?.groupValues?.get(1).orEmpty()
     }
 
     /**
@@ -246,17 +405,24 @@ object CifraClub {
         }
     }
 
-    /** Tira a cifra, o título, o artista e o tom da página da música. */
+    /**
+     * Tira a cifra, o título, o artista e o tom da página da música. Entende os dois layouts:
+     * - antigo: div.cifra_cnt pre, h1.t1, h2.t3, #cifra_tom, #cifra_capo;
+     * - novo (Next.js, 2025/26): pre[data-chord-content] com b[data-chord-name], tom em [data-anchor=--chord-tone],
+     *   título e artista no JSON-LD (MusicComposition), capotraste e vídeo no songData embutido,
+     *   pontos na letra marcando o acorde e tablatura em div.tabs (descartada).
+     */
     fun lerPagina(html: String, url: String): CifraBaixada {
         val doc = Jsoup.parse(html, url)
+        val novo = doc.selectFirst("pre[data-chord-content]")
+        if (novo != null) return lerPaginaNova(doc, novo, html, url)
         val pre = doc.selectFirst("div.cifra_cnt pre") ?: doc.selectFirst(".cifra-mono pre") ?: doc.selectFirst("pre")
             ?: throw ErroCifra("A página abriu, mas não encontrei a cifra nela. Tente outra versão da música.")
         val corpo = limparTexto(pre.wholeText())
         if (corpo.isBlank()) throw ErroCifra("Esta página não tem a cifra escrita. Tente outra versão da música.")
 
         // "Asa Branca - Luiz Gonzaga - Cifra Club": usado só se faltar o título na página.
-        val og = doc.selectFirst("meta[property=og:title]")?.attr("content").orEmpty()
-            .split(" - ").map { it.trim() }.filter { it.isNotEmpty() && !it.contains("Cifra Club", ignoreCase = true) }
+        val og = tituloOg(doc)
         val titulo = doc.selectFirst("h1.t1")?.text()?.trim()?.ifEmpty { null }
             ?: og.getOrNull(0) ?: doc.selectFirst("h1")?.text()?.trim()?.ifEmpty { null } ?: "Cifra"
         val artista = doc.selectFirst("h2.t3 a")?.text()?.trim()?.ifEmpty { null }
@@ -270,11 +436,73 @@ object CifraClub {
                 ?.replaceFirstChar { it.uppercase() }
         }
         val texto = if (avisos.isEmpty()) corpo else avisos.joinToString("\n") + "\n\n" + corpo
-        val base = normalizarLink(url)?.let { u -> if (u.endsWith(".html")) u.substringBeforeLast('/') + "/" else u }
-        val versoes = if (base == null) emptyList() else Fontes.versoesDaPagina(doc, base, "cifraclub", url)
-        val comp = doc.selectFirst(".cifra_footer, .cifra-footer")?.text()?.let { Regex("Composição de ([^.]+)").find(it)?.groupValues?.get(1)?.trim() }.orEmpty()
-        return CifraBaixada(titulo, artista, tom, texto, url, "cifraclub", versoes, comp)
+        return CifraBaixada(titulo, artista, tom, texto, url, "cifraclub", versoesDe(doc, url), composicaoDe(doc), youtubeDaPagina(html))
     }
+
+    private fun lerPaginaNova(doc: Document, pre: Element, html: String, url: String): CifraBaixada {
+        val copia = pre.clone()
+        copia.select("div.tabs, .tablatura, script, style, button").remove()
+        val corpo = tirarPontos(limparTexto(copia.wholeText()))
+        if (corpo.isBlank() || !corpo.any { it.isLetter() }) throw ErroCifra("Esta página não tem a cifra escrita. Tente outra versão da música.")
+        val (ldTitulo, ldArtista) = jsonLd(doc)
+        val og = tituloOg(doc)
+        val titulo = ldTitulo.ifEmpty { null } ?: doc.selectFirst("h1")?.text()?.trim()?.ifEmpty { null } ?: og.getOrNull(0) ?: "Cifra"
+        val artista = ldArtista.ifEmpty { null }
+            ?: doc.selectFirst("a[href] > h2, h2 > a[href]")?.text()?.trim()?.ifEmpty { null } ?: og.getOrNull(1) ?: ""
+        val vista = html.replace("\\\"", "\"")
+        val tom = doc.selectFirst("[data-anchor=--chord-tone]")?.text()?.trim()?.takeIf { RE_TOM_EXATO.matches(it) }
+            ?: Regex("\"keyShape\"\\s*:\\s*\"([A-G][#b]?m?)\"").find(vista)?.groupValues?.get(1)
+            ?: Regex("\\bTom:\\s*([A-G][#b]?m?)\\b").find(doc.text())?.groupValues?.get(1).orEmpty()
+        val capo = Regex("\"capo\"\\s*:\\s*(\\d+)").find(vista)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val texto = if (capo in 1..12) "Capotraste na ${capo}ª casa\n\n$corpo" else corpo
+        return CifraBaixada(titulo, artista, tom, texto, url, "cifraclub", versoesDe(doc, url), composicaoDe(doc), youtubeDaPagina(html))
+    }
+
+    /** Título (MusicComposition) e artista (byArtist) dos blocos JSON-LD da página. */
+    fun jsonLd(doc: Document): Pair<String, String> {
+        var titulo = ""
+        var artista = ""
+        fun tipos(o: JSONObject): List<String> {
+            val t = o.opt("@type")
+            return when (t) {
+                is String -> listOf(t)
+                is org.json.JSONArray -> (0 until t.length()).map { t.optString(it) }
+                else -> emptyList()
+            }
+        }
+        fun nomeDe(v: Any?): String = when (v) {
+            is JSONObject -> v.optString("name").trim()
+            is org.json.JSONArray -> (0 until v.length()).map { nomeDe(v.opt(it)) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            else -> ""
+        }
+        for (sc in doc.select("script[type=application/ld+json]")) {
+            val bruto = sc.data().trim()
+            val objs = try {
+                if (bruto.startsWith("[")) org.json.JSONArray(bruto).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+                else listOf(JSONObject(bruto))
+            } catch (e: Exception) {
+                continue
+            }
+            for (o in objs) {
+                val ehComposicao = "MusicComposition" in tipos(o)
+                if (ehComposicao && titulo.isEmpty()) titulo = o.optString("name").trim()
+                val a = nomeDe(o.opt("byArtist"))
+                if (a.isNotEmpty() && (artista.isEmpty() || ehComposicao)) artista = a
+            }
+        }
+        return titulo to artista
+    }
+
+    private fun tituloOg(doc: Document): List<String> = doc.selectFirst("meta[property=og:title]")?.attr("content").orEmpty()
+        .split(" - ").map { it.trim() }.filter { it.isNotEmpty() && !it.contains("Cifra Club", ignoreCase = true) }
+
+    private fun versoesDe(doc: Document, url: String): List<Versao> {
+        val base = normalizarLink(url)?.let { u -> if (u.endsWith(".html")) u.substringBeforeLast('/') + "/" else u }
+        return if (base == null) emptyList() else Fontes.versoesDaPagina(doc, base, "cifraclub", url)
+    }
+
+    private fun composicaoDe(doc: Document): String =
+        doc.selectFirst(".cifra_footer, .cifra-footer")?.text()?.let { Regex("Composição de ([^.]+)").find(it)?.groupValues?.get(1)?.trim() }.orEmpty()
 
     /** Arruma quebras de linha, espaços especiais e tabulações; tira linhas vazias do começo e do fim. */
     fun limparTexto(bruto: String): String {

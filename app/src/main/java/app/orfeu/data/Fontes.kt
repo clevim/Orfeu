@@ -220,8 +220,13 @@ object Fontes {
         synchronized(guardadas) { guardadas[url] }?.let { return@withContext it }
         val f = paraUrl(url)
         val endereco = enderecoParaBaixar(url)
-        val html = if (f === FonteCifraClub) CifraClub.baixarHtml(endereco) else Rede.pagina(endereco)
-        val b = if (f != null) f.lerPagina(html, endereco) else Generica.lerPagina(html, endereco)
+        // Cifra Club: API do app primeiro, depois a página, depois o navegador oculto.
+        val b = if (f === FonteCifraClub) {
+            CifraClub.baixar(endereco)
+        } else {
+            val html = Rede.pagina(endereco)
+            if (f != null) f.lerPagina(html, endereco) else Generica.lerPagina(html, endereco)
+        }
         synchronized(guardadas) { guardadas[url] = b }
         b
     }

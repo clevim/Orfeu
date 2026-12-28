@@ -2,10 +2,8 @@ package app.orfeu.ui.screens
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -19,7 +17,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import app.orfeu.ui.components.ALVO_MIN
-import app.orfeu.ui.components.BotaoIcone
+import app.orfeu.ui.components.BarraVoltarInicio
 import app.orfeu.ui.components.CifraSemCaixa
 import app.orfeu.ui.components.Icones
 import java.io.IOException
@@ -111,6 +109,7 @@ import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -208,9 +207,9 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
 
     val grande = letraGrande()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Cabeçalho compacto: voltar, nome numa linha e "Artista · Tom".
+        // Cabeçalho: "← Voltar" e "Início" em cima; nome numa linha e "Artista · Tom" embaixo.
+        BarraVoltarInicio(r.voltar, r.inicio)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BotaoIcone(Icons.AutoMirrored.Filled.ArrowBack, "Voltar à busca", Modifier.offset(x = (-10).dp), onClick = r.voltar)
             Column(Modifier.weight(1f)) {
                 Text(
                     nomeMusica, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = spAte(22f, 1.3f), lineHeight = spAte(27f, 1.3f),
@@ -223,32 +222,40 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
         // Sem cifra aberta (todas as versões falharam) os botões não fazem nada: saem da tela
         // em vez de ficarem apagados (pareciam quebrados).
         if (cifra != null || erro == null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Com a letra muito grande fica só "Tocar" ("Tocar com a cifra" quebrava em três linhas).
-                BotaoOuro(
-                    if (grande) "Tocar" else "Tocar com a cifra", Modifier.weight(1f), altura = 52.dp, fonte = 17, habilitado = cifra != null,
-                    descricao = "Tocar com a cifra: tela cheia, com rolagem automática", icone = Icones.Tocar,
-                ) {
-                    val b = cifra ?: return@BotaoOuro
-                    if (guardada == null) Repertorio.ultima.value = comoMusica(b)
-                    r.abrirCifra(escolhida, guardada?.id)
-                }
-                BotaoEstrela(guardada != null, habilitado = cifra != null) {
-                    val b = cifra ?: return@BotaoEstrela
-                    if (guardada == null) escopo.launch { Repertorio.salvar(comoMusica(b)) }
-                }
-            }
+            // "Abrir a cifra para tocar" (folha, não ▶: o ▶ fica só para o vídeo) e "Salvar" com a estrela.
+            ParDeBotoes(
+                {
+                    BotaoOuro(
+                        "Abrir a cifra para tocar", it, altura = 54.dp, fonte = 17, habilitado = cifra != null,
+                        descricao = "Abrir a cifra para tocar: tela cheia, com rolagem automática", icone = Icones.Cifra,
+                    ) {
+                        val b = cifra ?: return@BotaoOuro
+                        if (guardada == null) Repertorio.ultima.value = comoMusica(b)
+                        r.abrirCifra(escolhida, guardada?.id)
+                    }
+                },
+                {
+                    BotaoSalvar(guardada != null, it, habilitado = cifra != null) {
+                        val b = cifra ?: return@BotaoSalvar
+                        if (guardada == null) escopo.launch { Repertorio.salvar(comoMusica(b)) }
+                    }
+                },
+                pesos = 1.75f to 1f,
+            )
         }
         AbasMusica(aba) { aba = it }
         when (aba) {
             0 -> {
                 if (versoes.size > 1) {
-                    SeletorVersao(versaoAtual, ordenadas.indexOfFirst { it.url == escolhida } + 1, ordenadas.size) { verVersoes = true }
+                    SeletorVersao(
+                        versaoAtual, ordenadas.indexOfFirst { it.url == escolhida } + 1, ordenadas.size,
+                        temFacil = ordenadas.any { versaoFacil(it) && estadoVersoes[it.url] != false },
+                    ) { verVersoes = true }
                 }
                 ConteudoCifra(cifra, erro, ajustes, aoTentar = { automatico = false; tentativa++ })
             }
             1 -> ConteudoLetra(cifra, erro)
-            2 -> Ouvir(if (nomeArtista.isNotBlank()) "$nomeMusica $nomeArtista" else nomeMusica) {
+            2 -> Ouvir(if (nomeArtista.isNotBlank()) "$nomeMusica $nomeArtista" else nomeMusica, cifra?.youtubeId.orEmpty()) {
                 val b = cifra
                 if (b != null) {
                     // Uma Musica só (cada comoMusica() nova ganhava outro id).
@@ -288,24 +295,25 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
     }
 }
 
-/** Estrela de salvar no repertório: só o ícone, com nome para o leitor de tela. */
+/** "Salvar" / "Salvo" com a estrela (a mesma da aba Repertório). Antes era só um ☆ sem nome. */
 @Composable
-private fun BotaoEstrela(salva: Boolean, habilitado: Boolean, onClick: () -> Unit) {
+private fun BotaoSalvar(salva: Boolean, modifier: Modifier, habilitado: Boolean, onClick: () -> Unit) {
     val c = LocalCores.current
-    Box(
-        Modifier.size(ALVO_MIN).toqueVivo().clip(RoundedCornerShape(14.dp)).background(c.cartao)
-            .border(1.5.dp, if (salva) c.ouro else c.linha, RoundedCornerShape(14.dp))
+    Row(
+        modifier.heightIn(min = 54.dp).toqueVivo().clip(RoundedCornerShape(14.dp)).background(c.cartao)
+            .border(2.dp, if (salva) c.ouro else c.linha, RoundedCornerShape(14.dp))
             .clickable(enabled = habilitado, role = Role.Button, onClick = onClick)
             .clearAndSetSemantics {
-                contentDescription = if (salva) "Já está no repertório" else "Salvar no repertório"
+                contentDescription = if (salva) "Salvo no repertório" else "Salvar no repertório"
                 if (habilitado) onClick { onClick(); true } else disabled()
-            },
-        contentAlignment = Alignment.Center,
+            }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
-        Text(
-            if (salva) "★" else "☆", fontSize = spAte(26f, 1f), lineHeight = spAte(26f, 1f),
-            color = if (!habilitado) c.apoio.copy(alpha = 0.5f) else if (salva) c.ouro else c.texto, maxLines = 1,
-        )
+        val cor = if (!habilitado) c.apoio.copy(alpha = 0.5f) else if (salva) c.ouro else c.texto
+        Icon(if (salva) Icones.EstrelaCheia else Icones.Estrela, contentDescription = null, tint = if (habilitado) c.ouro else cor, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (salva) "Salvo" else "Salvar", fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = cor, maxLines = 1, softWrap = false)
     }
 }
 
@@ -333,9 +341,14 @@ private fun AbasMusica(atual: Int, escolher: (Int) -> Unit) {
     }
 }
 
+/** A versão "Simplificada" dos sites aparece como "Versão fácil" (a palavra que a pessoa procura). */
+private fun versaoFacil(v: Versao) = v.rotulo.contains("simplificada", ignoreCase = true)
+
+private fun rotuloVersao(v: Versao) = if (versaoFacil(v)) "Versão fácil" else v.rotulo
+
 /** Uma linha só com a versão aberta; tocar abre a lista com todas. */
 @Composable
-private fun SeletorVersao(v: Versao?, posicao: Int, total: Int, abrir: () -> Unit) {
+private fun SeletorVersao(v: Versao?, posicao: Int, total: Int, temFacil: Boolean, abrir: () -> Unit) {
     val c = LocalCores.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = ALVO_MIN).toqueVivo().clip(RoundedCornerShape(12.dp))
@@ -351,9 +364,14 @@ private fun SeletorVersao(v: Versao?, posicao: Int, total: Int, abrir: () -> Uni
             )
             if (v != null) {
                 Text(
-                    "${Fontes.nome(v.fonte)} · ${v.rotulo}", fontSize = spAte(17f, 1.3f), lineHeight = spAte(21f, 1.3f), fontWeight = FontWeight.Bold,
-                    color = c.texto, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    if (versaoFacil(v)) "Versão fácil · ${Fontes.nome(v.fonte)}" else "${Fontes.nome(v.fonte)} · ${v.rotulo}",
+                    fontSize = spAte(17f, 1.3f), lineHeight = spAte(21f, 1.3f), fontWeight = FontWeight.Bold,
+                    color = if (versaoFacil(v)) c.ouro else c.texto, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+            }
+            // Há uma versão fácil e não é esta: avisa (antes ela ficava escondida no meio da lista).
+            if (temFacil && (v == null || !versaoFacil(v))) {
+                Text("Tem versão fácil: toque para ver", fontSize = spAte(14f, 1.3f), lineHeight = spAte(17f, 1.3f), fontWeight = FontWeight.Bold, color = c.ouro)
             }
         }
         Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = c.ouro, modifier = Modifier.size(28.dp))
@@ -373,7 +391,7 @@ private fun LinhaVersao(v: Versao, escolhida: Boolean, naoAbre: Boolean, onClick
     ) {
         Column(Modifier.weight(1f).alpha(if (naoAbre) 0.55f else 1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(Fontes.nome(v.fonte).uppercase(), fontSize = spAte(13f, 1.4f), fontWeight = FontWeight.Bold, color = c.ouro, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(v.rotulo, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, color = c.texto, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(rotuloVersao(v), fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, color = if (versaoFacil(v)) c.ouro else c.texto, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val sub = if (naoAbre) "não abre agora" else v.detalhe
             if (sub.isNotBlank()) Text(sub, fontSize = 15.sp, lineHeight = 20.sp, color = c.apoio, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -502,7 +520,7 @@ private fun ConteudoSobre(titulo: String, artista: String, composicao: String, a
 
 /** Um jeito de ouvir a música sem sair da página: o player do YouTube e outras versões. */
 @Composable
-private fun Ouvir(consulta: String, tocarComCifra: () -> Unit) {
+private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: () -> Unit) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val dono = LocalLifecycleOwner.current
@@ -517,8 +535,20 @@ private fun Ouvir(consulta: String, tocarComCifra: () -> Unit) {
     val falhos = remember { mutableStateListOf<String>() }
     val vista = remember { arrayOfNulls<YouTubePlayerView>(1) }
     var tentativa by remember { mutableIntStateOf(0) }
+    /** Conta os toques em "Tocar o vídeo": cada um dá 10 s para o vídeo começar. */
+    var pedidoTocar by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(consulta, tentativa) {
+    /** Este vídeo não toca: passa para a próxima gravação da lista. */
+    fun pularAtual() {
+        tocando = false
+        val v = atual ?: return
+        if (v.id !in falhos) falhos += v.id
+        // Muita música oficial não toca fora do YouTube: passa para a próxima versão.
+        val prox = videos?.firstOrNull { it.id !in falhos }
+        if (prox != null) atual = prox else erro = "Nenhuma versão toca dentro do Orfeu. Use \"Abrir no app do YouTube\"."
+    }
+
+    LaunchedEffect(consulta, videoDaCifra, tentativa) {
         erro = null
         videos = null
         atual = null
@@ -530,10 +560,14 @@ private fun Ouvir(consulta: String, tocarComCifra: () -> Unit) {
         } catch (e: Exception) {
             null
         }
+        // O vídeo que o próprio site da cifra indica vem primeiro: é a gravação certa da música.
+        val lista = if (videoDaCifra.isBlank()) achados
+        else listOf(achados?.firstOrNull { it.id == videoDaCifra } ?: Video(videoDaCifra, consulta, "Indicado pela cifra")) +
+            achados.orEmpty().filter { it.id != videoDaCifra }
         when {
-            achados == null -> erro = "Não consegui falar com o YouTube. Confira a internet."
-            achados.isEmpty() -> erro = "Não achei a música no YouTube."
-            else -> { videos = achados; atual = achados.first() }
+            lista == null -> erro = "Não consegui falar com o YouTube. Confira a internet."
+            lista.isEmpty() -> erro = "Não achei a música no YouTube."
+            else -> { videos = lista; atual = lista.first() }
         }
     }
     val ouvinte = remember {
@@ -542,14 +576,8 @@ private fun Ouvir(consulta: String, tocarComCifra: () -> Unit) {
             override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
                 tocando = state == PlayerConstants.PlayerState.PLAYING || state == PlayerConstants.PlayerState.BUFFERING
             }
-            override fun onError(youTubePlayer: YouTubePlayer, error: PlayerConstants.PlayerError) {
-                tocando = false
-                val v = atual ?: return
-                if (v.id !in falhos) falhos += v.id
-                // Muita música oficial não toca fora do YouTube: passa para a próxima versão.
-                val prox = videos?.firstOrNull { it.id !in falhos }
-                if (prox != null) atual = prox else erro = "Nenhuma versão toca dentro do Orfeu. Use \"Abrir no app do YouTube\"."
-            }
+            // Qualquer erro (inclusive o do HTML5) passa para a próxima gravação.
+            override fun onError(youTubePlayer: YouTubePlayer, error: PlayerConstants.PlayerError) = pularAtual()
         }
     }
     DisposableEffect(dono) {
@@ -563,6 +591,12 @@ private fun Ouvir(consulta: String, tocarComCifra: () -> Unit) {
     LaunchedEffect(atual, player) {
         val v = atual ?: return@LaunchedEffect
         player?.cueVideo(v.id, 0f)
+    }
+    // Tocou "Tocar o vídeo" e em 10 s ele não começou (vídeo travado ou bloqueado sem erro): próxima gravação.
+    LaunchedEffect(pedidoTocar) {
+        if (pedidoTocar == 0) return@LaunchedEffect
+        delay(10_000)
+        if (!tocando && atual != null) pularAtual()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -596,19 +630,25 @@ private fun Ouvir(consulta: String, tocarComCifra: () -> Unit) {
             if (sub.isNotEmpty()) Text(sub, fontSize = 16.sp, color = c.apoio)
         }
         erro?.let { CaixaAviso(it) }
-        ParDeBotoes(
-            {
-                BotaoOuro(if (tocando) "Pausar" else "Tocar", it, 60.dp, 21, habilitado = player != null && atual != null) {
+        // Um embaixo do outro: lado a lado "Vídeo + cifra juntos" quebrava em três linhas.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotaoOuro(
+                    if (tocando) "Pausar o vídeo" else "Tocar o vídeo", Modifier.fillMaxWidth(), 58.dp, 18, habilitado = player != null && atual != null,
+                    icone = if (tocando) Icones.Pausar else Icones.Tocar,
+                ) {
                     val p = player ?: return@BotaoOuro
-                    if (tocando) p.pause() else p.play()
+                    if (tocando) {
+                        p.pause()
+                    } else {
+                        p.play()
+                        pedidoTocar++
+                    }
                 }
-            },
-            { BotaoCartao("Tocar junto com a cifra", it, 60.dp, 16, onClick = { player?.pause(); tocarComCifra() }) },
-        )
+            BotaoCartao("Vídeo + cifra juntos", Modifier.fillMaxWidth(), 58.dp, 17, icone = Icones.Cifra, onClick = { player?.pause(); tocarComCifra() })
+        }
         BotaoCartao("Abrir no app do YouTube", Modifier.fillMaxWidth(), fonte = 17) {
             player?.pause()
-            val u = atual?.let { "https://www.youtube.com/watch?v=${it.id}" } ?: "https://www.youtube.com/results?search_query=${Uri.encode(consulta)}"
-            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
+            abrirNoYouTube(ctx, atual?.id, consulta)
         }
         val outras = videos.orEmpty().filter { it.id != atual?.id && it.id !in falhos }.take(5)
         if (outras.isNotEmpty()) {

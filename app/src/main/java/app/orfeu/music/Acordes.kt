@@ -301,17 +301,19 @@ object Cifra {
             val l = ls[i]
             when (tipos[i]) {
                 TipoLinha.ACORDES -> {
-                    val a = Acordes.transporLinhaAlinhada(l, s, bemol)
+                    val a = semColchete(Acordes.transporLinhaAlinhada(l, s, bemol))
                     if (tipos.getOrNull(i + 1) == TipoLinha.LETRA) {
-                        out += quebrar(a, ls[i + 1], col)
+                        val (a2, l2) = tirarRecuo(a, ls[i + 1])
+                        out += quebrar(a2, l2, col)
                         i++
                     } else {
                         out += quebrar(a, "", col)
                     }
                 }
-                TipoLinha.LETRA -> out += quebrar("", l, col)
+                TipoLinha.LETRA -> out += quebrar("", l.trimStart(), col)
                 TipoLinha.TAB -> out += LinhaCifra(l, TipoLinha.TAB)
-                TipoLinha.SECAO -> out += LinhaCifra(l.trim(), TipoLinha.SECAO)
+                // "[Primeira Parte]" vira "Primeira Parte" (a tela mostra em destaque)
+                TipoLinha.SECAO -> out += LinhaCifra(nomeDaParte(l), TipoLinha.SECAO)
                 // várias linhas vazias seguidas viram uma só
                 TipoLinha.VAZIA -> if (out.isNotEmpty() && out.last().tipo != TipoLinha.VAZIA) out += LinhaCifra("", TipoLinha.VAZIA)
             }
@@ -319,6 +321,33 @@ object Cifra {
         }
         while (out.isNotEmpty() && out.last().tipo == TipoLinha.VAZIA) out.removeAt(out.size - 1)
         return out
+    }
+
+    private val RE_PARTE_NO_INICIO = Regex("^(\\s*)\\[([^\\]]{1,40})\\]")
+
+    /** "[Refrão]" ou "[Refrão]:" vira "Refrão". */
+    fun nomeDaParte(l: String): String = l.trim().trim('[', ']', ':').trim()
+
+    /**
+     * "[Intro] G  C" vira "Intro:  G  C": mesmo tamanho (o resto da linha não sai do lugar), sem colchetes.
+     */
+    fun semColchete(l: String): String = RE_PARTE_NO_INICIO.replace(l) { m -> m.groupValues[1] + m.groupValues[2] + ": " }
+
+    /**
+     * Tira o recuo do começo da letra (os sites põem 2 ou mais espaços), levando os acordes junto
+     * para continuarem em cima da mesma sílaba. Um acorde que estava dentro do recuo (antes da letra
+     * começar) encosta na margem, na ordem.
+     */
+    fun tirarRecuo(acordes: String, letra: String): Pair<String, String> {
+        val k = letra.length - letra.trimStart().length
+        if (k == 0 || letra.isBlank()) return acordes to letra
+        val sb = StringBuilder()
+        Regex("\\S+").findAll(acordes).forEach { t ->
+            val pos = maxOf(t.range.first - k, if (sb.isEmpty()) 0 else sb.length + 1)
+            while (sb.length < pos) sb.append(' ')
+            sb.append(t.value)
+        }
+        return sb.toString() to letra.substring(k)
     }
 
     /** Só a letra: tira acordes e tablaturas, mantém os títulos de parte ([Refrão]) e uma linha vazia entre estrofes. */
@@ -428,12 +457,21 @@ object Formas {
         val violao = instrumento == "violao"
         // No violão o baixo (D/F#) muda o desenho; na viola e no cavaquinho mostramos o acorde sem ele.
         val baixo = if (violao) a.baixo?.takeIf { it != a.raiz } else null
-        if (violao && baixo == null && afinacao == VIOLAO_PADRAO) {
+        val padrao = violao && afinacao == VIOLAO_PADRAO
+        if (padrao && baixo == null) {
             abertasViolao[Acordes.NOTAS[a.raiz] + a.tipo]?.let { return Forma(it, 1) }
+            // desenhos do chords-db (MIT), já conferidos contra a análise do app; faltando, segue o cálculo
+            DesenhosViolao.melhor(acorde)?.let { return it }
             pestana(a.raiz, a.tipo)?.let { return it }
         }
         return calcular(a.raiz, a.intervalos, baixo, violao, afinacao)
+            ?: (if (padrao && baixo != null) DesenhosViolao.melhor(acorde) else null)
             ?: if (baixo != null) calcular(a.raiz, a.intervalos, null, violao, afinacao) else null
+    }
+
+    /** Esquece os desenhos já montados (quando o banco de desenhos acaba de ser carregado). */
+    fun esquecerCache() {
+        synchronized(cache) { cache.clear() }
     }
 
     /** Desenhos com pestana que andam pelo braço: formato de Mi (raiz na 6ª corda) e de Lá (raiz na 5ª). */

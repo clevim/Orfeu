@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +85,7 @@ import app.orfeu.data.Fontes
 import app.orfeu.data.Musica
 import app.orfeu.data.Repertorio
 import app.orfeu.data.Tamanhos
+import app.orfeu.music.Acordes
 import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.BotaoOuro
 import app.orfeu.ui.components.CartaoAcao
@@ -97,11 +99,12 @@ import app.orfeu.ui.components.Icones
 import app.orfeu.ui.components.LinhaInterruptor
 import app.orfeu.ui.components.Louro
 import app.orfeu.ui.components.Titulo
-import app.orfeu.ui.components.Voltar
+import app.orfeu.ui.components.BarraVoltarInicio
 import app.orfeu.ui.theme.AtkinsonMono
 import app.orfeu.ui.theme.Cinzel
 import app.orfeu.ui.theme.LocalCores
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -119,6 +122,8 @@ class Rotas(
     val detalhe: (Achado) -> Unit = {},
     /** tocar o YouTube com esta cifra embaixo */
     val ouvirCifra: (Musica) -> Unit = {},
+    /** volta direto para a tela de Início (botão "Início" das telas cheias) */
+    val inicio: () -> Unit = {},
 )
 
 /** "1 música" / "3 músicas". */
@@ -178,18 +183,21 @@ fun lancadorPdf(aoEscolher: (Musica) -> Unit): () -> Unit {
     }
 }
 
+/**
+ * Campo de busca com os botões "Procurar" e "Falar" embaixo, sempre à vista
+ * (antes só a lupa do teclado procurava, e quem não sabia disso ficava parada no campo).
+ */
 @Composable
 fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, aoFalar: () -> Unit) {
     val c = LocalCores.current
     val foco = LocalFocusManager.current
-    // O campo e o botão "Falar" ficam da mesma altura, mesmo com a letra grande.
-    Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // A letra digitada cresce com a do celular até 160%; mais que isso o campo mostrava só 6 letras.
         val tamCampo = spAte(19f, 1.6f)
         OutlinedTextField(
-            value = valor, onValueChange = aoMudar, modifier = Modifier.weight(1f).heightIn(min = 62.dp),
-            // Numa linha só: com letra grande o "Música ou cantor" quebrava e o campo dobrava de altura.
-            placeholder = { Text("Música ou cantor", fontSize = tamCampo, color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            value = valor, onValueChange = aoMudar, modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp),
+            // Numa linha só: com letra grande o texto de ajuda quebrava e o campo dobrava de altura.
+            placeholder = { Text("Nome da música", fontSize = tamCampo, color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icones.Lupa, contentDescription = null, tint = c.ouro) },
             trailingIcon = if (valor.isNotEmpty()) {
                 {
@@ -209,15 +217,12 @@ fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, a
                 cursorColor = c.ouro, focusedTextColor = c.texto, unfocusedTextColor = c.texto,
             ),
         )
-        Column(
-            Modifier.width(66.dp).fillMaxHeight().heightIn(min = 62.dp).toqueVivo().clip(RoundedCornerShape(18.dp)).background(c.ouro)
-                .clickable(role = Role.Button, onClickLabel = "Falar o nome da música") { foco.clearFocus(); aoFalar() },
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(Icones.Microfone, contentDescription = null, tint = c.sobreOuro, modifier = Modifier.size(26.dp))
-            // O rótulo cresce só até 120%: no botão de 66 dp o "Falar" maior era cortado.
-            Text("Falar", fontSize = spAte(14f, 1.2f), fontWeight = FontWeight.Bold, color = c.sobreOuro, maxLines = 1, softWrap = false)
-        }
+        // Lado a lado; com a letra grande, um embaixo do outro.
+        ParDeBotoes(
+            { BotaoOuro("Procurar", it, altura = 54.dp, fonte = 18, icone = Icones.Lupa) { foco.clearFocus(); aoBuscar() } },
+            { BotaoCartao("Falar", it, altura = 54.dp, fonte = 18, descricao = "Falar o nome da música", icone = Icones.Microfone) { foco.clearFocus(); aoFalar() } },
+            pesos = 1.2f to 1f,
+        )
     }
 }
 
@@ -255,33 +260,62 @@ fun InicioTela(r: Rotas) {
             Text("O que vamos tocar hoje?", fontSize = 20.sp, color = c.apoio)
         }
         CampoBusca(q, { q = it }, { if (q.isNotBlank()) r.buscar(q.trim()) }, falar)
-        EntradaSuave(0) { CartaoAcao(Icones.Afinar, "Afinar o instrumento", "Violão, viola ou cavaquinho", r.afinar) }
-        EntradaSuave(60) { CartaoAcao(Icones.Pdf, "Abrir cifra em PDF", "Arquivos do celular", pdf) }
-        EntradaSuave(120) { CartaoAcao(Icones.Tocar, "Ouvir no YouTube", "Para tocar junto", { r.ouvir("") }) }
-        ultima?.let { u -> EntradaSuave(180) {
-            Column(
-                Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(22.dp)).border(2.dp, if (c.contraste) c.ouro else c.ouro.copy(alpha = 0.5f), RoundedCornerShape(22.dp)).padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Louro(150.dp)
-                Text("TOCOU POR ÚLTIMO", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
-                Text(u.titulo, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = c.texto, textAlign = TextAlign.Center)
-                val infoUltima = juntarInfo(listOf(u.artista, if (u.tom.isNotEmpty()) "Tom ${u.tom}" else ""))
-                // Passa o id junto: assim abre a cópia guardada no celular, mesmo sem internet.
-                if (letraGrande()) {
-                    if (infoUltima.isNotEmpty()) Text(infoUltima, fontSize = 17.sp, color = c.apoio, textAlign = TextAlign.Center)
-                    BotaoOuro("Abrir a cifra", Modifier.fillMaxWidth(), fonte = 18) { abrirMusica(r, u) }
-                } else {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(infoUltima, fontSize = 17.sp, color = c.apoio, modifier = Modifier.weight(1f))
-                        Spacer(Modifier.width(8.dp))
-                        BotaoOuro("Abrir", altura = 52.dp, fonte = 17) { abrirMusica(r, u) }
-                    }
-                }
+        // A última música logo abaixo da busca: é o que a pessoa mais quer de volta no dia seguinte.
+        ultima?.let { u -> EntradaSuave(0) { CartaoUltima(u) { abrirMusica(r, u) } } }
+        EntradaSuave(60) { CartaoAcao(Icones.Afinar, "Afinar o instrumento", "Violão, viola ou cavaquinho", r.afinar) }
+        EntradaSuave(120) { CartaoAcao(Icones.Pdf, "Abrir cifra em PDF", "Os do WhatsApp ficam em Documentos > WhatsApp", pdf) }
+        // Com uma música aberta antes, o YouTube já abre procurando por ela (e com a cifra dela embaixo).
+        val u = ultima
+        EntradaSuave(180) {
+            if (u != null) {
+                CartaoAcao(Icones.Tocar, "Ouvir no YouTube", "Para tocar junto: ${u.titulo}") { r.ouvirCifra(u) }
+            } else {
+                CartaoAcao(Icones.Tocar, "Ouvir no YouTube", "Para tocar junto") { r.ouvir("") }
             }
-        } }
+        }
     }
     }
+}
+
+/** Cartão "Tocou por último", com louro, nome e o botão de abrir. */
+@Composable
+private fun CartaoUltima(u: Musica, abrir: () -> Unit) {
+    val c = LocalCores.current
+    Column(
+        Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(22.dp)).border(2.dp, if (c.contraste) c.ouro else c.ouro.copy(alpha = 0.5f), RoundedCornerShape(22.dp)).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Louro(150.dp)
+        Text("TOCOU POR ÚLTIMO", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
+        Text(u.titulo, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 27.sp, color = c.texto, textAlign = TextAlign.Center)
+        val infoUltima = juntarInfo(listOf(u.artista, tomSalvo(u)?.let { "Tom $it" } ?: ""))
+        // Passa o id junto: assim abre a cópia guardada no celular, mesmo sem internet.
+        if (letraGrande()) {
+            if (infoUltima.isNotEmpty()) Text(infoUltima, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio, textAlign = TextAlign.Center)
+            BotaoOuro("Abrir a cifra", Modifier.fillMaxWidth(), fonte = 18, onClick = abrir)
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(infoUltima, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                BotaoOuro("Abrir", altura = 52.dp, fonte = 17, onClick = abrir)
+            }
+        }
+    }
+}
+
+/** O tom em que a pessoa deixou a música (o original já com a transposição guardada); null sem tom. */
+private fun tomSalvo(m: Musica): String? {
+    if (m.tom.isEmpty()) return null
+    val t = Acordes.normalizarTransposicao(m.transposicao)
+    return if (t == 0) m.tom else Acordes.transpor(m.tom, t, Acordes.bemolPara(m.tom, t))
+}
+
+/** "você baixou 1 tom" / "você subiu meio tom"; null no tom original. */
+private fun mudancaDeTom(m: Musica): String? {
+    val t = Acordes.normalizarTransposicao(m.transposicao)
+    if (t == 0) return null
+    val quanto = Acordes.descreverTransposicao(t).removeSuffix(" acima").removeSuffix(" abaixo")
+    return if (t < 0) "você baixou $quanto" else "você subiu $quanto"
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -336,7 +370,8 @@ fun BuscaTela(inicial: String, r: Rotas) {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+    val rolagem = rememberScrollState()
+    Column(Modifier.fillMaxSize().verticalScroll(rolagem).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Titulo("Cifras")
         CampoBusca(q, { q = it }, { buscar() }, falar)
         // Quebra em duas linhas quando não cabe (com a rolagem de lado, "Salvas" ficava cortado na borda).
@@ -352,13 +387,27 @@ fun BuscaTela(inicial: String, r: Rotas) {
                 msg != null -> Text(msg, fontSize = 19.sp, color = c.texto)
                 lista != null -> {
                     Text("${quantos(lista.size, "música encontrada", "músicas encontradas")}", fontSize = 18.sp, color = c.apoio)
-                    val ordem = remember(lista, estado) { Fontes.ordenarAchados(lista, estado) }
+                    // A verificação em segundo plano reordena a lista (as que abrem sobem). Só nos primeiros 2 s
+                    // ou até a pessoa rolar a tela: depois a ordem fica parada (antes os cartões trocavam
+                    // de lugar enquanto ela lia, e o toque caía na música errada).
+                    val ordemViva = remember(lista, estado) { Fontes.ordenarAchados(lista, estado) }
+                    var ordemFixa by remember(lista) { mutableStateOf<List<Achado>?>(null) }
+                    val viva by rememberUpdatedState(ordemViva)
+                    LaunchedEffect(lista) {
+                        delay(2000)
+                        if (ordemFixa == null) ordemFixa = viva
+                    }
+                    LaunchedEffect(lista, rolagem.isScrollInProgress) {
+                        if (rolagem.isScrollInProgress && ordemFixa == null) ordemFixa = viva
+                    }
+                    val ordem = ordemFixa ?: ordemViva
                     ordem.forEachIndexed { i, a ->
                         val fechada = a.versoes.isNotEmpty() && a.versoes.all { estado[it.url] == false }
                         val guardada = a.versoes.any { v -> Repertorio.acharPorUrl(v.url) != null }
+                        // Só quantas versões: os nomes dos sites (quatro linhas em dourado) ficam na página da música.
                         val versoes = quantos(a.versoes.size, "versão", "versões")
                         val info = juntarInfo(
-                            listOf(versoes) + a.sites.take(3) + listOfNotNull(if (guardada) "salva" else null, if (fechada) "não abre agora" else null),
+                            listOf(versoes) + listOfNotNull(if (guardada) "salva" else null, if (fechada) "não abre agora" else null),
                         )
                         // chave fixa por música: quando a lista se reordena, cada cartão vai junto com a sua música
                         androidx.compose.runtime.key(a.chave) {
@@ -384,8 +433,18 @@ fun BuscaTela(inicial: String, r: Rotas) {
             }
         }
         ParDeBotoes({ BotaoCartao("Abrir um PDF", it, fonte = 17, onClick = pdf) }, { BotaoCartao("Colar uma cifra", it, fonte = 17) { colar = true } })
+        AjudaPdf()
     }
     if (colar) ColarCifra(aoFechar = { colar = false }) { m -> escopo.launch { Repertorio.salvar(m); colar = false; r.abrirCifra(null, m.id) } }
+}
+
+/** Onde ficam os PDFs que chegaram pelo WhatsApp (a pergunta mais comum de quem abre um PDF). */
+@Composable
+fun AjudaPdf() {
+    Text(
+        "Os PDFs do WhatsApp ficam em Documentos > WhatsApp.", fontSize = 16.sp, lineHeight = 21.sp,
+        color = LocalCores.current.apoio,
+    )
 }
 
 @Composable
@@ -487,53 +546,31 @@ fun RepertorioTela(r: Rotas) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Titulo("Repertório")
         Text(
-            if (salvas.isEmpty()) "Ainda não há músicas salvas. Abra uma cifra e toque em ☆ Salvar."
+            if (salvas.isEmpty()) "Ainda não há músicas salvas. Abra uma música e toque em \"Salvar\" (a estrela)."
             else quantos(salvas.size, "música salva", "músicas salvas"),
             fontSize = 18.sp, color = c.apoio,
         )
         salvas.forEach { m ->
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.cartao).border(1.dp, c.linha, RoundedCornerShape(18.dp))
-                    .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp))
-                        .clickable(role = Role.Button, onClickLabel = "Abrir") { abrirMusica(r, m) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(m.titulo, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = c.texto)
-                    // O site certo de cada uma (antes toda cifra aparecia como "Cifra Club").
-                    Text(
-                        juntarInfo(listOf(m.artista, if (m.tom.isNotEmpty()) "Tom ${m.tom}" else "", Fontes.nome(m.fonte)).distinct()),
-                        fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
-                    )
-                }
-                // Com a letra grande, o "Tirar" vira um X (a palavra apertava o nome da música).
-                if (letraGrande()) {
-                    IconButton(
-                        onClick = { removerId = m.id }, modifier = Modifier.size(52.dp),
-                    ) { Icon(Icons.Filled.Close, contentDescription = "Tirar ${m.titulo} do repertório", tint = c.apoio) }
-                } else {
-                    TextButton(
-                        onClick = { removerId = m.id },
-                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Tirar ${m.titulo} do repertório" },
-                    ) { Text("Tirar", fontSize = 16.sp, color = c.apoio, maxLines = 1, softWrap = false) }
-                }
-            }
+            CartaoRepertorio(m, abrir = { abrirMusica(r, m) }, remover = { removerId = m.id })
         }
         ParDeBotoes({ BotaoCartao("+ Abrir PDF", it, fonte = 17, onClick = pdf) }, { BotaoCartao("+ Colar cifra", it, fonte = 17) { colar = true } })
+        AjudaPdf()
     }
     val remover = removerId?.let { id -> salvas.firstOrNull { it.id == id } }
     if (remover != null) {
         AlertDialog(
             onDismissRequest = { removerId = null },
-            title = { Text("Tirar do repertório?", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
-            text = { Text("\"${remover.titulo}\" sai da sua lista. Dá para salvar de novo depois.", fontSize = 18.sp) },
+            title = { Text("Remover do repertório?", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    if (remover.fonte == "texto") "\"${remover.titulo}\" foi colada por você. Se remover, ela some do celular."
+                    else "\"${remover.titulo}\" sai da sua lista. Dá para salvar de novo depois.",
+                    fontSize = 18.sp,
+                )
+            },
             confirmButton = {
                 TextButton(onClick = { escopo.launch { Repertorio.remover(remover.id) }; removerId = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Tirar", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.ouro)
+                    Text("Remover", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.ouro)
                 }
             },
             dismissButton = {
@@ -543,6 +580,52 @@ fun RepertorioTela(r: Rotas) {
         )
     }
     if (colar) ColarCifra(aoFechar = { colar = false }) { m -> escopo.launch { Repertorio.salvar(m); colar = false; r.abrirCifra(null, m.id) } }
+}
+
+/**
+ * Uma música do repertório: o cartão inteiro abre ("Abrir ›", como na busca) e, numa linha própria,
+ * "Remover" com a lixeira (antes era um "Tirar" solto, que parecia parte do nome).
+ */
+@Composable
+private fun CartaoRepertorio(m: Musica, abrir: () -> Unit, remover: () -> Unit) {
+    val c = LocalCores.current
+    val grande = letraGrande()
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.cartao).border(2.dp, c.linha, RoundedCornerShape(20.dp)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).toqueVivo().clickable(role = Role.Button, onClickLabel = "Abrir", onClick = abrir)
+                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(m.titulo, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = c.texto)
+                if (m.artista.isNotEmpty() && m.fonte != "pdf") Text(m.artista, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio)
+                // O tom em que ela deixou a música (e quanto mudou), não o original do site.
+                val tom = tomSalvo(m)
+                val linhaTom = when {
+                    tom == null -> null
+                    mudancaDeTom(m) != null -> "Tom $tom (${mudancaDeTom(m)})"
+                    else -> "Tom $tom"
+                }
+                val info = juntarInfo(listOfNotNull(linhaTom, Fontes.nome(m.fonte).ifEmpty { null }))
+                if (info.isNotEmpty()) Text(info, fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
+            }
+            Spacer(Modifier.width(8.dp))
+            if (!grande) Text("Abrir", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.ouro, maxLines = 1, softWrap = false)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro, modifier = Modifier.size(if (grande) 32.dp else 24.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(
+                onClick = remover,
+                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Remover ${m.titulo} do repertório" },
+            ) {
+                Icon(Icones.Lixeira, contentDescription = null, tint = c.apoio, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Remover", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.apoio, maxLines = 1, softWrap = false)
+            }
+        }
+    }
 }
 
 /** Caixa com título usada nos Ajustes. */
@@ -564,12 +647,12 @@ private fun CaixaAjuste(titulo: String, explicacao: String = "", conteudo: @Comp
  * (assim dois toques rápidos em "A+" contam os dois).
  */
 @Composable
-fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () -> Unit) {
+fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () -> Unit, inicio: () -> Unit = voltar) {
     val c = LocalCores.current
     val maxCifra = Tamanhos.cifraSp.size - 1
     val maxLetra = Tamanhos.letraApp.size - 1
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Voltar(onClick = voltar)
+        BarraVoltarInicio(voltar, inicio)
         Titulo("Ajustes")
         CaixaAjuste("Letras do app: ${Tamanhos.nomesLetraApp[a.letra]}", "Deixa maiores os botões e os textos de todas as telas.") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

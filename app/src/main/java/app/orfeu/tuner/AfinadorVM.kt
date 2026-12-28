@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
@@ -39,6 +40,37 @@ enum class Estado { OUVINDO, GRAVE, AGUDO, QUASE, AFINADO, TUDO }
 
 enum class Microfone { DESLIGADO, LIGADO, FALHOU }
 
+/** Taxas tentadas para o microfone, na ordem. */
+internal val TAXAS = intArrayOf(48000, 44100)
+
+/**
+ * Fontes de áudio, na ordem de tentativa. UNPROCESSED (sem ganho automático, sem supressão de ruído, sem
+ * "melhorias" de voz que cortam as cordas graves) quando o aparelho diz que tem; senão VOICE_RECOGNITION, que
+ * costuma vir sem ganho automático. Por último o microfone comum (MIC), para quando as outras só dão silêncio.
+ */
+fun fontesDeAudio(ctx: Context): IntArray {
+    val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val semProcessar = try {
+        am?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+    } catch (e: Exception) {
+        false
+    }
+    return fontesDeAudio(semProcessar)
+}
+
+fun fontesDeAudio(temUnprocessed: Boolean): IntArray =
+    if (temUnprocessed) {
+        intArrayOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+    } else {
+        intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+    }
+
+/**
+ * Quanto tempo (ms) uma frase leva para ser falada (velocidade 0,9), com folga para o eco. Enquanto isso o
+ * microfone é ignorado; o motor de voz avisa o fim antes, quando avisa. Antes o teto fixo era 8 s.
+ */
+fun duracaoDaFala(frase: String): Long = (700 + frase.length * 85L).coerceAtMost(6000)
+
 data class Leitura(
     val estado: Estado = Estado.OUVINDO,
     val cents: Double = 0.0,
@@ -71,7 +103,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     val instrumento: Instrumento get() = INSTRUMENTOS[_leitura.value.instrumento]
     val afinacao: Afinacao get() = instrumento.afinacoes[_leitura.value.afinacao]
 
-    private var la = 440
+    @Volatile private var la = 440
     private var automatico = true
     private var voz = true
 
@@ -85,6 +117,9 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     private var ttsPronto = false
     @Volatile private var falando = false
     @Volatile private var falouEm = 0L
+    /** até quando a frase que está saindo deve durar (teto para ficar surdo se o motor de voz não avisar o fim) */
+    @Volatile private var falaAte = 0L
+    @Volatile private var ultimaDuracao = 0L
     /** até quando ignorar o microfone (voz ou nota de referência saindo pelo alto-falante) */
     @Volatile private var ignorarAte = 0L
     private var ultimoFalado: Estado? = null
@@ -109,7 +144,11 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
                     ttsPronto = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
                     t.setSpeechRate(0.9f)
                     t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) { falando = true }
+                        override fun onStart(utteranceId: String?) {
+                            falando = true
+                            // o motor pode demorar a começar: a contagem vale a partir de quando a voz sai de fato
+                            falaAte = maxOf(falaAte, SystemClock.elapsedRealtime() + ultimaDuracao)
+                        }
                         override fun onDone(utteranceId: String?) { acabouDeFalar() }
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) { acabouDeFalar() }
@@ -218,25 +257,29 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    /** Roda na thread de fundo: lê o microfone, filtra, detecta e manda a frequência (-1 sem nota, NaN pausado). */
+    /** Roda na thread de fundo: lê o microfone, filtra, detecta e manda a frequência (-1 sem nota, -2 ataque, NaN pausado). */
     private fun CoroutineScope.ouvir(saida: SendChannel<Double>) {
-        val taxa = 44100
-        val minBuf = AudioRecord.getMinBufferSize(taxa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        // VOICE_RECOGNITION costuma vir sem controle automático de ganho e sem redução de ruído,
-        // mas em alguns celulares ela entrega só silêncio: aí o laço reabre com o microfone comum (MIC).
-        var fontes = intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+        var fontes = fontesDeAudio(getApplication<Application>())
         while (isActive) {
-            val trocar = ouvirCom(saida, taxa, minBuf, fontes)
+            val trocar = ouvirCom(saida, fontes)
             if (!trocar) return
-            fontes = intArrayOf(MediaRecorder.AudioSource.MIC)
+            // a fonte só entregou silêncio: tenta a próxima da lista (por último, o microfone comum)
+            fontes = fontes.copyOfRange(1, fontes.size)
         }
     }
 
-    /** Devolve true quando a fonte só deu silêncio e vale tentar o microfone comum. */
-    private fun CoroutineScope.ouvirCom(saida: SendChannel<Double>, taxa: Int, minBuf: Int, fontes: IntArray): Boolean {
-        val tam = 4096
+    /** Devolve true quando a fonte só deu silêncio e vale tentar a próxima. */
+    private fun CoroutineScope.ouvirCom(saida: SendChannel<Double>, fontes: IntArray): Boolean {
         val passo = 2048
-        val rec = if (minBuf > 0) abrirMicrofone(taxa, maxOf(minBuf, taxa), fontes) else null
+        // 48 kHz é a taxa nativa da maioria dos celulares (sem reamostragem no caminho); 44,1 kHz de reserva
+        var taxa = 0
+        var rec: AudioRecord? = null
+        for (t in TAXAS) {
+            val minBuf = AudioRecord.getMinBufferSize(t, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (minBuf <= 0) continue
+            rec = abrirMicrofone(t, maxOf(minBuf, t), fontes)
+            if (rec != null) { taxa = t; break }
+        }
         if (rec == null) {
             _mic.value = Microfone.FALHOU
             saida.close()
@@ -254,14 +297,13 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
                 return false
             }
             _mic.value = Microfone.LIGADO
-            val detector = Detector(taxa)
-            val filtro = Filtro(taxa)
+            var inst = instrumento
+            var laUsado = la
+            val ouvido = Ouvido(taxa, inst, laUsado)
             val curta = ShortArray(passo)
             val bloco = FloatArray(passo)
-            val janela = FloatArray(tam)
-            var cheio = 0
-            var ruido = 0.002f
             var erros = 0
+            var pausado = false
             while (isActive) {
                 val n = rec.read(curta, 0, passo)
                 if (n <= 0) {
@@ -278,20 +320,21 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
                 }
                 // 2 s de silêncio absoluto (zeros) = a fonte não entrega áudio neste celular
                 if (podeTrocar && pico < 0.0005f && SystemClock.elapsedRealtime() - inicio > 2000) { trocar = true; break }
-                filtro.aplicar(bloco, n)
-                System.arraycopy(janela, n, janela, 0, tam - n)
-                System.arraycopy(bloco, 0, janela, tam - n, n)
-                cheio = minOf(tam, cheio + n)
-                if (cheio < tam) continue
+                if (instrumento !== inst || la != laUsado) {
+                    inst = instrumento
+                    laUsado = la
+                    ouvido.configurar(inst, laUsado)
+                }
                 val agora = SystemClock.elapsedRealtime()
-                if (agora < ignorarAte || (falando && agora - falouEm < 8000)) {
+                if (agora < ignorarAte || (falando && agora < falaAte)) {
+                    // o que chega agora é o alto-falante; a janela guardada também tem esse som: começa de novo depois
+                    if (!pausado) ouvido.esvaziar()
+                    pausado = true
                     saida.trySend(Double.NaN)
                     continue
                 }
-                val vol = detector.volume(janela, tam - n, tam)
-                val f = if (vol > maxOf(0.004f, ruido * 2.5f)) detector.detectar(janela) else -1.0
-                // nível do ruído do ambiente: desce rápido, sobe devagar e só quando não há nota
-                if (f <= 0) ruido = if (vol < ruido) vol else ruido * 0.97f + vol * 0.03f
+                pausado = false
+                val f = ouvido.ouvir(bloco, n, agora) ?: continue
                 saida.trySend(f)
             }
         } catch (e: Exception) {
@@ -319,6 +362,11 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         }
         // deixa a festa de "tudo afinado" na tela um pouco antes de voltar a medir
         if (atual.estado == Estado.TUDO && agora - tudoDesde < 3500) return
+        if (f == Acompanhador.ATAQUE) {
+            // corda acabou de ser tocada: as leituras de antes não valem para a mediana (não apaga a tela)
+            historico.clear()
+            return
+        }
         if (f <= 0) {
             // uma leitura falha no meio da nota não apaga a tela; só depois de ~0,2 s sem nota
             if (++semNota < 4) return
@@ -431,6 +479,8 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         if (!voz || !ttsPronto) return
         val t = tts ?: return
         falando = true
+        ultimaDuracao = duracaoDaFala(frase)
+        falaAte = if (naFila) maxOf(falaAte, agora) + ultimaDuracao else agora + ultimaDuracao
         falouEm = agora
         val r = try {
             t.speak(frase, if (naFila) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, "orfeu-$agora")
@@ -444,6 +494,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     private fun calar() {
         try { tts?.stop() } catch (_: Exception) { }
         falando = false
+        falaAte = 0L
     }
 
     // ---------------- Nota de referência ----------------

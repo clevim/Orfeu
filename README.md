@@ -32,3 +32,6 @@ A chave `app/orfeu-teste.jks` é só para testes, não para publicar na Play Sto
 ## Créditos
 
 - Ícones baseados no Lucide (ISC), https://lucide.dev.
+- Desenhos de acordes de violão: chords-db (MIT), Copyright (c) 2016 David Rubert, https://github.com/tombatossals/chords-db.
+- Afinador: implementação própria do método de McLeod (MPM), com ideias do Campfire (MPL-2.0), https://github.com/pandulapeter/campfire.
+- Leitura do Cifra Club: formato da página nova e da API documentado pelo titan-chordpro-ui (MIT), Copyright (c) 2026 Henry Avila.

@@ -53,6 +53,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -114,6 +118,8 @@ import app.orfeu.ui.components.Icones
 import app.orfeu.ui.components.Titulo
 import app.orfeu.ui.components.animacoesLigadas
 import app.orfeu.ui.components.toqueVivo
+import app.orfeu.ui.components.ALVO_MIN
+import app.orfeu.ui.components.spAte
 import app.orfeu.ui.theme.Cores
 import app.orfeu.ui.theme.LocalCores
 import kotlin.math.PI
@@ -217,12 +223,13 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     val tocando = l.tocandoNota in 0 until n
     val (frase, sub) = when (l.estado) {
         Estado.OUVINDO -> when {
-            tocando -> "Ouça a nota" to "Tocando ${af.cordas[l.tocandoNota].nome}. Compare com a sua corda."
+            tocando -> "Ouça a nota" to "Tocando ${notaEscrita(af.cordas[l.tocandoNota].nome)}. Compare com a sua corda."
             ajustes.automatico -> "Toque uma corda" to "Deixe a corda soar. O Orfeu acha qual é."
-            else -> "Toque a ${cd.numero} corda" to "Toque o ${cd.nome} e deixe soar."
+            inst.emPares -> "Toque o ${cd.numero.replace('ª', 'º')} par" to "Toque o ${notaEscrita(cd.nome)} e deixe soar."
+            else -> "Toque a ${cd.numero} corda" to "Toque o ${notaEscrita(cd.nome)} e deixe soar."
         }
-        Estado.GRAVE -> "Aperte um pouco" to "O ${cd.nome} está baixo. Gire a tarraxa devagar."
-        Estado.AGUDO -> "Afrouxe um pouco" to "O ${cd.nome} passou do ponto. Volte um pouquinho."
+        Estado.GRAVE -> "Aperte a corda um pouco" to "O ${notaEscrita(cd.nome)} está baixo. Gire a tarraxa devagar."
+        Estado.AGUDO -> "Solte a corda um pouco" to "O ${notaEscrita(cd.nome)} passou do ponto. Volte um pouquinho."
         Estado.QUASE -> "Quase lá…" to "Segure assim e deixe a corda soar."
         Estado.AFINADO -> "Afinado!" to when {
             todas -> "Todas as cordas estão afinadas."
@@ -237,17 +244,19 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // ---- Topo: título, instrumento e afinação
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Titulo("Afinar")
-            Text("${inst.nome} · ${af.nome} · Lá ${ajustes.la} Hz", fontSize = 16.sp, lineHeight = 22.sp, color = c.apoio)
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            INSTRUMENTOS.forEachIndexed { i, ins -> Chip(ins.nome, i == instIdx) { vm.escolher(i, 0) } }
+        // ---- Topo: título, instrumento e afinação (o "Lá 440 Hz" fica só nos Ajustes)
+        Titulo("Afinar")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            RotuloGrupo("Instrumento")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                INSTRUMENTOS.forEachIndexed { i, ins -> Chip(ins.nome, i == instIdx) { vm.escolher(i, 0) } }
+            }
         }
         if (inst.afinacoes.size > 1) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                inst.afinacoes.forEachIndexed { i, a -> Chip(a.nome, i == afIdx) { vm.escolher(instIdx, i) } }
+            // Um seletor só ("Afinação" e embaixo "Cebolão em Mi ▾") no lugar de uma fileira de botões por afinação.
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RotuloGrupo("Afinação")
+                SeletorAfinacao(inst.afinacoes.map { it.nome }, afIdx) { vm.escolher(instIdx, it) }
             }
         }
 
@@ -280,7 +289,7 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         }
 
         // ---- Ações
-        val ouvirTexto = if (l.tocandoNota == corda) "Tocando…" else "Ouvir o ${cd.nome}"
+        val ouvirTexto = if (l.tocandoNota == corda) "Tocando…" else "Ouvir o ${notaFalada(cd.nome)}"
         val ouvirDesc = "Tocar a nota ${notaFalada(cd.nome)} pelo alto-falante, para afinar de ouvido"
         val fs = LocalDensity.current.fontScale
         if (fs <= 1.2f) {
@@ -549,7 +558,8 @@ private fun BotaoCorda(af: Afinacao, i: Int, emPares: Boolean, l: Leitura, atual
         verticalArrangement = Arrangement.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(cd.numero, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, color = if (atual) c.sobreOuro else c.apoio)
+            // Viola: "3º par" (como no medidor); violão e cavaquinho: "3ª" corda.
+            Text(if (emPares) cd.numero.replace('ª', 'º') else cd.numero, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, color = if (atual) c.sobreOuro else c.apoio)
             if (visto > 0.01f) {
                 Icon(
                     Visto, contentDescription = null, tint = if (atual) c.sobreOuro else c.afinado,
@@ -558,6 +568,10 @@ private fun BotaoCorda(af: Afinacao, i: Int, emPares: Boolean, l: Leitura, atual
             }
         }
         Text(cd.nome, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, color = tinta, textAlign = TextAlign.Center)
+        // "Sol#" sozinho confundia: o nome falado vai embaixo, pequeno.
+        if (cd.nome.contains('#')) {
+            Text("sustenido", fontSize = spAte(12f, 1.2f), lineHeight = spAte(14f, 1.2f), color = if (atual) c.sobreOuro else c.apoio, maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -596,6 +610,11 @@ private fun CartaoMicrofone(negadoDeVez: Boolean, aoPermitir: () -> Unit, aoAjus
             )
             BotaoOuro("Abrir os ajustes do celular", Modifier.fillMaxWidth(), onClick = aoAjustes)
         } else {
+            // Avisa antes: a pergunta do Android fala em "gravar áudio" e assustava.
+            Text(
+                "O celular vai perguntar se pode \u201cgravar áudio\u201d. Pode permitir: o Orfeu só escuta.",
+                fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, color = c.texto,
+            )
             BotaoOuro("Permitir o microfone", Modifier.fillMaxWidth(), onClick = aoPermitir)
         }
         Text("Sem o microfone, toque “Ouvir” e afine de ouvido.", fontSize = 16.sp, lineHeight = 22.sp, color = c.apoio)
@@ -692,3 +711,49 @@ private fun Cores.corDoEstado(e: Estado): Color = when (e) {
 /** Nome da nota como se fala: "Sol#" vira "Sol sustenido" (o leitor de tela lia "Sol cerquilha"). */
 private fun notaFalada(nome: String): String = nome.replace("#", " sustenido").replace(Regex("(?<=[a-zà-ú])b$"), " bemol")
 
+/** "Sol#" vira "Sol sustenido (Sol#)" nas frases (o "#" sozinho não dizia nada para quem não lê cifra). */
+private fun notaEscrita(nome: String): String = if (nome.contains('#')) "${notaFalada(nome)} ($nome)" else nome
+
+/** Título pequeno de cada grupo do topo ("Instrumento", "Afinação"). */
+@Composable
+private fun RotuloGrupo(texto: String) {
+    Text(texto, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = LocalCores.current.texto, modifier = Modifier.semantics { heading() })
+}
+
+/** "Cebolão em Mi ▾" embaixo do título "Afinação": tocar abre a lista das afinações. */
+@Composable
+private fun SeletorAfinacao(nomes: List<String>, atual: Int, escolher: (Int) -> Unit) {
+    val c = LocalCores.current
+    var aberto by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = ALVO_MIN).toqueVivo().clip(RoundedCornerShape(14.dp)).background(c.cartao)
+                .border(2.dp, c.ouro, RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button, onClickLabel = "Escolher a afinação") { aberto = true }
+                .semantics { contentDescription = "Afinação: ${nomes.getOrElse(atual) { "" }}" }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                nomes.getOrElse(atual) { "" }, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold,
+                color = c.texto, modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = c.ouro, modifier = Modifier.size(28.dp))
+        }
+        DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }, containerColor = c.barra) {
+            nomes.forEachIndexed { i, nome ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            nome, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = if (i == atual) FontWeight.Bold else FontWeight.Normal,
+                            color = if (i == atual) c.ouro else c.texto,
+                        )
+                    },
+                    onClick = { aberto = false; escolher(i) },
+                    modifier = Modifier.heightIn(min = ALVO_MIN),
+                    trailingIcon = if (i == atual) { { Icon(Visto, contentDescription = "escolhida", tint = c.ouro) } } else null,
+                )
+            }
+        }
+    }
+}

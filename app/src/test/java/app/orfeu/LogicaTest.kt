@@ -166,11 +166,22 @@ class LogicaTest {
         val l = Cifra.montar(texto, 0, false, 20)
         assertTrue(l.all { it.texto.length <= 20 })
         assertEquals(TipoLinha.ACORDES, l[0].tipo)
-        assertEquals("G", l[0].texto)
+        // o recuo de 2 espaços da letra sai (Cifra.tirarRecuo) e os acordes andam junto: G e D cabem na 1ª parte
+        assertEquals("G              D", l[0].texto)
         // o D continua em cima de "mais" (coluna 17 da linha original)
         val iD = l.indexOfFirst { it.tipo == TipoLinha.ACORDES && it.texto.contains("D") }
         val letra = l[iD + 1].texto
         assertTrue(letra, letra.substring(l[iD].texto.indexOf('D')).startsWith("mais"))
+    }
+
+    @Test fun partesSemColcheteELetraSemRecuo() {
+        val l = Cifra.montar("[Primeira Parte]\n[Intro] G  C\n\n  G      C\n    Asa branca", 0, false, 40)
+        assertEquals("Primeira Parte", l[0].texto)
+        assertEquals("Intro:  G  C", l[1].texto)
+        // o G estava dentro do recuo: encosta na margem; o C continua em cima do "r" de "branca"
+        assertEquals("G    C", l[3].texto)
+        assertEquals("Asa branca", l[4].texto)
+        assertEquals(l[4].texto.indexOf("branca") + 1, l[3].texto.indexOf('C'))
     }
 
     @Test fun tablaturaESecaoNaoSaoMexidas() {

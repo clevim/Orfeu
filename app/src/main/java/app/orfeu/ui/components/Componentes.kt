@@ -18,6 +18,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import app.orfeu.music.Cifra
 import app.orfeu.music.TipoLinha
 import app.orfeu.ui.theme.AtkinsonMono
+import app.orfeu.ui.theme.Atkinson
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -67,6 +69,15 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.orfeu.music.Forma
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import app.orfeu.data.Tamanhos
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import app.orfeu.ui.theme.Cinzel
 import app.orfeu.ui.theme.LocalCores
 
@@ -116,16 +127,43 @@ fun Titulo(texto: String, modifier: Modifier = Modifier) {
     Text(texto, modifier = modifier.semantics { heading() }, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = tam, color = c.texto, lineHeight = tam * 1.15f)
 }
 
+/** "← Voltar": sempre a seta com a palavra (só a seta não dizia o que fazia). */
 @Composable
-fun Voltar(texto: String = "Voltar", onClick: () -> Unit) {
+fun Voltar(texto: String = "Voltar", modifier: Modifier = Modifier, maxEscala: Float = 1.5f, onClick: () -> Unit) {
     val c = LocalCores.current
     Row(
-        Modifier.heightIn(min = ALVO_MIN).clickable(role = Role.Button, onClick = onClick).padding(end = 12.dp),
+        modifier.heightIn(min = ALVO_MIN).toqueVivo().clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
+            .padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = c.ouro)
         Spacer(Modifier.width(6.dp))
-        Text(texto, color = c.ouro, fontWeight = FontWeight.Bold, fontSize = spAte(19f, 1.5f))
+        Text(texto, color = c.ouro, fontWeight = FontWeight.Bold, fontSize = spAte(19f, maxEscala), lineHeight = spAte(23f, maxEscala))
+    }
+}
+
+/** "Início" com a casinha: das telas cheias (música, cifra, PDF, ajustes) volta direto para a tela inicial. */
+@Composable
+fun BotaoInicio(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = LocalCores.current
+    Row(
+        modifier.heightIn(min = ALVO_MIN).toqueVivo().clip(RoundedCornerShape(12.dp)).border(1.5.dp, c.linha, RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClickLabel = "Ir para a tela inicial", onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icones.Casa, contentDescription = null, tint = c.ouro, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Início", color = c.texto, fontWeight = FontWeight.Bold, fontSize = spAte(17f, 1.3f), lineHeight = spAte(21f, 1.3f), maxLines = 1, softWrap = false)
+    }
+}
+
+/** Linha de cima das telas cheias: "← Voltar" à esquerda e "Início" à direita. */
+@Composable
+fun BarraVoltarInicio(voltar: () -> Unit, inicio: () -> Unit, modifier: Modifier = Modifier, textoVoltar: String = "Voltar") {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Voltar(textoVoltar, Modifier.weight(1f, fill = false), maxEscala = 1.3f, onClick = voltar)
+        BotaoInicio(inicio, Modifier.padding(start = 8.dp))
     }
 }
 
@@ -225,16 +263,17 @@ fun CartaoAcao(icone: ImageVector, titulo: String, sub: String, onClick: () -> U
                 Spacer(Modifier.weight(1f))
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro, modifier = Modifier.size(32.dp))
             }
-            Text(titulo, fontWeight = FontWeight.Bold, fontSize = 21.sp, color = c.texto)
-            if (sub.isNotEmpty()) Text(sub, fontSize = 17.sp, color = c.apoio)
+            Text(titulo, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 26.sp, color = c.texto)
+            // Altura de linha justa: a do tema (bem alta) deixava um vão grande entre as linhas do subtítulo.
+            if (sub.isNotEmpty()) Text(sub, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio)
         }
     } else {
         Row(base, verticalAlignment = Alignment.CenterVertically) {
             circulo()
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(titulo, fontWeight = FontWeight.Bold, fontSize = 21.sp, color = c.texto)
-                if (sub.isNotEmpty()) Text(sub, fontSize = 17.sp, color = c.apoio)
+                Text(titulo, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 26.sp, color = c.texto)
+                if (sub.isNotEmpty()) Text(sub, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio)
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro)
         }
@@ -413,7 +452,7 @@ fun CifraSemCaixa(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int, 
                         Text(bloco.joinToString("\n") { it.texto }, fontFamily = AtkinsonMono, fontSize = t, lineHeight = t * 1.2f, color = c.texto, softWrap = false)
                     }
                     TipoLinha.ACORDES -> Text(l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.25f, color = c.acorde)
-                    TipoLinha.SECAO -> Text(l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.3f, color = c.ouro)
+                    TipoLinha.SECAO -> Text(l.texto, fontFamily = Atkinson, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.3f, color = c.ouro, modifier = Modifier.padding(top = 4.dp))
                     TipoLinha.VAZIA -> Spacer(Modifier.height(with(densidade) { (tam * 0.6f).toDp() }))
                     TipoLinha.LETRA -> Text(l.texto, fontFamily = AtkinsonMono, fontSize = tam, lineHeight = tam * 1.3f, color = c.texto)
                 }
@@ -498,5 +537,94 @@ fun BotaoIcone(
         contentAlignment = Alignment.Center,
     ) {
         Icon(icone, contentDescription = null, tint = if (ativo) c.sobreOuro else c.ouro, modifier = Modifier.size(tamanhoIcone))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rolagem automática e os ajustes de tom/velocidade (tela da cifra e "Tocar junto")
+// ---------------------------------------------------------------------------------------------
+
+/** Linhas da cifra por minuto em cada velocidade (1 = bem devagar ... 6 = rápido). */
+private val LINHAS_POR_MINUTO = listOf(8f, 12f, 17f, 23f, 30f, 38f)
+
+fun linhasPorMinuto(vel: Int): Float =
+    LINHAS_POR_MINUTO[(vel - Tamanhos.VEL_MIN).coerceIn(0, LINHAS_POR_MINUTO.size - 1)]
+
+/**
+ * Rola [rolagem] sozinha, quadro a quadro, enquanto [ativo]. Quando o dedo mexe na tela a rolagem
+ * espera e depois continua dali. Chegando no fim, chama [aoChegarNoFim].
+ */
+@Composable
+fun RolarSozinho(ativo: Boolean, rolagem: ScrollState, pxPorSegundo: Float, aoChegarNoFim: () -> Unit) {
+    LaunchedEffect(ativo, pxPorSegundo) {
+        if (!ativo) return@LaunchedEffect
+        var antes = withFrameNanos { it }
+        while (isActive) {
+            val agora = withFrameNanos { it }
+            val dt = ((agora - antes) / 1_000_000_000f).coerceIn(0f, 0.1f)
+            antes = agora
+            if (rolagem.isScrollInProgress) continue
+            if (rolagem.value >= rolagem.maxValue) {
+                aoChegarNoFim()
+                break
+            }
+            try {
+                rolagem.scrollBy(pxPorSegundo * dt)
+            } catch (e: CancellationException) {
+                // o dedo do usuário tomou a rolagem: só seguimos se a tela ainda está rolando
+                if (!isActive) throw e
+            }
+        }
+    }
+}
+
+/** Botão redondo de 52 dp com um sinal ("−" / "+"), para o tom e a velocidade. */
+@Composable
+fun BotaoRedondo(sinal: String, descricao: String, habilitado: Boolean, onClick: () -> Unit) {
+    val c = LocalCores.current
+    Box(
+        Modifier.size(ALVO_MIN).toqueVivo().clip(CircleShape).background(c.cartao)
+            .border(1.5.dp, if (habilitado) c.linha else c.linha.copy(alpha = 0.4f), CircleShape)
+            .clickable(enabled = habilitado, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = descricao
+                if (habilitado) onClick { onClick(); true } else disabled()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            sinal, fontSize = spAte(26f, 1f), lineHeight = spAte(26f, 1f), fontWeight = FontWeight.Bold,
+            color = if (habilitado) c.texto else c.apoio.copy(alpha = 0.5f), maxLines = 1,
+        )
+    }
+}
+
+/**
+ * "[−] Tom G [+]" / "[−] Velocidade 2 [+]": o nome em cima do valor, entre os dois botões redondos.
+ * O nome cresce com a letra do celular só até 115% para caber em 320 dp.
+ */
+@Composable
+fun Ajustador(
+    rotulo: String,
+    valor: String,
+    descricao: String,
+    menos: String,
+    mais: String,
+    podeMenos: Boolean = true,
+    podeMais: Boolean = true,
+    aoMenos: () -> Unit,
+    aoMais: () -> Unit,
+) {
+    val c = LocalCores.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        BotaoRedondo("−", menos, podeMenos, aoMenos)
+        Column(
+            Modifier.widthIn(min = 44.dp).clearAndSetSemantics { contentDescription = descricao },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(rotulo, fontSize = spAte(13f, 1.15f), lineHeight = spAte(15f, 1.15f), fontWeight = FontWeight.Bold, color = c.apoio, maxLines = 1, softWrap = false)
+            Text(valor, fontSize = spAte(22f, 1.2f), lineHeight = spAte(25f, 1.2f), fontWeight = FontWeight.Bold, color = c.texto, maxLines = 1, softWrap = false)
+        }
+        BotaoRedondo("+", mais, podeMais, aoMais)
     }
 }

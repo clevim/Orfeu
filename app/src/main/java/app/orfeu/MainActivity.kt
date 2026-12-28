@@ -1,7 +1,9 @@
 package app.orfeu
 
+import android.content.Intent
 import android.graphics.Color as AColor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -29,11 +31,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,13 +69,19 @@ import app.orfeu.ui.screens.PdfTela
 import app.orfeu.ui.screens.RepertorioTela
 import app.orfeu.ui.screens.Rotas
 import app.orfeu.ui.screens.YouTubeTela
+import app.orfeu.ui.screens.receberPdf
 import app.orfeu.ui.theme.LocalCores
 import app.orfeu.ui.theme.OrfeuTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** PDF que chegou de outro app (WhatsApp, gerenciador de arquivos) e ainda não foi aberto. */
+    private val pdfRecebido = mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Só na primeira criação: ao girar a tela o mesmo PDF não abre de novo.
+        if (savedInstanceState == null) pdfRecebido.value = pdfDoIntent(intent)
         enableEdgeToEdge()
         val repo = AjustesRepo(applicationContext)
         // O navegador oculto (para sites de cifra que recusam pedidos diretos) usa o contexto do app.
@@ -105,10 +115,17 @@ class MainActivity : ComponentActivity() {
                         SimboloOrfeu(140.dp, descricao = "Orfeu")
                     }
                 } else {
-                    App(ajustes) { f -> escopo.launch { repo.mudar(f) } }
+                    App(ajustes, pdfRecebido.value, { pdfRecebido.value = null }) { f -> escopo.launch { repo.mudar(f) } }
                 }
             }
         }
+    }
+
+    // O app já estava aberto (singleTop) e chegou um PDF: abre por cima do que estiver na tela.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pdfDoIntent(intent)?.let { pdfRecebido.value = it }
     }
 
     override fun onDestroy() {
@@ -117,13 +134,30 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** O endereço do PDF de um "Abrir com" (ACTION_VIEW) ou "Compartilhar" (ACTION_SEND); null se não for PDF. */
+private fun pdfDoIntent(i: Intent?): Uri? {
+    if (i == null) return null
+    val uri: Uri? = when (i.action) {
+        Intent.ACTION_VIEW -> i.data
+        Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
+            i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            i.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        }
+        else -> null
+    }
+    return uri?.takeIf { it.scheme == "content" || it.scheme == "file" }
+}
+
 private data class Aba(val rota: String, val nome: String, val icone: ImageVector)
 
 private val ABAS = listOf(
     Aba("inicio", "Início", Icones.Casa),
     Aba("cifras", "Cifras", Icones.Lupa),
     Aba("afinar", "Afinar", Icones.Afinar),
-    Aba("repertorio", "Repertório", Icones.Coracao),
+    // A estrela é o mesmo símbolo do "Salvar" das músicas.
+    Aba("repertorio", "Repertório", Icones.Estrela),
 )
 private val ROTAS_ABAS = ABAS.map { it.rota }.toSet()
 
@@ -136,27 +170,39 @@ private fun enc(s: String) = Uri.encode(s)
  * antes de a tela voltar a ficar ativa.
  */
 private class Trava {
-    private var ate = 0L
-    fun pode(): Boolean {
+    private var ultima = 0L
+
+    /** [janela]: quanto tempo depois da última troca de tela um toque ainda é ignorado. */
+    fun pode(janela: Long): Boolean {
         val agora = SystemClock.uptimeMillis()
-        if (agora < ate) return false
-        ate = agora + 600
+        if (agora - ultima < janela) return false
+        ultima = agora
         return true
     }
 }
 
+/** Abrir uma tela: 600 ms protegem do toque duplo (a mesma tela abriria duas vezes). */
 private fun NavHostController.abrir(trava: Trava, rota: String) {
-    if (trava.pode()) navigate(rota) { launchSingleTop = true }
+    if (trava.pode(600)) navigate(rota) { launchSingleTop = true }
 }
 
-/** Volta uma tela, sem nunca tirar a tela de Início (o que deixaria o app em branco). */
+/**
+ * Volta uma tela, sem nunca tirar a tela de Início (o que deixaria o app em branco).
+ * A janela do voltar é curta (350 ms): com 600 ms, um "Voltar" tocado logo depois de abrir
+ * uma tela (ou duas voltas seguidas, uma de cada vez) era engolido sem nenhum sinal.
+ */
 private fun NavHostController.voltarUma(trava: Trava) {
-    if (previousBackStackEntry != null && trava.pode()) popBackStack()
+    if (previousBackStackEntry != null && trava.pode(350)) popBackStack()
+}
+
+/** Volta direto para a tela de Início, de qualquer tela cheia. */
+private fun NavHostController.irInicio(trava: Trava) {
+    if (previousBackStackEntry != null && trava.pode(350)) popBackStack(graph.findStartDestination().id, inclusive = false)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
+private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, mudar: ((Ajustes) -> Ajustes) -> Unit) {
     val c = LocalCores.current
     val nav = rememberNavController()
     val trava = remember { Trava() }
@@ -180,12 +226,22 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
                 val busca = if (m.artista.isNotEmpty()) "${m.titulo} ${m.artista}" else m.titulo
                 nav.abrir(trava, "youtube?q=${enc(busca)}&id=${enc(m.id)}")
             },
+            inicio = { nav.irInicio(trava) },
         )
+    }
+    val ctx = LocalContext.current
+    // PDF vindo do WhatsApp ou do gerenciador de arquivos: guarda uma cópia (a permissão de leitura
+    // que o outro app dá acaba quando esta tela fecha) e abre o leitor de PDF.
+    LaunchedEffect(pdfRecebido) {
+        val uri = pdfRecebido ?: return@LaunchedEffect
+        val m = receberPdf(ctx, uri)
+        pdfAberto()
+        nav.navigate("pdf?id=${enc(m.id)}&url=${enc(m.url)}&titulo=${enc(m.titulo)}") { launchSingleTop = true }
     }
     // O rótulo das abas cresce com as letras, mas até um limite para "Repertório" caber.
     val escala = LocalDensity.current.fontScale
-    // O rótulo cresce com a letra do celular só até caber "Repertório" (testado em 320 e 360 dp até 200%).
-    val tamRotulo = if (escala <= 1f) 15.sp else (14f / escala).sp
+    // O rótulo cresce com a letra do celular só até caber "Repertório" (com 14 sp ele era cortado em 320 dp a 200%).
+    val tamRotulo = if (escala <= 1f) 15.sp else (13f / escala).sp
     Scaffold(
         containerColor = c.fundo,
         contentColor = c.texto,
@@ -237,7 +293,7 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
                     )
                 }
                 composable("repertorio") { RepertorioTela(rotas) }
-                composable("ajustes") { AjustesTela(ajustes, mudar) { nav.voltarUma(trava) } }
+                composable("ajustes") { AjustesTela(ajustes, mudar, { nav.voltarUma(trava) }, inicio = rotas.inicio) }
                 composable(
                     "cifra?url={url}&id={id}",
                     arguments = listOf(
@@ -247,12 +303,16 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
                 ) { e ->
                     val url = e.arguments?.getString("url").orEmpty().ifEmpty { null }
                     val id = e.arguments?.getString("id").orEmpty().ifEmpty { null }
-                    CifraTela(url, id, ajustes, { nav.voltarUma(trava) }) { m ->
-                        val busca = if (m.artista.isNotEmpty()) "${m.titulo} ${m.artista}" else m.titulo
-                        // Guarda a cifra que está na tela para o YouTube mostrar a mesma (salva ou não).
-                        Repertorio.ultima.value = m
-                        nav.abrir(trava, "youtube?q=${enc(busca)}&id=${enc(m.id)}")
-                    }
+                    CifraTela(
+                        url, id, ajustes, voltar = { nav.voltarUma(trava) },
+                        ouvir = { m ->
+                            val busca = if (m.artista.isNotEmpty()) "${m.titulo} ${m.artista}" else m.titulo
+                            // Guarda a cifra que está na tela para o YouTube mostrar a mesma (salva ou não).
+                            Repertorio.ultima.value = m
+                            nav.abrir(trava, "youtube?q=${enc(busca)}&id=${enc(m.id)}")
+                        },
+                        inicio = rotas.inicio, mudarAjustes = mudar,
+                    )
                 }
                 composable(
                     "pdf?id={id}&url={url}&titulo={titulo}",
@@ -270,7 +330,7 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
                             id = id.ifEmpty { "pdf" }, titulo = e.arguments?.getString("titulo").orEmpty().ifEmpty { "PDF" }, fonte = "pdf",
                             url = url,
                         )
-                    PdfTela(m, ajustes) { nav.voltarUma(trava) }
+                    PdfTela(m, ajustes, { nav.voltarUma(trava) }, inicio = rotas.inicio)
                 }
                 composable(
                     "youtube?q={q}&id={id}",
@@ -282,7 +342,7 @@ private fun App(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit) {
                     val id = e.arguments?.getString("id").orEmpty()
                     // achar() já olha o repertório e, se não estiver salva, a última cifra aberta.
                     val m = if (id.isEmpty()) null else Repertorio.achar(id)
-                    YouTubeTela(e.arguments?.getString("q").orEmpty(), m, ajustes) { nav.voltarUma(trava) }
+                    YouTubeTela(e.arguments?.getString("q").orEmpty(), m, ajustes, { nav.voltarUma(trava) }, inicio = rotas.inicio)
                 }
             }
         }

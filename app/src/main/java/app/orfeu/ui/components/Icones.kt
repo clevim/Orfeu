@@ -14,12 +14,17 @@ import androidx.compose.ui.unit.dp
  * Use com `Icon(Icones.X, tint = ...)`: a cor vem do tint.
  */
 object Icones {
-    private fun traco(nome: String, vararg caminhos: String): ImageVector {
+    private fun traco(nome: String, vararg caminhos: String): ImageVector = desenhar(nome, false, *caminhos)
+
+    /** O mesmo traço, com o miolo pintado (para o "já está salva"). */
+    private fun cheio(nome: String, vararg caminhos: String): ImageVector = desenhar(nome, true, *caminhos)
+
+    private fun desenhar(nome: String, pintado: Boolean, vararg caminhos: String): ImageVector {
         val b = ImageVector.Builder(name = nome, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
         for (d in caminhos) {
             b.addPath(
                 pathData = PathParser().parsePathString(d).toNodes(),
-                fill = null,
+                fill = if (pintado) SolidColor(Color.Black) else null,
                 stroke = SolidColor(Color.Black),
                 strokeLineWidth = 2f,
                 strokeLineCap = StrokeCap.Round,
@@ -108,4 +113,24 @@ object Icones {
 
     /** Lucide "rotate-ccw". */
     val Recomecar = traco("recomecar", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5")
+
+    /** Lucide "star": o símbolo de salvar no repertório (o mesmo na aba Repertório). */
+    private const val ESTRELA = "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
+    val Estrela = traco("estrela", ESTRELA)
+    val EstrelaCheia = cheio("estrela-cheia", ESTRELA)
+
+    /** Lucide "trash-2". */
+    val Lixeira = traco(
+        "lixeira",
+        "M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", "M10 11v6", "M14 11v6",
+    )
+
+    /** Folha com uma nota (no estilo do Lucide "file-music"): abrir a cifra. */
+    val Cifra = traco(
+        "cifra",
+        "M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5z",
+        "M14 2v6h6",
+        circulo(10f, 17f, 2f),
+        "M12 17v-6l3 1",
+    )
 }
