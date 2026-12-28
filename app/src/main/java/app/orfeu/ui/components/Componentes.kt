@@ -78,7 +78,11 @@ import androidx.compose.ui.semantics.onClick
 import app.orfeu.data.Tamanhos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
-import app.orfeu.ui.theme.Cinzel
+import app.orfeu.ui.theme.Literata
+import app.orfeu.ui.theme.Tipo
+import app.orfeu.ui.theme.RAIO_CHIP
+import app.orfeu.ui.theme.FILETE
+import app.orfeu.ui.theme.ilha
 import app.orfeu.ui.theme.LocalCores
 import app.orfeu.ui.theme.BORDA
 import app.orfeu.ui.theme.BORDA_SELECAO
@@ -146,29 +150,26 @@ fun juntarInfo(partes: List<String>): String =
 @Composable
 fun Titulo(texto: String, modifier: Modifier = Modifier) {
     val c = LocalCores.current
-    // Até 140%: em Cinzel (maiúsculas largas) "REPERTÓRIO" quebrava no meio com a letra no dobro.
-    val tam = spAte(27f, 1.4f)
-    Text(zeroLimpo(texto), modifier = modifier.semantics { heading() }, fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = tam, color = c.texto, lineHeight = tam * 1.15f)
+    // Literata em caixa mista (a forma da palavra ajuda quem lê devagar). Cresce até 130%: "Repertório" cabe em 320 dp.
+    val tam = spAte(38f, 1.3f)
+    Text(zeroLimpo(texto), modifier = modifier.semantics { heading() }, style = Tipo.tituloTela, fontSize = tam, color = c.texto, lineHeight = tam * 1.16f)
 }
 
-/**
- * Título das telas que não são abas principais (Ajustes, Ouvir no YouTube): Atkinson Bold.
- * O Cinzel fica só para a marca ORFEU e para as abas principais ([Titulo]).
- */
+/** Título das telas que não são abas principais (Ajustes, Ouvir no YouTube): Literata 28. */
 @Composable
 fun TituloTela(texto: String, modifier: Modifier = Modifier) {
     val c = LocalCores.current
-    val tam = spAte(26f, 1.4f)
-    Text(zeroLimpo(texto), modifier = modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.2f, color = c.texto)
+    val tam = spAte(28f, 1.4f)
+    Text(zeroLimpo(texto), modifier = modifier.semantics { heading() }, style = Tipo.titulo28, fontSize = tam, lineHeight = tam * 1.2f, color = c.texto)
 }
 
-/** Nome da música, igual em todas as telas (página da música, cifra, vídeo, PDF): Atkinson Bold 24. */
+/** Nome da música, igual em todas as telas (cifra, vídeo, PDF): Literata 28. */
 @Composable
 fun TituloMusica(texto: String, modifier: Modifier = Modifier, maxLinhas: Int = 2, cor: Color = Color.Unspecified) {
     val c = LocalCores.current
-    val tam = spAte(24f, 1.3f)
+    val tam = spAte(28f, 1.3f)
     Text(
-        zeroLimpo(texto), modifier = modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.2f,
+        zeroLimpo(texto), modifier = modifier.semantics { heading() }, style = Tipo.titulo28, fontSize = tam, lineHeight = tam * 1.18f,
         color = if (cor == Color.Unspecified) c.texto else cor, maxLines = maxLinhas, overflow = TextOverflow.Ellipsis,
     )
 }
@@ -218,7 +219,7 @@ fun DialogoRemover(titulo: String, colada: Boolean, remover: () -> Unit, cancela
     val c = LocalCores.current
     AlertDialog(
         onDismissRequest = cancelar,
-        title = { Text("Remover do repertório?", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
+        title = { Text("Remover do repertório?", style = Tipo.tituloLinha) },
         text = {
             Text(
                 if (colada) "\"$titulo\" foi colada por você. Se remover, ela some do celular."
@@ -248,9 +249,9 @@ fun Voltar(texto: String = "Voltar", modifier: Modifier = Modifier, maxEscala: F
             .padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = c.ouro, modifier = Modifier.size(tamanhoIcone(24.dp)))
+        Icon(Icones.Voltar, contentDescription = null, tint = c.bronze, modifier = Modifier.size(tamanhoIcone(24.dp)))
         Spacer(Modifier.width(6.dp))
-        Text(texto, color = c.ouro, fontWeight = FontWeight.Bold, fontSize = spAte(19f, maxEscala), lineHeight = spAte(23f, maxEscala))
+        Text(texto, color = c.bronze, style = Tipo.botao, fontSize = spAte(19f, maxEscala), lineHeight = spAte(23f, maxEscala))
     }
 }
 
@@ -258,16 +259,7 @@ fun Voltar(texto: String = "Voltar", modifier: Modifier = Modifier, maxEscala: F
 @Composable
 fun BotaoInicio(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = LocalCores.current
-    Row(
-        modifier.heightIn(min = ALVO_MIN).toqueVivo().clip(RoundedCornerShape(RAIO_BOTAO)).border(BORDA, c.linha, RoundedCornerShape(RAIO_BOTAO))
-            .clickable(role = Role.Button, onClickLabel = "Ir para a tela inicial", onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icones.Casa, contentDescription = null, tint = c.ouro, modifier = Modifier.size(tamanhoIcone(22.dp)))
-        Spacer(Modifier.width(6.dp))
-        Text("Início", color = c.texto, fontWeight = FontWeight.Bold, fontSize = spAte(17f, 1.3f), lineHeight = spAte(21f, 1.3f), maxLines = 1, softWrap = false)
-    }
+    BotaoQuadrado(Icones.Casa, "Início", modifier, rotuloToque = "Ir para a tela inicial", onClick = onClick)
 }
 
 /** Linha de cima das telas cheias: "← Voltar" à esquerda e "Início" à direita. */
@@ -337,8 +329,8 @@ fun BotaoOuro(
         onClick = onClick, modifier = modifier.toqueVivo(fonteToque).heightIn(min = maxOf(altura, ALVO_MIN)), enabled = habilitado, shape = RoundedCornerShape(RAIO_BOTAO),
         colors = ButtonDefaults.buttonColors(
             containerColor = c.ouro, contentColor = c.sobreOuro,
-            // Apagado: cartão com borda e texto apagado (o ouro translúcido parecia ligado).
-            disabledContainerColor = c.cartao, disabledContentColor = c.apoio.copy(alpha = 0.6f),
+            // Apagado: só o contorno e o texto apagado (o bronze translúcido parecia ligado).
+            disabledContainerColor = Color.Transparent, disabledContentColor = c.apoio.copy(alpha = 0.6f),
         ),
         border = if (habilitado) null else BorderStroke(BORDA, c.linha),
         contentPadding = RECUO_BOTAO,
@@ -364,62 +356,59 @@ fun BotaoCartao(
         onClick = onClick, modifier = modifier.toqueVivo(fonteToque).heightIn(min = maxOf(altura, ALVO_MIN)), enabled = habilitado, shape = RoundedCornerShape(RAIO_BOTAO),
         border = BorderStroke(BORDA, c.linha),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = c.cartao, contentColor = c.texto,
-            disabledContainerColor = c.cartao, disabledContentColor = c.apoio.copy(alpha = 0.6f),
+            containerColor = Color.Transparent, contentColor = c.texto,
+            disabledContainerColor = Color.Transparent, disabledContentColor = c.apoio.copy(alpha = 0.6f),
         ),
         contentPadding = RECUO_BOTAO,
         interactionSource = fonteToque,
     ) { TextoBotao(texto, fonte, descricao, icone, maxLinhas) }
 }
 
+/** Antes um cartão alto; na Bancada é uma linha de ferramenta com filete (metade da altura). */
 @Composable
 fun CartaoAcao(icone: ImageVector, titulo: String, sub: String, onClick: () -> Unit) {
+    LinhaFerramenta(icone, titulo, sub, onClick = onClick)
+}
+
+/**
+ * Botão quadrado com o ícone em cima e o rótulo embaixo (Início, Ajustes no topo das telas).
+ * Contorno de filete, 64 × 60 dp ou mais.
+ */
+@Composable
+fun BotaoQuadrado(icone: ImageVector, rotulo: String, modifier: Modifier = Modifier, rotuloToque: String? = null, onClick: () -> Unit) {
     val c = LocalCores.current
-    val grande = letraGrande()
-    val base = Modifier.fillMaxWidth().toqueVivo().clip(RoundedCornerShape(RAIO_CARTAO)).background(c.cartao).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO))
-        .clickable(role = Role.Button, onClick = onClick).heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 14.dp)
-    val circulo: @Composable () -> Unit = {
-        Box(Modifier.size(50.dp).border(BORDA, c.ouro, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icone, contentDescription = null, tint = c.ouro, modifier = Modifier.size(26.dp))
-        }
-    }
-    if (grande) {
-        // Letra grande: o ícone vai para cima e o texto ganha a largura toda (ao lado, "instrumento" quebrava no meio).
-        Column(base, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                circulo()
-                Spacer(Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro, modifier = Modifier.size(32.dp))
-            }
-            Text(titulo, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 26.sp, color = c.texto)
-            // Altura de linha justa: a do tema (bem alta) deixava um vão grande entre as linhas do subtítulo.
-            if (sub.isNotEmpty()) Text(sub, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio)
-        }
-    } else {
-        Row(base, verticalAlignment = Alignment.CenterVertically) {
-            circulo()
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(titulo, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 26.sp, color = c.texto)
-                if (sub.isNotEmpty()) Text(sub, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio)
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro)
-        }
+    val forma = RoundedCornerShape(RAIO_BOTAO)
+    Column(
+        modifier.heightIn(min = 58.dp).widthIn(min = 64.dp).toqueVivo().clip(forma).border(BORDA, c.filete, forma)
+            .clickable(role = Role.Button, onClickLabel = rotuloToque, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icone, contentDescription = null, tint = c.texto, modifier = Modifier.size(tamanhoIcone(22.dp).coerceAtMost(28.dp)))
+        Spacer(Modifier.height(2.dp))
+        Text(rotulo, color = c.texto, style = Tipo.rotulo, fontWeight = FontWeight.Bold, fontSize = spAte(14f, 1.3f), lineHeight = spAte(17f, 1.3f), maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 fun Chip(texto: String, ativo: Boolean, onClick: () -> Unit) {
     val c = LocalCores.current
-    Box(
+    val forma = RoundedCornerShape(RAIO_CHIP)
+    Row(
         Modifier.heightIn(min = ALVO_MIN).toqueVivo()
-            .clip(RoundedCornerShape(999.dp))
-            // Escolhido: cartão com borda e texto em ouro (o ouro sólido fica só para a ação principal).
-            .background(if (ativo) c.cartao else Color.Transparent)
-            .border(if (ativo) BORDA_SELECAO else BORDA, if (ativo) c.ouro else c.linha, RoundedCornerShape(999.dp))
+            .clip(forma)
+            // Escolhido: bronze cheio com ✓ (não depende só da cor). Os outros: só o contorno.
+            .background(if (ativo) c.bronze else Color.Transparent)
+            .then(if (ativo) Modifier else Modifier.border(BORDA, c.filete, forma))
             .selectable(selected = ativo, role = Role.Tab, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(zeroLimpo(texto), color = if (ativo) c.ouro else c.texto, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        if (ativo) {
+            Icon(Icones.Check, contentDescription = null, tint = c.sobreBronze, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(zeroLimpo(texto), color = if (ativo) c.sobreBronze else c.texto, style = Tipo.botao, fontSize = 16.sp, lineHeight = 20.sp)
+    }
 }
 
 @Composable
@@ -427,13 +416,13 @@ fun LinhaInterruptor(titulo: String, ligado: Boolean, explicacao: String = "", o
     val c = LocalCores.current
     Row(
         // A linha inteira liga e desliga (alvo grande); o leitor de tela lê o título e o estado juntos.
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(RAIO_CARTAO)).background(c.cartao).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO))
+        Modifier.fillMaxWidth().fileteEmbaixo(c.filete)
             .toggleable(value = ligado, role = Role.Switch, onValueChange = onChange)
-            .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            .heightIn(min = 64.dp).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(titulo, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = c.texto)
+            Text(titulo, style = Tipo.corpoForte, color = c.texto)
             // Sem "Ligado/Desligado" embaixo: a chave já mostra (e o leitor de tela lê o estado).
             if (explicacao.isNotEmpty()) Text(zeroLimpo(explicacao), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
         }
@@ -442,7 +431,7 @@ fun LinhaInterruptor(titulo: String, ligado: Boolean, explicacao: String = "", o
             checked = ligado, onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedTrackColor = c.ouro, checkedThumbColor = c.sobreOuro, checkedBorderColor = c.ouro,
-                uncheckedTrackColor = c.fundo, uncheckedThumbColor = c.apoio, uncheckedBorderColor = c.apoio,
+                uncheckedTrackColor = c.fundo, uncheckedThumbColor = c.apoio, uncheckedBorderColor = c.filete,
             ),
         )
     }
@@ -489,7 +478,7 @@ fun Diagrama(nome: String, forma: Forma?, cordas: Int) {
         modifier = Modifier.width(96.dp * k).clearAndSetSemantics { contentDescription = falado },
     ) {
         // Numa linha só: "E/G#" quebrava em duas com a letra grande e empurrava o desenho para baixo.
-        Text(nome, color = c.acorde, fontWeight = FontWeight.Bold, fontSize = spAte(20f, 1.25f), maxLines = 1, softWrap = false)
+        Text(nome, color = c.bronze, style = Tipo.acorde, fontSize = spAte(20f, 1.25f), maxLines = 1, softWrap = false)
         if (forma == null) {
             Box(Modifier.height(86.dp * k), contentAlignment = Alignment.Center) {
                 Text("sem desenho", fontSize = spAte(15f, 1.3f), lineHeight = spAte(19f, 1.3f), color = c.apoio, textAlign = TextAlign.Center)
@@ -505,13 +494,12 @@ fun Diagrama(nome: String, forma: Forma?, cordas: Int) {
                 val alt = (size.height - topo) / 4
                 val xs = (0 until cordas).map { esp / 2 + it * esp }
                 val r = 6.dp.toPx() * k.coerceAtMost(1.34f)
-                // pestana (ou capotraste), casas e cordas
-                // traços em c.apoio: com c.linha eles quase sumiam no fundo
-                drawLine(if (forma.base == 1) c.ouro else c.apoio, Offset(xs.first(), topo), Offset(xs.last(), topo), strokeWidth = if (forma.base == 1) 4.dp.toPx() else 1.5.dp.toPx())
-                for (n in 1..4) drawLine(c.apoio.copy(alpha = 0.8f), Offset(xs.first(), topo + n * alt), Offset(xs.last(), topo + n * alt), strokeWidth = 1.2.dp.toPx())
-                xs.forEach { drawLine(c.apoio, Offset(it, topo), Offset(it, size.height), strokeWidth = 1.4.dp.toPx()) }
+                // Planta do luthier: pestana sólida (cor do texto), trastes de níquel, cordas em apoio (mais finas para o agudo).
+                drawLine(if (forma.base == 1) c.texto else c.niquel, Offset(xs.first() - 1.dp.toPx(), topo), Offset(xs.last() + 1.dp.toPx(), topo), strokeWidth = if (forma.base == 1) 4.dp.toPx() else 1.6.dp.toPx())
+                for (n in 1..4) drawLine(c.niquel, Offset(xs.first(), topo + n * alt), Offset(xs.last(), topo + n * alt), strokeWidth = 1.6.dp.toPx())
+                xs.forEachIndexed { i, x -> drawLine(c.apoio, Offset(x, topo), Offset(x, topo + 4 * alt), strokeWidth = (1.7f - i * 0.15f).coerceAtLeast(0.9f).dp.toPx()) }
                 val estiloNumero = TextStyle(
-                    fontFamily = Atkinson, fontWeight = FontWeight.Bold, color = c.sobreOuro,
+                    fontFamily = Atkinson, fontWeight = FontWeight.Bold, color = c.sobreBronze,
                     fontSize = (r * 1.45f / density).sp,
                 )
                 // Densidade sem a letra do celular: o número acompanha o tamanho da bolinha.
@@ -526,7 +514,7 @@ fun Diagrama(nome: String, forma: Forma?, cordas: Int) {
                     val rel = casa - forma.base + 1
                     if (rel in 1..4 && fim < cordas) {
                         val y = topo + (rel - 0.5f) * alt
-                        drawRoundRect(c.ouro, Offset(xs[ini] - r, y - r), Size(xs[fim] - xs[ini] + 2 * r, 2 * r), CornerRadius(r, r))
+                        drawRoundRect(c.bronze, Offset(xs[ini] - r, y - r), Size(xs[fim] - xs[ini] + 2 * r, 2 * r), CornerRadius(r, r))
                         numero(1, Offset(xs[ini], y))
                     }
                 }
@@ -546,7 +534,7 @@ fun Diagrama(nome: String, forma: Forma?, cordas: Int) {
                             val naPestana = dedos.pestana?.let { (pc, ini, fim) -> casa == pc && i in ini..fim } ?: false
                             if (rel in 1..4 && !naPestana) {
                                 val centro = Offset(x, topo + (rel - 0.5f) * alt)
-                                drawCircle(c.ouro, radius = r, center = centro)
+                                drawCircle(c.bronze, radius = r, center = centro)
                                 numero(dedos.dedo[i], centro)
                             }
                         }
@@ -593,7 +581,7 @@ fun dedilhado(casas: List<Int>): Dedilhado {
  * [instrumento]: 0 violão, 1 viola caipira, 2 cavaquinho; [afinacaoViola]: índice da afinação da viola.
  */
 @Composable
-fun FaixaAcordes(acordes: List<String>, instrumento: Int, afinacaoViola: Int, modifier: Modifier = Modifier) {
+fun FaixaAcordes(acordes: List<String>, instrumento: Int, afinacaoViola: Int, modifier: Modifier = Modifier, comTitulo: Boolean = true, aoTocar: ((String) -> Unit)? = null) {
     val c = LocalCores.current
     val inst = INSTRUMENTOS[instrumento.coerceIn(0, INSTRUMENTOS.size - 1)]
     val afinacao = if (inst.id == "viola") inst.afinacoes[afinacaoViola.coerceIn(0, inst.afinacoes.size - 1)] else inst.afinacoes[0]
@@ -602,12 +590,12 @@ fun FaixaAcordes(acordes: List<String>, instrumento: Int, afinacaoViola: Int, mo
     val maisDireita by remember { derivedStateOf { rolagem.value < rolagem.maxValue } }
     val maisEsquerda by remember { derivedStateOf { rolagem.value > 0 } }
     Column(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                tituloFaixaAcordes(instrumento, afinacaoViola), fontSize = spAte(15f, 1.3f), lineHeight = spAte(19f, 1.3f),
-                fontWeight = FontWeight.Bold, color = c.apoio, modifier = Modifier.weight(1f),
-            )
-            if (maisDireita) Text("deslize →", fontSize = spAte(15f, 1.3f), fontWeight = FontWeight.Bold, color = c.ouro, maxLines = 1, softWrap = false)
+        if (comTitulo || maisDireita) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (comTitulo) Text(
+                tituloFaixaAcordes(instrumento, afinacaoViola).uppercase(), style = Tipo.cota, fontSize = spAte(14f, 1.3f), lineHeight = spAte(18f, 1.3f),
+                color = c.apoio, modifier = Modifier.weight(1f),
+            ) else Spacer(Modifier.weight(1f))
+            if (maisDireita) Text("deslize →", style = Tipo.rotulo, fontWeight = FontWeight.Bold, fontSize = spAte(15f, 1.3f), color = c.bronze, maxLines = 1, softWrap = false)
         }
         val fade = 28.dp
         Row(
@@ -622,7 +610,12 @@ fun FaixaAcordes(acordes: List<String>, instrumento: Int, afinacaoViola: Int, mo
                 .horizontalScroll(rolagem).padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            acordes.forEach { a -> Diagrama(a, remember(a, inst.id, notas) { Formas.forma(a, inst.id, notas) }, notas.size) }
+            acordes.forEach { a ->
+                val toque = if (aoTocar != null) {
+                    Modifier.toqueVivo().clip(RoundedCornerShape(RAIO_BOTAO)).clickable(role = Role.Button, onClickLabel = "Ver o desenho maior") { aoTocar(a) }.padding(4.dp)
+                } else Modifier
+                Box(toque) { Diagrama(a, remember(a, inst.id, notas) { Formas.forma(a, inst.id, notas) }, notas.size) }
+            }
         }
     }
 }
@@ -644,7 +637,7 @@ fun BalaoAcorde(acorde: String, instrumento: Int, afinacaoViola: Int, fechar: ()
     val notas = afinacao.cordas.map { it.midi }
     AlertDialog(
         onDismissRequest = fechar,
-        title = { Text(tituloFaixaAcordes(instrumento, afinacaoViola), fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold) },
+        title = { Text(tituloFaixaAcordes(instrumento, afinacaoViola), style = Tipo.tituloLinha) },
         text = {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(Modifier.graphicsLayer { scaleX = 1.3f; scaleY = 1.3f }.padding(vertical = 18.dp)) {
@@ -653,7 +646,7 @@ fun BalaoAcorde(acorde: String, instrumento: Int, afinacaoViola: Int, fechar: ()
             }
         },
         confirmButton = {
-            TextButton(onClick = fechar, modifier = Modifier.heightIn(min = ALVO_MIN)) { Text("Fechar", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.ouro) }
+            TextButton(onClick = fechar, modifier = Modifier.heightIn(min = ALVO_MIN)) { Text("Fechar", style = Tipo.botao, color = c.bronze) }
         },
         containerColor = c.barra, titleContentColor = c.texto, textContentColor = c.texto,
         shape = RoundedCornerShape(RAIO_CARTAO),
@@ -716,11 +709,11 @@ fun CifraSemCaixa(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int, 
                         val t = tam * 0.75f
                         Text(bloco.joinToString("\n") { it.texto }, fontFamily = AtkinsonMono, fontSize = t, lineHeight = t * 1.2f, color = c.texto, softWrap = false)
                     }
-                    TipoLinha.ACORDES -> Text(l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.25f, color = c.acorde)
-                    // Nome da parte diferente do acorde: c.apoio, um pouco menor e com 12 dp de folga em cima.
-                    TipoLinha.SECAO -> Text(l.texto, fontFamily = Atkinson, fontWeight = FontWeight.Bold, fontSize = tam * 0.85f, lineHeight = tam * 1.15f, color = c.apoio, modifier = Modifier.padding(top = 12.dp).semantics { heading() })
+                    TipoLinha.ACORDES -> Text(l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.25f, color = c.bronze)
+                    // Nome da parte como cota da planta (INTRO, PRIMEIRA PARTE), com 12 dp de folga em cima.
+                    TipoLinha.SECAO -> Cota(l.texto.trim().trim('[', ']', ':').trim(), Modifier.padding(top = 12.dp, bottom = 2.dp))
                     TipoLinha.VAZIA -> Spacer(Modifier.height(with(densidade) { (tam * 0.6f).toDp() }))
-                    TipoLinha.LETRA -> Text(l.texto, fontFamily = AtkinsonMono, fontSize = tam, lineHeight = tam * 1.3f, color = c.texto)
+                    TipoLinha.LETRA -> Text(l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Medium, fontSize = tam, lineHeight = tam * 1.3f, color = c.texto)
                 }
             }
         }
@@ -739,13 +732,13 @@ fun FichasAcordes(acordes: List<String>, modifier: Modifier = Modifier, aoTocar:
         acordes.forEach { a ->
             val toque = if (aoTocar != null) {
                 Modifier.heightIn(min = ALVO_MIN).widthIn(min = ALVO_MIN).toqueVivo().clip(RoundedCornerShape(RAIO_BOTAO))
-                    .background(c.cartao).border(BORDA, c.linha, RoundedCornerShape(RAIO_BOTAO))
+                    .border(BORDA, c.filete, RoundedCornerShape(RAIO_BOTAO))
                     .clickable(role = Role.Button, onClickLabel = "Ver o desenho do acorde") { aoTocar(a) }
             } else {
-                Modifier.heightIn(min = 40.dp).background(c.cartao, RoundedCornerShape(RAIO_BOTAO))
+                Modifier.heightIn(min = 40.dp).background(c.sup2, RoundedCornerShape(RAIO_BOTAO))
             }
             Box(toque.padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                Text(a, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = spAte(20f, 1.5f), color = c.acorde, maxLines = 1, softWrap = false)
+                Text(a, style = Tipo.acorde, fontSize = spAte(20f, 1.5f), color = c.bronze, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -765,7 +758,7 @@ fun CaixaAviso(texto: String, modifier: Modifier = Modifier, acoes: @Composable 
                 Text("!", color = c.agudo, fontWeight = FontWeight.Bold, fontSize = spAte(17f, 1f), lineHeight = spAte(17f, 1f), maxLines = 1)
             }
             Spacer(Modifier.width(12.dp))
-            Text(zeroLimpo(texto), fontSize = 19.sp, lineHeight = 26.sp, color = c.texto, modifier = Modifier.weight(1f))
+            Text(zeroLimpo(texto), style = Tipo.corpo, color = c.texto, modifier = Modifier.weight(1f))
         }
         acoes()
     }
@@ -776,17 +769,17 @@ fun CaixaAviso(texto: String, modifier: Modifier = Modifier, acoes: @Composable 
 fun AvisoPlayer(texto: String, modifier: Modifier = Modifier) {
     val c = LocalCores.current
     Column(
-        modifier.background(Color(0xFF05091A)).padding(16.dp),
+        modifier.background(c.ilha().boca).padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         // Com a letra grande o texto precisa do quadro todo (o círculo empurrava a frase para fora).
         if (!letraGrande()) {
-            Box(Modifier.size(56.dp).border(BORDA, c.ouro, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icones.Tocar, contentDescription = null, tint = c.ouro, modifier = Modifier.size(28.dp))
+            Box(Modifier.size(56.dp).border(BORDA, c.ilha().bronze, RoundedCornerShape(RAIO_BOTAO)), contentAlignment = Alignment.Center) {
+                Icon(Icones.Tocar, contentDescription = null, tint = c.ilha().bronze, modifier = Modifier.size(28.dp))
             }
             Spacer(Modifier.height(10.dp))
         }
-        Text(texto, color = Color(0xFFDCE2F2), fontSize = spAte(17f, 1.3f), textAlign = TextAlign.Center, maxLines = 3)
+        Text(texto, color = c.ilha().texto, style = Tipo.apoio, fontSize = spAte(17f, 1.3f), textAlign = TextAlign.Center, maxLines = 3)
     }
 }
 
@@ -806,9 +799,9 @@ fun BotaoIcone(
 ) {
     val c = LocalCores.current
     Box(
-        modifier.size(ALVO_MIN).toqueVivo().clip(CircleShape)
-            .background(if (ativo) c.ouro else Color.Transparent)
-            .then(if (contorno && !ativo) Modifier.border(BORDA, c.linha, CircleShape) else Modifier)
+        modifier.size(ALVO_MIN).toqueVivo().clip(RoundedCornerShape(RAIO_BOTAO))
+            .background(if (ativo) c.bronze else Color.Transparent)
+            .then(if (contorno && !ativo) Modifier.border(BORDA, c.filete, RoundedCornerShape(RAIO_BOTAO)) else Modifier)
             .clickable(role = Role.Button, onClickLabel = null, onClick = onClick)
             .semantics { contentDescription = descricao },
         contentAlignment = Alignment.Center,
@@ -860,8 +853,8 @@ fun RolarSozinho(ativo: Boolean, rolagem: ScrollState, pxPorSegundo: Float, aoCh
 fun BotaoRedondo(sinal: String, descricao: String, habilitado: Boolean, onClick: () -> Unit) {
     val c = LocalCores.current
     Box(
-        Modifier.size(ALVO_MIN).toqueVivo().clip(CircleShape).background(c.cartao)
-            .border(BORDA, c.linha, CircleShape)
+        Modifier.size(ALVO_MIN).toqueVivo().clip(CircleShape)
+            .border(BORDA, if (habilitado) c.filete else c.filete.copy(alpha = 0.5f), CircleShape)
             .clickable(enabled = habilitado, role = Role.Button, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = descricao
@@ -869,12 +862,17 @@ fun BotaoRedondo(sinal: String, descricao: String, habilitado: Boolean, onClick:
             },
         contentAlignment = Alignment.Center,
     ) {
-        // "A−" / "A+" (duas letras) um pouco menores, para caber no círculo.
-        val tam = if (sinal.length > 1) 20f else 26f
-        Text(
-            sinal, fontSize = spAte(tam, 1f), lineHeight = spAte(tam, 1f), fontWeight = FontWeight.Bold,
-            color = if (habilitado) c.texto else c.apoio.copy(alpha = 0.5f), maxLines = 1,
-        )
+        val cor = if (habilitado) c.texto else c.apoio.copy(alpha = 0.5f)
+        when (sinal) {
+            // − e + desenhados (traço técnico), do mesmo tamanho em qualquer fonte.
+            "−", "-" -> Icon(Icones.Menos, contentDescription = null, tint = cor, modifier = Modifier.size(24.dp))
+            "+" -> Icon(Icones.Mais, contentDescription = null, tint = cor, modifier = Modifier.size(24.dp))
+            else -> {
+                // "A−" / "A+" (duas letras) um pouco menores, para caber no círculo.
+                val tam = if (sinal.length > 1) 20f else 26f
+                Text(sinal, fontSize = spAte(tam, 1f), lineHeight = spAte(tam, 1f), fontWeight = FontWeight.Bold, color = cor, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -908,9 +906,11 @@ fun Ajustador(
             (if (largo) Modifier.weight(1f) else Modifier.widthIn(min = 44.dp)).clearAndSetSemantics { contentDescription = descricao },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(rotulo, fontSize = spAte(13f, 1.15f), lineHeight = spAte(15f, 1.15f), fontWeight = FontWeight.Bold, color = c.apoio, maxLines = 1, softWrap = false)
+            Text(rotulo.uppercase(), style = Tipo.cota, fontSize = spAte(14f, 1.15f), lineHeight = spAte(16f, 1.15f), color = c.apoio, maxLines = 1, softWrap = false)
             Text(
-                zeroLimpo(valor), fontSize = spAte(22f, 1.2f), lineHeight = spAte(25f, 1.2f), fontWeight = FontWeight.Bold, color = c.texto,
+                // Um valor só ("G", "440") em mono; frases ("3 de 6", "Normal") na Atkinson, que é mais estreita e cabe em 320 dp.
+                zeroLimpo(valor), style = if (' ' in valor.trim() || valor.length > 4) Tipo.corpoForte else Tipo.numero,
+                fontSize = spAte(if (' ' in valor.trim() || valor.length > 4) 21f else 24f, 1.2f), lineHeight = spAte(27f, 1.2f), color = c.texto,
                 maxLines = if (largo) 2 else 1, softWrap = largo, textAlign = TextAlign.Center,
             )
         }

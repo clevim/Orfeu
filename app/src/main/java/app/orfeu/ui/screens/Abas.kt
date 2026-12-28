@@ -122,7 +122,13 @@ import app.orfeu.ui.components.Louro
 import app.orfeu.ui.components.Titulo
 import app.orfeu.ui.components.BarraVoltarInicio
 import app.orfeu.ui.theme.AtkinsonMono
-import app.orfeu.ui.theme.Cinzel
+import app.orfeu.ui.theme.*
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.layout.fillMaxHeight
+import app.orfeu.ui.components.*
 import app.orfeu.ui.theme.LocalCores
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -209,7 +215,7 @@ fun lancadorPdf(aoEscolher: (Musica) -> Unit): () -> Unit {
  * (antes só a lupa do teclado procurava, e quem não sabia disso ficava parada no campo).
  */
 @Composable
-fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, aoFalar: () -> Unit, ajuda: String = "Nome da música") {
+fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, aoFalar: () -> Unit, ajuda: String = "Nome da música ou cantor") {
     val c = LocalCores.current
     val foco = LocalFocusManager.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -219,8 +225,16 @@ fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, a
             value = valor, onValueChange = aoMudar, modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp),
             // Numa linha só: com letra grande o texto de ajuda quebrava e o campo dobrava de altura.
             // Com a letra grande só "Música": "Nome da música" virava "Nome da m…".
-            placeholder = { Text(if (letraGrande()) "Música" else ajuda, fontSize = tamCampo, color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { Icon(Icones.Lupa, contentDescription = null, tint = c.ouro) },
+            placeholder = {
+                val e = LocalDensity.current.fontScale
+                val texto = when {
+                    letraGrande() -> "Música"
+                    e > 1.1f -> "Nome da música"
+                    else -> ajuda
+                }
+                Text(texto, style = Tipo.corpo, fontSize = tamCampo, color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            leadingIcon = { Icon(Icones.Lupa, contentDescription = null, tint = c.apoio) },
             trailingIcon = if (valor.isNotEmpty()) {
                 {
                     IconButton(onClick = { aoMudar("") }) {
@@ -230,20 +244,21 @@ fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, a
             } else {
                 null
             },
-            textStyle = TextStyle(fontSize = tamCampo, color = c.texto),
+            textStyle = Tipo.corpo.copy(fontSize = tamCampo, color = c.texto),
             singleLine = true, shape = RoundedCornerShape(RAIO_BOTAO),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, capitalization = KeyboardCapitalization.Sentences),
             keyboardActions = KeyboardActions(onSearch = { foco.clearFocus(); aoBuscar() }),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = c.ouro, unfocusedBorderColor = c.ouro, focusedContainerColor = c.cartao, unfocusedContainerColor = c.cartao,
-                cursorColor = c.ouro, focusedTextColor = c.texto, unfocusedTextColor = c.texto,
+                // Campo é controle: contorno de filete (bronze só com o foco), fundo Jacarandá.
+                focusedBorderColor = c.bronze, unfocusedBorderColor = c.filete, focusedContainerColor = c.sup, unfocusedContainerColor = c.sup,
+                cursorColor = c.bronze, focusedTextColor = c.texto, unfocusedTextColor = c.texto,
             ),
         )
         // Lado a lado; com a letra grande, um embaixo do outro.
         ParDeBotoes(
-            { BotaoOuro("Procurar", it, altura = 54.dp, fonte = 18, icone = Icones.Lupa) { foco.clearFocus(); aoBuscar() } },
-            { BotaoCartao("Falar", it, altura = 54.dp, fonte = 18, descricao = "Falar o nome da música", icone = Icones.Microfone) { foco.clearFocus(); aoFalar() } },
-            pesos = 1.2f to 1f,
+            { BotaoOuro("Procurar", it, altura = 56.dp, fonte = 19, icone = Icones.Lupa) { foco.clearFocus(); aoBuscar() } },
+            { BotaoCartao("Falar", it, altura = 56.dp, fonte = 19, descricao = "Falar o nome da música", icone = Icones.Microfone) { foco.clearFocus(); aoFalar() } },
+            pesos = 1.85f to 1f,
         )
     }
 }
@@ -256,70 +271,82 @@ fun InicioTela(r: Rotas) {
     val pdf = lancadorPdf(r.abrirPdf)
     val ultima by Repertorio.ultima.collectAsState()
     val hora = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
-    val saudacao = when (hora) { in 5..11 -> "Bom dia!"; in 12..17 -> "Boa tarde!"; else -> "Boa noite!" }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val saudacao = when (hora) { in 5..11 -> "Bom dia."; in 12..17 -> "Boa tarde."; else -> "Boa noite." }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MARGEM, vertical = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SimboloOrfeu(56.dp)
-            Spacer(Modifier.width(8.dp))
-            // O nome é o logotipo: cresce pouco com a letra do celular (no dobro, empurrava o "Ajustes" para fora).
-            Text("ORFEU", fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = spAte(26f, 1.15f), color = c.ouro, maxLines = 1, softWrap = false)
+            SimboloOrfeu(48.dp)
+            Spacer(Modifier.width(10.dp))
+            // A marca: ORFEU em Literata espaçada. Cresce pouco com a letra (no dobro, empurrava o "Ajustes").
+            Text("ORFEU", style = Tipo.marca, fontSize = spAte(19f, 1.15f), color = c.texto, maxLines = 1, softWrap = false)
             Spacer(Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            // Mesmo formato do "Início" das telas cheias: ícone e texto numa linha.
-            Row(
-                Modifier.heightIn(min = ALVO_MIN).toqueVivo().clip(RoundedCornerShape(RAIO_BOTAO)).background(c.cartao).border(BORDA, c.linha, RoundedCornerShape(RAIO_BOTAO))
-                    .clickable(role = Role.Button, onClick = r.ajustes).padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Ícone e texto com teto (1,15×): no dobro, "Ajustes" saía cortado ao lado do logotipo em 320 dp.
-                Icon(Icones.Engrenagem, contentDescription = null, tint = c.ouro, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Ajustes", fontSize = spAte(17f, 1.15f), lineHeight = spAte(21f, 1.15f), fontWeight = FontWeight.Bold, color = c.texto, maxLines = 1, softWrap = false)
-            }
+            BotaoQuadrado(Icones.Engrenagem, "Ajustes", onClick = r.ajustes)
         }
-        Column {
-            // Com teto: no dobro, a saudação de 30 sp quebrava e empurrava a busca para baixo.
-            Text(saudacao, fontSize = spAte(30f, 1.3f), lineHeight = spAte(36f, 1.3f), fontWeight = FontWeight.Bold, color = c.texto)
-            if (!letraGrande()) Text("O que vamos tocar hoje?", fontSize = 20.sp, color = c.apoio)
-        }
+        Spacer(Modifier.height(24.dp))
+        // Saudação em Literata, caixa mista (com teto: no dobro, quebrava e empurrava a busca para baixo).
+        Text(saudacao, style = Tipo.tituloTela, fontSize = spAte(38f, 1.3f), lineHeight = spAte(44f, 1.3f), color = c.texto, modifier = Modifier.semantics { heading() })
+        if (!letraGrande()) Text("O que vamos tocar hoje?", style = Tipo.corpo, color = c.apoio)
+        Spacer(Modifier.height(16.dp))
         CampoBusca(q, { q = it }, { if (q.isNotBlank()) r.buscar(q.trim()) }, falar)
         // A última música logo abaixo da busca: é o que a pessoa mais quer de volta no dia seguinte.
-        ultima?.let { u -> EntradaSuave(0) { CartaoUltima(u) { abrirMusica(r, u) } } }
-        EntradaSuave(PASSO_CASCATA) { CartaoAcao(Icones.Afinar, "Afinar", "Violão, viola caipira ou cavaquinho", r.afinar) }
-        EntradaSuave(PASSO_CASCATA * 2) { CartaoAcao(Icones.Pdf, "Abrir PDF", "Uma cifra em PDF guardada no celular", pdf) }
+        ultima?.let { u ->
+            Spacer(Modifier.height(28.dp))
+            EntradaSuave(0) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Cota("Continuar tocando")
+                    EtiquetaUltima(u) { abrirMusica(r, u) }
+                }
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+        EntradaSuave(PASSO_CASCATA) { Cota("Ferramentas") }
+        Spacer(Modifier.height(2.dp))
+        EntradaSuave(PASSO_CASCATA) { LinhaFerramenta(Icones.Afinar, "Afinar o instrumento", "Violão, viola caipira ou cavaquinho", onClick = r.afinar) }
+        EntradaSuave(PASSO_CASCATA * 2) { LinhaFerramenta(Icones.Pdf, "Abrir PDF", "Uma cifra em PDF guardada no celular", onClick = pdf) }
         // Com uma música aberta antes, o YouTube já abre procurando por ela (e com a cifra dela embaixo).
         val u = ultima
         EntradaSuave(PASSO_CASCATA * 3) {
             if (u != null) {
-                CartaoAcao(Icones.Tocar, "Ouvir no YouTube", "Para tocar junto: ${u.titulo}") { r.ouvirCifra(u) }
+                LinhaFerramenta(Icones.Video, "Ouvir no YouTube", "Para tocar junto: ${u.titulo}") { r.ouvirCifra(u) }
             } else {
-                CartaoAcao(Icones.Tocar, "Ouvir no YouTube", "Para tocar junto") { r.ouvir("") }
+                LinhaFerramenta(Icones.Video, "Ouvir no YouTube", "Para tocar junto") { r.ouvir("") }
             }
         }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
-/** Cartão "Tocou por último", com louro, nome e o botão de abrir. */
+/**
+ * "Continuar tocando": a etiqueta do luthier com a última música (o que está colado dentro do violão).
+ * Ficha em mono em cima, nome em Literata, cantor, a peça "Tom G" e o botão Tocar.
+ */
 @Composable
-private fun CartaoUltima(u: Musica, abrir: () -> Unit) {
+private fun EtiquetaUltima(u: Musica, abrir: () -> Unit) {
     val c = LocalCores.current
-    Column(
-        Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(RAIO_CARTAO)).border(BORDA, c.ouro, RoundedCornerShape(RAIO_CARTAO)).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Louro(150.dp)
-        Text("TOCOU POR ÚLTIMO", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
-        Text(zeroLimpo(u.titulo), fontWeight = FontWeight.Bold, fontSize = spAte(24f, 1.3f), lineHeight = spAte(29f, 1.3f), color = c.texto, textAlign = TextAlign.Center)
-        val infoUltima = juntarInfo(listOf(u.artista.takeIf { u.fonte != "pdf" }.orEmpty(), tomSalvo(u)?.let { rotuloTom(it) } ?: ""))
-        // Passa o id junto: assim abre a cópia guardada no celular, mesmo sem internet.
+    val pdf = u.fonte == "pdf"
+    Etiqueta {
+        val ficha = juntarInfo(listOf(if (pdf) "PDF" else "Cifra", Fontes.nome(u.fonte).takeIf { !pdf }.orEmpty())).uppercase()
+        Text(ficha, style = Tipo.ficha, fontSize = spAte(14f, 1.3f), color = c.apoio)
+        Spacer(Modifier.height(4.dp))
+        Text(zeroLimpo(u.titulo), style = Tipo.titulo28, fontSize = spAte(28f, 1.3f), lineHeight = spAte(33f, 1.3f), color = c.texto, modifier = Modifier.semantics { heading() })
+        val artista = u.artista.takeIf { !pdf }.orEmpty()
+        val tom = tomSalvo(u)
+        val botao: @Composable (Modifier) -> Unit = { m ->
+            BotaoOuro(if (pdf) "Abrir" else "Tocar", m, altura = 52.dp, fonte = 18, icone = Icones.Tocar, maxLinhas = 1, onClick = abrir)
+        }
         if (letraGrande()) {
-            if (infoUltima.isNotEmpty()) Text(infoUltima, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio, textAlign = TextAlign.Center)
-            BotaoOuro("Abrir a cifra", Modifier.fillMaxWidth(), fonte = 18, icone = Icones.Cifra, onClick = abrir)
+            if (artista.isNotEmpty()) Text(zeroLimpo(artista), style = Tipo.apoio, fontSize = 17.sp, color = c.apoio)
+            if (tom != null) { Spacer(Modifier.height(6.dp)); Peca("Tom $tom") }
+            Spacer(Modifier.height(10.dp))
+            botao(Modifier.fillMaxWidth())
         } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(infoUltima, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio, modifier = Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (artista.isNotEmpty()) Text(zeroLimpo(artista), style = Tipo.apoio, fontSize = 17.sp, color = c.apoio)
+                    if (tom != null) Peca("Tom $tom")
+                }
                 Spacer(Modifier.width(8.dp))
-                BotaoOuro("Abrir a cifra", altura = 52.dp, fonte = 17, maxLinhas = 1, onClick = abrir)
+                botao(Modifier.widthIn(min = 112.dp))
             }
         }
     }
@@ -393,7 +420,7 @@ fun BuscaTela(inicial: String, r: Rotas) {
     }
 
     val rolagem = rememberScrollState()
-    Column(Modifier.fillMaxSize().verticalScroll(rolagem).padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rolagem).padding(horizontal = MARGEM, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Titulo("Cifras")
         CampoBusca(q, { q = it }, { buscar() }, falar)
         // Quebra em duas linhas quando não cabe (com a rolagem de lado, "Salvas" ficava cortado na borda).
@@ -408,10 +435,12 @@ fun BuscaTela(inicial: String, r: Rotas) {
             val lista = resultados
             val msg = erro
             when {
-                buscando -> CarregandoOrfeu("Procurando…")
-                msg != null -> Text(msg, fontSize = 19.sp, color = c.texto)
+                buscando -> CarregandoOrfeu("Procurando…", Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                msg != null -> Text(msg, style = Tipo.corpo, color = c.texto)
                 lista != null -> {
-                    Text(zeroLimpo(quantos(lista.size, "música encontrada", "músicas encontradas")), fontSize = 18.sp, color = c.apoio)
+                    // A lista vem logo depois da cota, sem espaço entre as linhas (cada linha tem seu filete).
+                    Column {
+                    Cota(quantos(lista.size, "música encontrada", "músicas encontradas"), Modifier.padding(top = 8.dp, bottom = 2.dp))
                     // A verificação em segundo plano reordena a lista (as que abrem sobem). Só nos primeiros 2 s
                     // ou até a pessoa rolar a tela: depois a ordem fica parada (antes os cartões trocavam
                     // de lugar enquanto ela lia, e o toque caía na música errada).
@@ -444,70 +473,79 @@ fun BuscaTela(inicial: String, r: Rotas) {
                             }
                         }
                     }
+                    }
                 }
-                else -> Text("Escreva ou fale o nome da música. O Orfeu procura no Cifra Club, no Cifras.com.br, no Ultimate Guitar e em outros sites. Você também pode colar o link de uma cifra.", fontSize = 18.sp, color = c.apoio)
+                else -> Text("Escreva ou fale o nome da música. O Orfeu procura no Cifra Club, no Cifras.com.br, no Ultimate Guitar e em outros sites. Você também pode colar o link de uma cifra.", style = Tipo.corpo, color = c.apoio)
             }
         } else {
             val filtradas = salvas.filter { q.isBlank() || it.titulo.contains(q.trim(), true) || it.artista.contains(q.trim(), true) }
             when {
-                salvas.isEmpty() -> Text("Nenhuma música no repertório ainda.", fontSize = 18.sp, color = c.apoio)
-                filtradas.isEmpty() -> Text("Nenhuma música do repertório com \"${q.trim()}\".", fontSize = 18.sp, color = c.apoio)
+                salvas.isEmpty() -> Text("Nenhuma música no repertório ainda.", style = Tipo.corpo, color = c.apoio)
+                filtradas.isEmpty() -> Text("Nenhuma música do repertório com \"${q.trim()}\".", style = Tipo.corpo, color = c.apoio)
             }
-            filtradas.forEach { m ->
-                ItemMusica(m.titulo, if (m.fonte == "pdf") "" else m.artista, when (m.fonte) { "pdf" -> "PDF"; "texto" -> "Colada"; else -> "No repertório" }, pdf = m.fonte == "pdf") { abrirMusica(r, m) }
+            Column {
+                filtradas.forEach { m ->
+                    ItemMusica(m.titulo, if (m.fonte == "pdf") "" else m.artista, when (m.fonte) { "pdf" -> "PDF"; "texto" -> "Colada"; else -> "No repertório" }, pdf = m.fonte == "pdf") { abrirMusica(r, m) }
+                }
             }
         }
+        Spacer(Modifier.height(4.dp))
         BotoesPdfColar(pdf) { colar = true }
     }
     if (colar) ColarCifra(aoFechar = { colar = false }) { m -> escopo.launch { Repertorio.salvar(m); colar = false; r.abrirCifra(null, m.id) } }
 }
 
-/** "Abrir PDF" e "Colar cifra": os mesmos nomes e ícones na busca e no Repertório. */
+/**
+ * "Abrir PDF" e "Colar cifra": os mesmos nomes e ícones na busca e no Repertório.
+ * Na Bancada são linhas de ferramenta (ícone, nome e explicação), depois da cota "Outras formas".
+ */
 @Composable
 fun BotoesPdfColar(abrirPdf: () -> Unit, colar: () -> Unit) {
-    ParDeBotoes(
-        { BotaoCartao("Abrir PDF", it, fonte = 17, icone = Icones.Pdf, maxLinhas = 1, onClick = abrirPdf) },
-        { BotaoCartao("Colar cifra", it, fonte = 17, icone = Icones.Cifra, maxLinhas = 1, onClick = colar) },
-    )
+    Column {
+        Cota("Outras formas", Modifier.padding(bottom = 2.dp))
+        LinhaFerramenta(Icones.Pdf, "Abrir PDF", "Uma cifra em PDF guardada no celular", onClick = abrirPdf)
+        LinhaFerramenta(Icones.Cifra, "Colar cifra", "Uma cifra copiada de outro app", onClick = colar)
+    }
 }
 
 /** Onde ficam os PDFs que chegaram pelo WhatsApp (a pergunta mais comum de quem abre um PDF). */
 @Composable
 fun AjudaPdf() {
     Text(
-        "Os PDFs do WhatsApp ficam em Documentos > WhatsApp.", fontSize = 16.sp, lineHeight = 21.sp,
+        "Os PDFs do WhatsApp ficam em Documentos > WhatsApp.", style = Tipo.apoio,
         color = LocalCores.current.apoio,
     )
 }
 
+/**
+ * Uma música numa lista (busca): linha com filete embaixo, nome em Literata, cantor em apoio
+ * e a ficha em mono caixa-alta ("4 VERSÕES · NO REPERTÓRIO"). A linha inteira abre; "›" no fim.
+ */
 @Composable
 fun ItemMusica(titulo: String, artista: String, info: String, pdf: Boolean = info == "PDF", onClick: () -> Unit) {
     val c = LocalCores.current
     val grande = letraGrande()
     Row(
-        Modifier.fillMaxWidth().toqueVivo().clip(RoundedCornerShape(RAIO_CARTAO)).background(c.cartao).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO))
-            .clickable(role = Role.Button, onClickLabel = "Abrir", onClick = onClick).heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().toqueVivo().fileteEmbaixo(c.filete)
+            .clickable(role = Role.Button, onClickLabel = "Abrir", onClick = onClick).heightIn(min = 76.dp).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Com letra grande o ícone sai e o "Abrir" vira uma seta: o texto precisa da largura (antes quebrava "Cifr-as.com.br").
-        if (!grande) {
-            Box(Modifier.size(46.dp).background(c.fundo, RoundedCornerShape(RAIO_BOTAO)), contentAlignment = Alignment.Center) {
-                Icon(if (pdf) Icones.Pdf else Icones.Nota, contentDescription = null, tint = c.ouro)
-            }
+        // Com letra grande o ícone sai: o texto precisa da largura (antes quebrava "Cifr-as.com.br").
+        if (!grande && pdf) {
+            Icon(Icones.Pdf, contentDescription = null, tint = c.bronze, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(zeroLimpo(titulo), fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, color = c.texto)
-            if (artista.isNotEmpty()) Text(zeroLimpo(artista), fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio)
-            if (info.isNotEmpty()) Text(zeroLimpo(info), fontSize = spAte(15f, 1.5f), lineHeight = spAte(20f, 1.5f), fontWeight = FontWeight.Bold, color = c.ouro)
+            Text(zeroLimpo(titulo), style = Tipo.tituloLinha, color = c.texto)
+            if (artista.isNotEmpty()) Text(zeroLimpo(artista), style = Tipo.apoio, fontSize = 17.sp, color = c.apoio)
+            if (info.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(zeroLimpo(info.uppercase()), style = Tipo.ficha, fontSize = spAte(14f, 1.5f), lineHeight = spAte(18f, 1.5f), color = c.apoio)
+            }
         }
         Spacer(Modifier.width(8.dp))
-        if (grande) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro, modifier = Modifier.size(32.dp))
-        } else {
-            Text("Abrir", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.ouro, maxLines = 1, softWrap = false)
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro, modifier = Modifier.size(22.dp))
-        }
+        if (!grande) Text("Abrir", style = Tipo.botao, fontSize = 16.sp, color = c.bronze, maxLines = 1, softWrap = false)
+        Icon(Icones.Seta, contentDescription = null, tint = c.bronze, modifier = Modifier.size(if (grande) 30.dp else 22.dp))
     }
 }
 
@@ -536,12 +574,12 @@ fun ColarCifra(aoFechar: () -> Unit, aoSalvar: (Musica) -> Unit) {
     var titulo by rememberSaveable { mutableStateOf("") }
     var texto by rememberSaveable { mutableStateOf("") }
     val cores = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = c.ouro, unfocusedBorderColor = c.linha, focusedLabelColor = c.ouro, unfocusedLabelColor = c.apoio,
-        cursorColor = c.ouro, focusedTextColor = c.texto, unfocusedTextColor = c.texto,
+        focusedBorderColor = c.bronze, unfocusedBorderColor = c.filete, focusedLabelColor = c.bronze, unfocusedLabelColor = c.apoio,
+        cursorColor = c.bronze, focusedTextColor = c.texto, unfocusedTextColor = c.texto,
     )
     AlertDialog(
         onDismissRequest = aoFechar,
-        title = { Text("Colar cifra", fontSize = 22.sp, fontWeight = FontWeight.Bold) },
+        title = { Text("Colar cifra", style = Tipo.tituloLinha) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -551,7 +589,7 @@ fun ColarCifra(aoFechar: () -> Unit, aoSalvar: (Musica) -> Unit) {
                 )
                 OutlinedTextField(
                     texto, { texto = it }, label = { Text("Cifra (acordes em cima da letra)") }, modifier = Modifier.height(220.dp),
-                    textStyle = TextStyle(fontSize = 16.sp, fontFamily = AtkinsonMono, color = c.texto), colors = cores,
+                    textStyle = Tipo.letraCifra.copy(fontSize = 16.sp, lineHeight = 21.sp, color = c.texto), colors = cores,
                 )
             }
         },
@@ -559,10 +597,10 @@ fun ColarCifra(aoFechar: () -> Unit, aoSalvar: (Musica) -> Unit) {
             TextButton(
                 onClick = { aoSalvar(Musica(titulo = titulo.trim().ifBlank { "Minha cifra" }, fonte = "texto", texto = texto.trimEnd())) },
                 enabled = texto.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Salvar", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (texto.isNotBlank()) c.ouro else c.apoio) }
+            ) { Text("Salvar", style = Tipo.botao, color = if (texto.isNotBlank()) c.bronze else c.apoio) }
         },
         dismissButton = {
-            TextButton(onClick = aoFechar, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancelar", fontSize = 18.sp, color = c.texto) }
+            TextButton(onClick = aoFechar, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancelar", style = Tipo.botao, color = c.texto) }
         },
         containerColor = c.barra, titleContentColor = c.texto, textContentColor = c.texto,
         shape = RoundedCornerShape(RAIO_CARTAO),
@@ -577,26 +615,32 @@ fun RepertorioTela(r: Rotas) {
     var removerId by rememberSaveable { mutableStateOf<String?>(null) }
     var colar by rememberSaveable { mutableStateOf(false) }
     val pdf = lancadorPdf(r.abrirPdf)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MARGEM, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Titulo("Repertório")
         if (salvas.isEmpty()) {
-            // Vazio: o símbolo apagado e uma frase (antes era só um texto solto no alto).
+            // Vazio: o caderno desenhado e uma frase que diz o que fazer.
             Column(
                 Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                SimboloOrfeu(64.dp, Modifier.alpha(0.4f))
+                Icon(Icones.Repertorio, contentDescription = null, tint = c.apoio, modifier = Modifier.size(56.dp))
                 Text(
-                    "Seu repertório está vazio. Abra uma música e toque na estrela para salvar aqui.",
-                    fontSize = 19.sp, lineHeight = 26.sp, color = c.apoio, textAlign = TextAlign.Center,
+                    "Seu caderno está vazio. Toque em Salvar numa música para ela ficar aqui.",
+                    style = Tipo.corpo, color = c.apoio, textAlign = TextAlign.Center,
                 )
             }
         } else {
-            Text(zeroLimpo(quantos(salvas.size, "música no repertório", "músicas no repertório")), fontSize = 18.sp, color = c.apoio)
+            // O caderno: cota com quantas, e as músicas em linhas com filete.
+            Column {
+                Cota(quantos(salvas.size, "música no caderno", "músicas no caderno"), Modifier.padding(top = 4.dp, bottom = 2.dp))
+                salvas.forEachIndexed { i, m ->
+                    EntradaSuave(atraso = i * PASSO_CASCATA) {
+                        LinhaRepertorio(m, abrir = { abrirMusica(r, m) }, remover = { removerId = m.id })
+                    }
+                }
+            }
         }
-        salvas.forEach { m ->
-            CartaoRepertorio(m, abrir = { abrirMusica(r, m) }, remover = { removerId = m.id })
-        }
+        Spacer(Modifier.height(4.dp))
         BotoesPdfColar(pdf) { colar = true }
         AjudaPdf()
     }
@@ -612,69 +656,66 @@ fun RepertorioTela(r: Rotas) {
 }
 
 /**
- * Uma música do repertório: o cartão inteiro abre; a lixeira (só o ícone, 52 dp, com nome para o
- * leitor de tela) fica afastada à direita, depois de um traço, para não ser tocada sem querer.
+ * Uma música do caderno: a linha inteira abre; a lixeira (só o ícone, 52 dp, com nome para o
+ * leitor de tela) fica afastada à direita, depois de um filete em pé, para não ser tocada sem querer.
+ * Nome em Literata, cantor em apoio, ficha em mono ("TOM G · CIFRA CLUB") e, se mudou, quanto mudou o tom.
  */
 @Composable
-private fun CartaoRepertorio(m: Musica, abrir: () -> Unit, remover: () -> Unit) {
+private fun LinhaRepertorio(m: Musica, abrir: () -> Unit, remover: () -> Unit) {
     val c = LocalCores.current
     val grande = letraGrande()
     val textos: @Composable (Modifier) -> Unit = { mod ->
         Column(mod, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(zeroLimpo(m.titulo), fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = c.texto)
-            if (m.artista.isNotEmpty() && m.fonte != "pdf") Text(zeroLimpo(m.artista), fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio)
-            // O tom em que ela deixou a música (e quanto mudou), não o original do site.
+            Text(zeroLimpo(m.titulo), style = Tipo.tituloLinha, color = c.texto)
+            if (m.artista.isNotEmpty() && m.fonte != "pdf") Text(zeroLimpo(m.artista), style = Tipo.apoio, fontSize = 17.sp, color = c.apoio)
+            // O tom em que ela deixou a música (não o original do site).
             val tom = tomSalvo(m)
-            val linhaTom = when {
-                tom == null -> null
-                mudancaDeTom(m) != null -> "${rotuloTom(tom)}, ${mudancaDeTom(m)}"
-                else -> rotuloTom(tom)
+            val ficha = juntarInfo(listOfNotNull(tom?.let { "Tom $it" }, Fontes.nome(m.fonte).ifEmpty { if (m.fonte == "pdf") "PDF" else null }))
+            if (ficha.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(zeroLimpo(ficha.uppercase()), style = Tipo.ficha, fontSize = spAte(14f, 1.5f), lineHeight = spAte(18f, 1.5f), color = c.apoio)
             }
-            val info = juntarInfo(listOfNotNull(linhaTom, Fontes.nome(m.fonte).ifEmpty { null }))
-            if (info.isNotEmpty()) Text(zeroLimpo(info), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
+            val mudou = mudancaDeTom(m)
+            if (tom != null && mudou != null) Text(zeroLimpo("${rotuloTom(tom)}, $mudou"), style = Tipo.apoio, color = c.apoio)
         }
     }
     val lixeira: @Composable () -> Unit = {
         BotaoIcone(Icones.Lixeira, "Remover ${m.titulo} do repertório", tamanhoIcone = 24.dp, onClick = remover)
     }
-    val fundo = Modifier.fillMaxWidth().clip(RoundedCornerShape(RAIO_CARTAO)).background(c.cartao).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO))
+    val fundo = Modifier.fillMaxWidth().fileteEmbaixo(c.filete)
     if (grande) {
-        // Letra grande: o texto ganha a largura toda e a lixeira desce para uma linha própria, depois de um traço.
+        // Letra grande: o texto ganha a largura toda e a lixeira desce para uma linha própria.
         Column(fundo) {
             textos(
                 Modifier.fillMaxWidth().heightIn(min = 72.dp).toqueVivo().clickable(role = Role.Button, onClickLabel = "Abrir", onClick = abrir)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(vertical = 12.dp),
             )
-            Box(Modifier.fillMaxWidth().height(BORDA).padding(horizontal = 14.dp).background(c.linha))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.End) { lixeira() }
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.End) { lixeira() }
         }
         return
     }
     Row(fundo.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).fillMaxHeight().heightIn(min = 72.dp).toqueVivo().clickable(role = Role.Button, onClickLabel = "Abrir", onClick = abrir)
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            Modifier.weight(1f).fillMaxHeight().heightIn(min = 76.dp).toqueVivo().clickable(role = Role.Button, onClickLabel = "Abrir", onClick = abrir)
+                .padding(end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             textos(Modifier.weight(1f))
             Spacer(Modifier.width(4.dp))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.ouro, modifier = Modifier.size(26.dp))
+            Icon(Icones.Seta, contentDescription = null, tint = c.bronze, modifier = Modifier.size(24.dp))
         }
-        Box(Modifier.width(BORDA).fillMaxHeight().padding(vertical = 14.dp).background(c.linha))
-        Box(Modifier.padding(horizontal = 8.dp)) { lixeira() }
+        Box(Modifier.width(FILETE).fillMaxHeight().padding(vertical = 16.dp).background(c.filete))
+        Box(Modifier.padding(start = 6.dp)) { lixeira() }
     }
 }
 
-/** Caixa com título usada nos Ajustes. */
+/** Grupo dos Ajustes: cota com o nome, explicação e o controle (sem cartão: só a cota e o espaço). */
 @Composable
 private fun CaixaAjuste(titulo: String, explicacao: String = "", conteudo: @Composable () -> Unit) {
     val c = LocalCores.current
-    Column(
-        Modifier.fillMaxWidth().background(c.cartao, RoundedCornerShape(RAIO_CARTAO)).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(zeroLimpo(titulo), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = c.texto)
-        if (explicacao.isNotEmpty()) Text(zeroLimpo(explicacao), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Cota(titulo)
+        if (explicacao.isNotEmpty()) Text(zeroLimpo(explicacao), style = Tipo.apoio, color = c.apoio)
         conteudo()
     }
 }
@@ -688,7 +729,7 @@ fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () ->
     val c = LocalCores.current
     val maxCifra = Tamanhos.cifraSp.size - 1
     val maxLetra = Tamanhos.letraApp.size - 1
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MARGEM, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         BarraVoltarInicio(voltar, inicio)
         TituloTela("Ajustes")
         // Os mesmos "− valor +" redondos da tela da cifra (antes eram dois botões "A− Menor" / "A+ Maior").
@@ -705,9 +746,9 @@ fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () ->
             // Mesmo tamanho que a cifra terá na tela (o aumento do celular entra só até 130%).
             val fonte = a.fonte.coerceIn(0, maxCifra)
             val tam = spCifra(Tamanhos.cifraSp[fonte])
-            Column(Modifier.fillMaxWidth().background(c.fundo, RoundedCornerShape(RAIO_BOTAO)).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text("G      D", fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, color = c.acorde, maxLines = 1, softWrap = false)
-                Text("Lá no alto", fontFamily = AtkinsonMono, fontSize = tam, color = c.texto)
+            Column(Modifier.fillMaxWidth().background(c.sup, RoundedCornerShape(RAIO_ETIQUETA)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text("G      D", style = Tipo.acorde, fontSize = tam, lineHeight = tam * 1.25f, color = c.bronze, maxLines = 1, softWrap = false)
+                Text("Lá no alto", style = Tipo.letraCifra, fontSize = tam, lineHeight = tam * 1.3f, color = c.texto)
             }
             val nome = Tamanhos.nomes.getOrElse(fonte) { "" }
             Ajustador(
@@ -718,10 +759,13 @@ fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () ->
                 aoMais = { mudar { it.copy(fonte = (it.fonte + 1).coerceAtMost(maxCifra)) } },
             )
         }
+        Column(Modifier.padding(top = 10.dp)) {
+        Cota("Aparência e afinador")
         LinhaInterruptor("Modo claro (creme)", a.claro, "Fundo creme, bom para lugares bem iluminados.") { v -> mudar { it.copy(claro = v) } }
         LinhaInterruptor("Alto contraste", a.contraste, "Cores mais fortes e bordas bem marcadas.") { v -> mudar { it.copy(contraste = v) } }
         LinhaInterruptor("Afinador fala comigo", a.voz, "Diz em voz alta se a corda está grave, aguda ou afinada.") { v -> mudar { it.copy(voz = v) } }
         LinhaInterruptor("Achar a corda sozinho", a.automatico, "O afinador descobre qual corda você tocou.") { v -> mudar { it.copy(automatico = v) } }
+        }
         CaixaAjuste("Rolagem automática", "Quanto maior o número, mais rápido a cifra desce sozinha.") {
             Ajustador(
                 "Velocidade", textoVelocidade(a.velocidade), descricao = "Velocidade ${textoVelocidade(a.velocidade)}",
@@ -741,53 +785,60 @@ fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () ->
         }
         Text(
             zeroLimpo("Orfeu 0.1 · versão de teste. As cifras vêm de sites como Cifra Club, Cifras.com.br e Ultimate Guitar, e os vídeos do YouTube. Tudo fica guardado só neste celular."),
-            fontSize = 15.sp, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            style = Tipo.apoio, fontSize = 15.sp, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
     }
 }
 
-/** As quatro abas da barra de baixo (rota, nome e ícone). A estrela é a mesma do "Salvar no repertório". */
+/** As quatro abas da barra de baixo (rota, nome e ícone): casa, lupa do luthier, diapasão e caderno de cifras. */
 class AbaApp(val rota: String, val nome: String, val icone: ImageVector)
 
 val ABAS_APP = listOf(
     AbaApp("inicio", "Início", Icones.Casa),
     AbaApp("cifras", "Cifras", Icones.Lupa),
     AbaApp("afinar", "Afinar", Icones.Afinar),
-    AbaApp("repertorio", "Repertório", Icones.Estrela),
+    AbaApp("repertorio", "Repertório", Icones.Repertorio),
 )
 
 /**
- * Barra de baixo: a aba escolhida tem uma barrinha de ouro sólido de 3 dp em cima do ícone e o nome em ouro
- * (o fundo de ouro translúcido de antes sumia no tema claro). O nome cresce com a letra do celular até 16 sp,
- * diminuindo só o necessário para "Repertório" caber inteiro na largura da aba.
+ * Barra de baixo (Jacarandá, com filete em cima): a aba escolhida ganha um traste de bronze em cima,
+ * o ícone em bronze e o nome em negrito (não depende só da cor). As outras ficam em apoio.
+ * O nome cresce com a letra do celular até 16 sp, diminuindo só o necessário para "Repertório" caber.
  */
 @Composable
 fun BarraAbas(atual: Int, escolher: (Int) -> Unit) {
     val c = LocalCores.current
     val e = LocalDensity.current.fontScale
     val medidor = rememberTextMeasurer()
-    NavigationBar(containerColor = c.barra, contentColor = c.texto, tonalElevation = 0.dp) {
+    val filete = c.filete
+    NavigationBar(
+        containerColor = c.sup, contentColor = c.texto, tonalElevation = 0.dp,
+        modifier = Modifier.drawBehind { drawLine(filete, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = FILETE.toPx()) },
+    ) {
         ABAS_APP.forEachIndexed { i, a ->
             val ativo = i == atual
             BoxWithConstraints(
-                Modifier.weight(1f).heightIn(min = 72.dp).align(Alignment.CenterVertically)
+                Modifier.weight(1f).height(80.dp)
                     .selectable(selected = ativo, role = Role.Tab) { if (!ativo) escolher(i) },
                 contentAlignment = Alignment.Center,
             ) {
-                // tamanho "de verdade" (em sp com a letra 1,0): 15 normal, crescendo até 16
-                val alvo = minOf(15f * e, 16f)
+                // tamanho "de verdade" (em sp com a letra 1,0): 14,5 normal, crescendo até 16
+                val alvo = minOf(14.5f * e, 16f)
                 val larguraMax = constraints.maxWidth - with(LocalDensity.current) { 4.dp.toPx() }
                 val medida = remember(alvo, e) {
                     medidor.measure("Repertório", TextStyle(fontFamily = Atkinson, fontWeight = FontWeight.Bold, fontSize = (alvo / e).sp)).size.width
                 }
                 val real = if (medida > larguraMax) alvo * larguraMax / medida else alvo
-                val cor = if (ativo) c.ouro else c.apoio
+                // O traste: barra de bronze reta de 4 dp no alto da barra, sobre a aba escolhida.
+                if (ativo) Box(Modifier.align(Alignment.TopCenter).width(46.dp).height(4.dp).background(c.bronze))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.width(32.dp).height(3.dp).background(if (ativo) c.ouro else Color.Transparent, RoundedCornerShape(2.dp)))
-                    Spacer(Modifier.height(6.dp))
-                    Icon(a.icone, contentDescription = null, tint = cor, modifier = Modifier.size(24.dp * e.coerceIn(1f, 1.3f)))
-                    Spacer(Modifier.height(2.dp))
-                    Text(a.nome, fontSize = (real / e).sp, lineHeight = (real * 1.2f / e).sp, fontWeight = FontWeight.Bold, color = cor, maxLines = 1, softWrap = false)
+                    Icon(a.icone, contentDescription = null, tint = if (ativo) c.bronze else c.apoio, modifier = Modifier.size(26.dp * e.coerceIn(1f, 1.3f)))
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        a.nome, fontFamily = Atkinson, fontSize = (real / e).sp, lineHeight = (real * 1.2f / e).sp,
+                        fontWeight = if (ativo) FontWeight.Bold else FontWeight.Normal, color = if (ativo) c.texto else c.apoio,
+                        maxLines = 1, softWrap = false,
+                    )
                 }
             }
         }

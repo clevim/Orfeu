@@ -14,13 +14,24 @@ android {
         targetSdk = 35
         // No GitHub Actions cada APK novo ganha um número maior (instala por cima do anterior).
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "0.1.0"
+        // A versão vem da tag (v1.2.0 vira 1.2.0) no workflow de lançamento.
+        versionName = System.getenv("ORFEU_VERSAO") ?: "0.1.0"
     }
 
     // Chave de teste: fica fora do repositório (ele é público). No GitHub Actions ela é criada uma vez
     // e guardada no cache, para cada APK novo instalar por cima do anterior. Sem ela, usa a chave de debug.
     val chave = file("orfeu-teste.jks")
+    // Chave final (opcional): o workflow de lançamento monta o arquivo a partir do segredo ORFEU_CHAVE_B64.
+    val chaveFinal = System.getenv("ORFEU_CHAVE_FINAL")?.let { file(it) }?.takeIf { it.exists() }
     signingConfigs {
+        if (chaveFinal != null) {
+            create("final") {
+                storeFile = chaveFinal
+                storePassword = System.getenv("ORFEU_CHAVE_SENHA")
+                keyAlias = System.getenv("ORFEU_CHAVE_ALIAS") ?: "orfeu"
+                keyPassword = System.getenv("ORFEU_CHAVE_SENHA")
+            }
+        }
         if (chave.exists()) {
             create("teste") {
                 storeFile = chave
@@ -39,7 +50,11 @@ android {
         }
         release {
             isMinifyEnabled = false
-            if (chave.exists()) signingConfig = signingConfigs.getByName("teste")
+            signingConfig = when {
+                chaveFinal != null -> signingConfigs.getByName("final")
+                chave.exists() -> signingConfigs.getByName("teste")
+                else -> signingConfigs.getByName("debug")
+            }
         }
     }
     compileOptions {

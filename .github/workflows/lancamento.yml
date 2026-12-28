@@ -1,0 +1,86 @@
+name: Lançar versão
+
+# Publica uma versão do Orfeu sozinho:
+# - ao enviar uma tag vX.Y.Z (git tag v1.0.0 && git push origin v1.0.0), ou
+# - pelo botão "Run workflow" no Actions, informando a versão (a tag é criada aqui).
+# Assinatura: se os segredos ORFEU_CHAVE_B64 e ORFEU_CHAVE_SENHA existirem, usa a chave final;
+# senão usa a mesma chave de teste do cache (instala por cima das versões anteriores deste workflow).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: 'Versão (ex.: 1.0.0)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lancamento
+  cancel-in-progress: false
+
+jobs:
+  lancar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Versão
+        id: v
+        run: |
+          if [ -n "${{ github.event.inputs.versao }}" ]; then V="${{ github.event.inputs.versao }}"; else V="${GITHUB_REF_NAME#v}"; fi
+          V="${V#v}"
+          echo "versao=$V" >> "$GITHUB_OUTPUT"
+          echo "ORFEU_VERSAO=$V" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Chave de teste (cache)
+        uses: actions/cache@v4
+        with:
+          path: app/orfeu-teste.jks
+          key: orfeu-chave-teste-v1
+      - name: Criar a chave de teste (só na primeira vez)
+        run: |
+          if [ ! -f app/orfeu-teste.jks ]; then
+            keytool -genkeypair -v -keystore app/orfeu-teste.jks -alias orfeu -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass orfeuteste -keypass orfeuteste -dname "CN=Orfeu teste, O=Orfeu, C=BR"
+          fi
+      - name: Chave final (se houver segredo)
+        env:
+          CHAVE_B64: ${{ secrets.ORFEU_CHAVE_B64 }}
+          CHAVE_SENHA: ${{ secrets.ORFEU_CHAVE_SENHA }}
+          CHAVE_ALIAS: ${{ secrets.ORFEU_CHAVE_ALIAS }}
+        run: |
+          if [ -n "$CHAVE_B64" ] && [ -n "$CHAVE_SENHA" ]; then
+            echo "$CHAVE_B64" | base64 -d > "$RUNNER_TEMP/orfeu-final.jks"
+            echo "ORFEU_CHAVE_FINAL=$RUNNER_TEMP/orfeu-final.jks" >> "$GITHUB_ENV"
+            echo "ORFEU_CHAVE_SENHA=$CHAVE_SENHA" >> "$GITHUB_ENV"
+            echo "ORFEU_CHAVE_ALIAS=${CHAVE_ALIAS:-orfeu}" >> "$GITHUB_ENV"
+            echo "Usando a chave final."
+          else
+            echo "Sem segredos da chave final: usando a chave de teste."
+          fi
+      - name: Testes de lógica
+        run: chmod +x gradlew && ./gradlew testDebugUnitTest --stacktrace
+      - name: Gerar APK da versão
+        run: ./gradlew assembleRelease --stacktrace
+      - name: Renomear
+        run: cp app/build/outputs/apk/release/app-release.apk "orfeu-${{ steps.v.outputs.versao }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orfeu-${{ steps.v.outputs.versao }}
+          path: orfeu-*.apk
+      - name: Publicar a versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.v.outputs.versao }}"
+          gh release delete "$TAG" -y || true
+          gh release create "$TAG" orfeu-*.apk --target "$GITHUB_SHA" --title "Orfeu ${{ steps.v.outputs.versao }}" --generate-notes --latest

@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.orfeu.R
 import app.orfeu.ui.theme.LocalCores
+import app.orfeu.ui.theme.Tipo
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
@@ -244,8 +245,9 @@ fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Bool
         ciclo = inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1700, easing = LinearEasing)), label = "ciclo")
         fase = inf.animateFloat(0f, 2 * PI.toFloat(), infiniteRepeatable(tween(220, easing = LinearEasing)), label = "fase")
     }
-    val ouro = c.ouro
-    val trilho = c.linha
+    // Cordas de bronze entre pestana e rastilho de níquel (Bancada).
+    val ouro = c.bronze
+    val trilho = c.niquel
     val caminho = remember { Path() }
     val sem = Modifier.semantics(mergeDescendants = true) {
         contentDescription = texto
@@ -259,8 +261,8 @@ fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Bool
             val topo = size.height * 0.1f
             val fundo = size.height * 0.9f
             // pestana e rastilho
-            drawLine(trilho, Offset(esp * 0.5f, topo), Offset(size.width - esp * 0.5f, topo), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-            drawLine(trilho, Offset(esp * 0.5f, fundo), Offset(size.width - esp * 0.5f, fundo), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(trilho, Offset(esp * 0.5f, topo), Offset(size.width - esp * 0.5f, topo), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Butt)
+            drawLine(trilho, Offset(esp * 0.5f, fundo), Offset(size.width - esp * 0.5f, fundo), strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Butt)
             val t = ciclo?.value ?: -1f
             val f = fase?.value ?: 0f
             for (i in 0 until n) {
@@ -270,7 +272,7 @@ fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Bool
                 val amp = if (t < 0f) 0f else exp(-d * 5f) * esp * 0.42f
                 val w = (2.6f - i * 0.3f).dp.toPx()
                 if (amp < 0.3f) {
-                    drawLine(ouro, Offset(x, topo), Offset(x, fundo), strokeWidth = w, cap = StrokeCap.Round)
+                    drawLine(ouro, Offset(x, topo), Offset(x, fundo), strokeWidth = w, cap = StrokeCap.Butt)
                     continue
                 }
                 caminho.reset()
@@ -281,7 +283,7 @@ fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Bool
                     val dx = amp * sin(PI.toFloat() * s / passos) * agora
                     if (s == 0) caminho.moveTo(x + dx, y) else caminho.lineTo(x + dx, y)
                 }
-                drawPath(caminho, ouro, style = Stroke(w, cap = StrokeCap.Round))
+                drawPath(caminho, ouro, style = Stroke(w, cap = StrokeCap.Butt))
             }
         }
     }
@@ -289,13 +291,13 @@ fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Bool
         Row(modifier.then(sem), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             cordas()
             // Ao lado das cordas, a frase cresce só até 130% (no dobro, "Preparando o vídeo…" enchia o quadro).
-            Text(texto, fontSize = spAte(19f, 1.3f), lineHeight = spAte(24f, 1.3f), color = corTexto.takeOrElse { c.apoio }, modifier = Modifier.weight(1f, fill = false))
+            Text(texto, style = Tipo.corpo, fontSize = spAte(19f, 1.3f), lineHeight = spAte(24f, 1.3f), color = corTexto.takeOrElse { c.apoio }, modifier = Modifier.weight(1f, fill = false))
         }
     } else {
         Column(modifier.then(sem).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             cordas()
             Spacer(Modifier.height(12.dp))
-            Text(texto, fontSize = 19.sp, color = corTexto.takeOrElse { c.apoio }, textAlign = TextAlign.Center)
+            Text(texto, style = Tipo.corpo, color = corTexto.takeOrElse { c.apoio }, textAlign = TextAlign.Center)
         }
     }
 }

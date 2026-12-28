@@ -31,7 +31,16 @@ A chave `app/orfeu-teste.jks` é só para testes, não para publicar na Play Sto
 
 ## Créditos
 
-- Ícones baseados no Lucide (ISC), https://lucide.dev.
+- Ícones próprios em traço técnico (diapasão, caderno, lupa com mira etc.); alguns partiram do Lucide (ISC), https://lucide.dev.
 - Desenhos de acordes de violão: chords-db (MIT), Copyright (c) 2016 David Rubert, https://github.com/tombatossals/chords-db.
 - Afinador: implementação própria do método de McLeod (MPM), com ideias do Campfire (MPL-2.0), https://github.com/pandulapeter/campfire.
 - Leitura do Cifra Club: formato da página nova e da API documentado pelo titan-chordpro-ui (MIT), Copyright (c) 2026 Henry Avila.
+- Fontes (SIL Open Font License 1.1, textos em `licenses/`): Literata (TypeTogether / The Literata Project Authors) para títulos
+  e nomes de música; Atkinson Hyperlegible Next e Atkinson Hyperlegible Mono (Braille Institute / The Atkinson Hyperlegible
+  Project Authors) para a interface, a cifra e os números. Baixadas completas do Google Fonts.
+
+## Versões
+
+- Cada envio para `main` gera o APK de teste na página de versões, como "Orfeu - versão de teste".
+- Para lançar uma versão: `git tag v1.0.0 && git push origin v1.0.0`, ou rode o workflow "Lançar versão" no Actions informando o número. O APK `orfeu-1.0.0.apk` aparece na página de versões.
+- Assinatura final (opcional): crie os segredos `ORFEU_CHAVE_B64` (o arquivo .jks em base64), `ORFEU_CHAVE_SENHA` e `ORFEU_CHAVE_ALIAS`. Sem eles, a versão sai com a chave de teste.

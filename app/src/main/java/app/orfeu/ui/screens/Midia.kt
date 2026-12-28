@@ -114,7 +114,8 @@ import app.orfeu.ui.components.linhasPorMinuto
 import app.orfeu.ui.components.spCifra
 import app.orfeu.ui.components.toqueVivo
 import app.orfeu.ui.theme.AtkinsonMono
-import app.orfeu.ui.theme.Cinzel
+import app.orfeu.ui.theme.*
+import app.orfeu.ui.components.*
 import app.orfeu.ui.theme.LocalCores
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
@@ -402,7 +403,7 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () ->
         Column(Modifier.fillMaxWidth().background(c.barra).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             BarraVoltarInicio(voltar, inicio)
             TituloMusica(musica?.titulo ?: "PDF")
-            leitor?.let { Text(zeroLimpo("Página ${paginaAtual + 1} de ${it.paginas}"), fontSize = 18.sp, color = c.apoio) }
+            leitor?.let { Text(zeroLimpo("Página ${paginaAtual + 1} de ${it.paginas}".uppercase()), style = Tipo.cota, fontSize = spAte(15f, 1.3f), color = c.apoio) }
         }
         val l = leitor
         if (l == null) {
@@ -454,7 +455,7 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () ->
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BotaoCartao("Mais devagar", Modifier.weight(1f), 52.dp, 15, habilitado = vel > VEL_MIN) { mudarVelocidade(-1) }
-                Text("Velocidade\n${textoVelocidade(vel)}", fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center)
+                Text("VELOCIDADE\n${textoVelocidade(vel)}", style = Tipo.cota, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center)
                 BotaoCartao("Mais rápido", Modifier.weight(1f), 52.dp, 15, habilitado = vel < VEL_MAX) { mudarVelocidade(+1) }
             }
         }
@@ -716,19 +717,18 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
     val outrasVersoes: @Composable () -> Unit = {
         val outras = videos.filter { it.id != atual?.id && it.id !in falhos }
         if (outras.isNotEmpty()) {
-            Text("OUTRAS GRAVAÇÕES", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
+            Cota("Outras gravações", Modifier.padding(top = 6.dp))
             outras.forEachIndexed { i, v ->
                 key(v.id) {
                     EntradaSuave(atraso = i * PASSO_CASCATA) {
                         Column(
-                            Modifier.fillMaxWidth().toqueVivo().background(c.cartao, RoundedCornerShape(RAIO_CARTAO)).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO))
-                                .clip(RoundedCornerShape(RAIO_CARTAO))
+                            Modifier.fillMaxWidth().toqueVivo().fileteEmbaixo(c.filete)
                                 .clickable(role = Role.Button, onClickLabel = "Tocar esta gravação") { aviso = null; tocar(v) }
-                                .heightIn(min = ALVO_MIN).padding(14.dp),
+                                .heightIn(min = 64.dp).padding(vertical = 12.dp),
                         ) {
-                            Text(zeroLimpo(v.titulo), fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, color = c.texto)
+                            Text(zeroLimpo(v.titulo), style = Tipo.corpoForte, fontSize = 18.sp, color = c.texto)
                             val sub = juntarInfo(listOf(v.canal, if (v.aoVivo) "ao vivo" else v.duracao))
-                            if (sub.isNotEmpty()) Text(zeroLimpo(sub), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
+                            if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = Tipo.apoio, color = c.apoio)
                         }
                     }
                 }
@@ -752,8 +752,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
         // Com a cifra ele é menor (180 dp) e pode recolher numa faixa de 64 dp enquanto a cifra rola.
         val tamanho = if (comCifra) Modifier.height(alturaVideo) else Modifier.aspectRatio(16f / 9f)
         Box(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().then(tamanho).clip(RoundedCornerShape(RAIO_CARTAO))
-                .background(Color(0xFF05091A)).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO)),
+            Modifier.padding(horizontal = 16.dp).fillMaxWidth().then(tamanho).clip(RoundedCornerShape(RAIO_ETIQUETA))
+                .background(c.ilha().boca).border(BORDA, c.filete, RoundedCornerShape(RAIO_ETIQUETA)),
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -796,8 +796,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                     Modifier.fillMaxSize(),
                 )
                 // Dentro do quadro até o vídeo começar (antes era um quadro preto e o aviso ficava lá embaixo).
-                !comecou -> Box(Modifier.fillMaxSize().background(Color(0xFF05091A)), contentAlignment = Alignment.Center) {
-                    CarregandoOrfeu("Preparando o vídeo…", compacto = true, corTexto = Color(0xFFDCE2F2))
+                !comecou -> Box(Modifier.fillMaxSize().background(c.ilha().boca), contentAlignment = Alignment.Center) {
+                    CarregandoOrfeu("Preparando o vídeo…", compacto = true, corTexto = c.ilha().texto)
                 }
             }
         }
@@ -831,7 +831,7 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                 }
                 botaoYouTube()
                 outrasVersoes()
-                Text("PROCURAR OUTRO VÍDEO", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
+                Cota("Procurar outro vídeo", Modifier.padding(top = 6.dp))
                 CampoBusca(q, { q = it }, { buscar() }, falar, ajuda = "Nome da música no YouTube")
                 Spacer(Modifier.heightIn(min = 24.dp))
             }

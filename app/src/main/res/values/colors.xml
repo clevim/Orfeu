@@ -1,3 +1,5 @@
 <resources>
     <color name="marinho">#FF0F172E</color>
+    <!-- Bancada: fundo Ébano (janela antes do Compose desenhar) -->
+    <color name="ebano">#FF14100D</color>
 </resources>
