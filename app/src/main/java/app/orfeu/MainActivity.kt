@@ -49,6 +49,7 @@ import androidx.navigation.navArgument
 import app.orfeu.data.Ajustes
 import app.orfeu.data.AjustesRepo
 import app.orfeu.data.Musica
+import app.orfeu.data.NavegadorOculto
 import app.orfeu.data.Rede
 import app.orfeu.data.Repertorio
 import app.orfeu.data.Tamanhos
@@ -75,6 +76,8 @@ class MainActivity : ComponentActivity() {
         val repo = AjustesRepo(applicationContext)
         // O navegador oculto (para sites de cifra que recusam pedidos diretos) usa o contexto do app.
         Rede.contexto = applicationContext
+        // ...e fica preso na janela desta tela, por baixo do conteúdo (sem janela o Chrome segura o JavaScript).
+        NavegadorOculto.usarJanela(this)
         setContent {
             val ajustesLidos by repo.fluxo.collectAsState(initial = null)
             val repertorioPronto by Repertorio.pronto.collectAsState()
@@ -106,6 +109,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        NavegadorOculto.soltarJanela(this)
+        super.onDestroy()
     }
 }
 

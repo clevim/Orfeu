@@ -432,7 +432,13 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         val t = tts ?: return
         falando = true
         falouEm = agora
-        t.speak(frase, if (naFila) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, "orfeu-$agora")
+        val r = try {
+            t.speak(frase, if (naFila) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, "orfeu-$agora")
+        } catch (e: Exception) {
+            TextToSpeech.ERROR
+        }
+        // A voz não saiu (motor de voz ocupado ou sem português): o microfone não pode ficar surdo 8 s à toa.
+        if (r != TextToSpeech.SUCCESS) falando = false
     }
 
     private fun calar() {

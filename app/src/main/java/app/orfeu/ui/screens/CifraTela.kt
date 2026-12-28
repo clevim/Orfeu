@@ -155,11 +155,15 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
     LaunchedEffect(url, id, tentativa) {
         erro = null
         val salva = id?.let { Repertorio.achar(it) } ?: url?.let { Repertorio.acharPorUrl(it) }
+        // Cifra não salva: ao voltar do YouTube a tela abre de novo do zero. A última aberta (mesmo endereço)
+        // guarda o id, o tom e a velocidade que a pessoa estava usando; sem isso o tom voltava ao original.
+        val anterior = if (salva == null && url != null) Repertorio.ultima.value?.takeIf { it.url == url } else null
         val m: Musica? = when {
             salva != null && salva.texto.isNotEmpty() -> salva
             url != null -> try {
                 val b = Fontes.baixar(url)
                 salva?.copy(titulo = b.titulo, artista = b.artista, tom = b.tom, texto = b.texto)
+                    ?: anterior?.copy(titulo = b.titulo, artista = b.artista, fonte = b.fonte, tom = b.tom, texto = b.texto)
                     ?: Musica(titulo = b.titulo, artista = b.artista, fonte = b.fonte, url = url, tom = b.tom, texto = b.texto)
             } catch (e: CancellationException) {
                 throw e
@@ -246,7 +250,8 @@ fun CifraTela(url: String?, id: String?, ajustes: Ajustes, voltar: () -> Unit, o
 
     val m0 = musica
     val tomAtual = if (m0 != null && m0.tom.isNotEmpty()) Acordes.transpor(m0.tom, transp, Acordes.bemolPara(m0.tom, transp)) else ""
-    val descTransp = Acordes.descreverTransposicao(transp)
+    // null no tom original: o resto da tela já trata assim (antes a barra de cima sempre dizia "tom original").
+    val descTransp = if (transp == 0) null else Acordes.descreverTransposicao(transp)
     Column(Modifier.fillMaxSize()) {
         val m = musica
         // Barra de cima fina: voltar, nome da música (uma linha) e o botão dos ajustes. O resto fica no painel.

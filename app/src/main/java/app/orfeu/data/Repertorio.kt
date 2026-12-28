@@ -65,21 +65,25 @@ object Repertorio {
         trava.withLock {
             // Lê uma vez só por processo: ler de novo podia desfazer uma gravação ainda em andamento.
             if (_pronto.value) return@withLock
-            val dir = ctx.applicationContext.filesDir
-            pasta = dir
-            val f = File(dir, "repertorio.json")
-            if (f.exists()) {
-                runCatching {
-                    val arr = JSONArray(f.readText())
-                    val lidas = (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { Musica.de(it) } }
-                    _lista.value = lidas.distinctBy { it.id }
+            // O app só sai da tela de abertura com o pronto ligado: liga mesmo se a leitura falhar.
+            try {
+                val dir = ctx.applicationContext.filesDir
+                pasta = dir
+                val f = File(dir, "repertorio.json")
+                if (f.exists()) {
+                    runCatching {
+                        val arr = JSONArray(f.readText())
+                        val lidas = (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { Musica.de(it) } }
+                        _lista.value = lidas.distinctBy { it.id }
+                    }
                 }
+                val u = File(dir, "ultima.json")
+                if (u.exists() && ultima.value == null) {
+                    runCatching { ultima.value = Musica.de(JSONObject(u.readText())) }
+                }
+            } finally {
+                _pronto.value = true
             }
-            val u = File(dir, "ultima.json")
-            if (u.exists() && ultima.value == null) {
-                runCatching { ultima.value = Musica.de(JSONObject(u.readText())) }
-            }
-            _pronto.value = true
         }
         Unit
     }

@@ -2,9 +2,13 @@ package app.orfeu.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.io.IOException
@@ -22,6 +26,8 @@ object Rede {
     val cliente: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
+        // Teto para o pedido inteiro (um site que manda a página aos pinguinhos não segura a tela para sempre).
+        .callTimeout(40, TimeUnit.SECONDS)
         .build()
 
     private const val AGENTE =
@@ -36,7 +42,42 @@ object Rede {
      * (sem eles alguns sites de cifra respondem 403). Sem internet: IOException. Resposta de erro: ErroHttp.
      */
     fun texto(url: String): String {
-        val req = Request.Builder().url(url)
+        cliente.newCall(pedidoDeNavegador(url)).execute().use { r ->
+            if (!r.isSuccessful) throw ErroHttp(r.code)
+            return r.body?.string() ?: ""
+        }
+    }
+
+    /** O mesmo que [texto], mas que para de verdade quando a busca é cancelada ou passa do tempo. */
+    suspend fun textoSuspenso(url: String): String = executar(pedidoDeNavegador(url))
+
+    /**
+     * Faz o pedido sem prender uma thread: se a corrotina for cancelada (tempo esgotado, nova busca,
+     * tela fechada), o pedido é cancelado junto. Com execute(), o withTimeout só valia depois que o
+     * site respondesse (até 15 s para conectar mais 25 s para ler).
+     */
+    suspend fun executar(req: Request): String = suspendCancellableCoroutine { cont ->
+        val chamada = cliente.newCall(req)
+        cont.invokeOnCancellation { chamada.cancel() }
+        chamada.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val r = response.use { resp ->
+                    runCatching {
+                        if (!resp.isSuccessful) throw ErroHttp(resp.code)
+                        resp.body?.string().orEmpty()
+                    }
+                }
+                if (cont.isActive) cont.resumeWith(r)
+            }
+        })
+    }
+
+    private fun pedidoDeNavegador(url: String): Request {
+        return Request.Builder().url(url)
             .header("User-Agent", AGENTE)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             .header("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7")
@@ -50,10 +91,6 @@ object Rede {
             .header("sec-ch-ua-mobile", "?1")
             .header("sec-ch-ua-platform", "\"Android\"")
             .build()
-        cliente.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw ErroHttp(r.code)
-            return r.body?.string() ?: ""
-        }
     }
 
     /**
@@ -62,7 +99,7 @@ object Rede {
      */
     suspend fun pagina(url: String): String {
         val direto = try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { texto(url) }
+            textoSuspenso(url)
         } catch (e: ErroHttp) {
             if (e.codigo != 403 && e.codigo != 429 && e.codigo != 503) throw e
             null
@@ -136,7 +173,7 @@ object CifraClub {
         val lista = mutableListOf<Resultado>()
         var semInternet: IOException? = null
         try {
-            lista += lerSugestoes(Rede.texto("$SUGESTOES${Rede.cod(q)}&limit=20"))
+            lista += lerSugestoes(Rede.textoSuspenso("$SUGESTOES${Rede.cod(q)}&limit=20"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {

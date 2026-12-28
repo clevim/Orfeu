@@ -8,6 +8,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Request
 import org.json.JSONArray
@@ -45,6 +46,8 @@ interface Fonte {
     suspend fun buscar(q: String): List<Achado>
     fun lerPagina(html: String, url: String): CifraBaixada
     fun endereco(url: String): String = url
+    /** false para a fonte que só monta o endereço, sem ir à internet na busca. */
+    val usaRede: Boolean get() = true
 }
 
 object Fontes {
@@ -85,6 +88,8 @@ object Fontes {
         }
         val falhasDeRede = java.util.concurrent.atomic.AtomicInteger(0)
         val tarefas = lista.map { f -> suspend { f.buscar(q) } } + listOf(suspend { BuscaNaWeb.buscar(q) })
+        // Quantas buscas vão de fato à internet (o Cifras.com.br só monta o endereço e nunca falha).
+        val comRede = lista.count { it.usaRede } + 1
         val partes = supervisorScope {
             tarefas.map { t ->
                 async {
@@ -102,9 +107,23 @@ object Fontes {
             }.awaitAll()
         }
         val juntos = juntar(partes.flatten())
-        if (juntos.isEmpty() && falhasDeRede.get() == tarefas.size) throw IOException("sem internet")
+        if (juntos.isEmpty() && falhasDeRede.get() >= comRede) throw IOException("sem internet")
+        if (juntos.isNotEmpty()) guardarBusca(q, juntos)
         juntos
     }
+
+    /** Últimas buscas feitas: ao voltar da página da música, a lista de resultados aparece de novo sem buscar outra vez. */
+    private val buscas = object : LinkedHashMap<String, List<Achado>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Achado>>?) = size > 6
+    }
+
+    fun guardarBusca(consulta: String, achados: List<Achado>) {
+        val q = consulta.trim()
+        if (q.isNotEmpty()) synchronized(buscas) { buscas[q] = achados }
+    }
+
+    fun buscaGuardada(consulta: String): List<Achado>? =
+        consulta.trim().takeIf { it.isNotEmpty() }?.let { q -> synchronized(buscas) { buscas[q] } }
 
     private val RE_URL = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
 
@@ -163,13 +182,13 @@ object Fontes {
                 false
             }
         } ?: return true
-        _acessivel.value = _acessivel.value + (url to ok)
+        _acessivel.update { it + (url to ok) }
         return ok
     }
 
     /** Marca o resultado de um download feito fora do teste (ex.: a pessoa abriu a versão). */
     fun marcar(url: String, ok: Boolean) {
-        _acessivel.value = _acessivel.value + (url to ok)
+        _acessivel.update { it + (url to ok) }
     }
 
     /**
@@ -200,12 +219,19 @@ object Fontes {
     suspend fun baixar(url: String): CifraBaixada = withContext(Dispatchers.IO) {
         synchronized(guardadas) { guardadas[url] }?.let { return@withContext it }
         val f = paraUrl(url)
-        val endereco = f?.endereco(url) ?: url
+        val endereco = enderecoParaBaixar(url)
         val html = if (f === FonteCifraClub) CifraClub.baixarHtml(endereco) else Rede.pagina(endereco)
         val b = if (f != null) f.lerPagina(html, endereco) else Generica.lerPagina(html, endereco)
         synchronized(guardadas) { guardadas[url] = b }
         b
     }
+
+    /**
+     * Endereço que de fato é baixado: o limpo do site e sempre com https. Link "http://" (vindo da busca
+     * na web) o Android recusa (só https é permitido), e o erro aparecia como "sem internet".
+     */
+    fun enderecoParaBaixar(url: String): String =
+        (paraUrl(url)?.endereco(url) ?: url).replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
 
     fun mensagemDeErro(e: Throwable): String = when (e) {
         is ErroCifra -> e.message ?: "Não consegui ler esta cifra."
@@ -314,6 +340,7 @@ object FonteCifrasComBr : Fonte {
     override val nome = "Cifras.com.br"
     private const val SITE = "https://www.cifras.com.br"
     override fun eDaqui(url: String) = url.contains("cifras.com.br", ignoreCase = true)
+    override val usaRede: Boolean get() = false
 
     override suspend fun buscar(q: String): List<Achado> {
         // O site não tem busca aberta conhecida: monta o endereço a partir de "música - cantor".
@@ -448,22 +475,31 @@ object BuscaNaWeb {
 
     suspend fun buscar(q: String): List<Achado> = withContext(Dispatchers.IO) {
         val termo = "cifra $q"
-        val links = runCatching { duck(termo) }.getOrDefault(emptyList()).ifEmpty { runCatching { bing(termo) }.getOrDefault(emptyList()) }
+        // Os dois buscadores sem internet: avisa (antes virava "nada encontrado" e nunca "sem internet").
+        var semRede = 0
+        suspend fun tentar(f: suspend () -> List<Pair<String, String>>): List<Pair<String, String>> = try {
+            f()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            semRede++
+            emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val links = tentar { duck(termo) }.ifEmpty { tentar { bing(termo) } }
+        if (links.isEmpty() && semRede == 2) throw IOException("sem internet")
         links.mapNotNull { (url, titulo) -> paraAchado(url, titulo) }.take(12)
     }
 
-    private fun pedir(url: String): String {
-        val req = Request.Builder().url(url)
+    private suspend fun pedir(url: String): String = Rede.executar(
+        Request.Builder().url(url)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
             .header("Accept-Language", "pt-BR,pt;q=0.9")
-            .build()
-        Rede.cliente.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw ErroHttp(r.code)
-            return r.body?.string().orEmpty()
-        }
-    }
+            .build(),
+    )
 
-    fun duck(q: String): List<Pair<String, String>> = lerDuck(pedir("https://html.duckduckgo.com/html/?q=${Rede.cod(q)}&kl=br-pt"))
+    suspend fun duck(q: String): List<Pair<String, String>> = lerDuck(pedir("https://html.duckduckgo.com/html/?q=${Rede.cod(q)}&kl=br-pt"))
 
     fun lerDuck(html: String): List<Pair<String, String>> {
         val doc = Jsoup.parse(html, "https://html.duckduckgo.com/")
@@ -475,7 +511,7 @@ object BuscaNaWeb {
         }
     }
 
-    fun bing(q: String): List<Pair<String, String>> {
+    suspend fun bing(q: String): List<Pair<String, String>> {
         val doc = Jsoup.parse(pedir("https://www.bing.com/search?q=${Rede.cod(q)}&setlang=pt-br&cc=BR"), "https://www.bing.com/")
         return doc.select("li.b_algo h2 a[href]").map { it.absUrl("href") to it.text() }
     }

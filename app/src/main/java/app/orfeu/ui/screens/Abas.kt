@@ -291,7 +291,8 @@ fun BuscaTela(inicial: String, r: Rotas) {
     var q by rememberSaveable { mutableStateOf(inicial) }
     var aba by rememberSaveable { mutableStateOf(0) }
     var feita by rememberSaveable { mutableStateOf("") }
-    var resultados by remember { mutableStateOf<List<Achado>?>(null) }
+    // A lista não sobrevive à ida para a página da música (a tela sai da composição): volta da última busca guardada.
+    var resultados by remember { mutableStateOf(Fontes.buscaGuardada(feita)) }
     var buscando by remember { mutableStateOf(false) }
     var erro by remember { mutableStateOf<String?>(null) }
     var colar by rememberSaveable { mutableStateOf(false) }

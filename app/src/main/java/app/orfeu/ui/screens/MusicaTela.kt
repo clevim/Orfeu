@@ -506,17 +506,23 @@ private fun Ouvir(consulta: String, tocarComCifra: () -> Unit) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val dono = LocalLifecycleOwner.current
-    var videos by remember(consulta) { mutableStateOf<List<Video>?>(null) }
-    var erro by remember(consulta) { mutableStateOf<String?>(null) }
-    var atual by remember(consulta) { mutableStateOf<Video?>(null) }
+    // Sem chave de propósito: o ouvinte do player (criado uma vez) lê e escreve estes mesmos estados.
+    // Com remember(consulta), ao mudar o nome da música o ouvinte ficava preso aos estados antigos
+    // e o "passar para a próxima gravação" deixava de funcionar. A troca de consulta zera tudo abaixo.
+    var videos by remember { mutableStateOf<List<Video>?>(null) }
+    var erro by remember { mutableStateOf<String?>(null) }
+    var atual by remember { mutableStateOf<Video?>(null) }
     var player by remember { mutableStateOf<YouTubePlayer?>(null) }
     var tocando by remember { mutableStateOf(false) }
-    val falhos = remember(consulta) { mutableStateListOf<String>() }
+    val falhos = remember { mutableStateListOf<String>() }
     val vista = remember { arrayOfNulls<YouTubePlayerView>(1) }
     var tentativa by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(consulta, tentativa) {
         erro = null
+        videos = null
+        atual = null
+        falhos.clear()
         val achados = try {
             YouTube.buscar(consulta)
         } catch (e: CancellationException) {

@@ -89,4 +89,35 @@ class FontesTest {
         assertEquals(listOf(TipoLinha.SECAO, TipoLinha.LETRA, TipoLinha.LETRA), l.map { it.tipo })
         assertEquals("Primeira Parte", l[0].texto)
     }
+
+    @Test
+    fun linkSemHttpsViraHttps() {
+        // O Android recusa "http://": antes o erro aparecia como "sem internet".
+        assertEquals("https://www.e-chords.com/chords/luiz-gonzaga/asa-branca", Fontes.enderecoParaBaixar("http://www.e-chords.com/chords/luiz-gonzaga/asa-branca"))
+        assertEquals("https://www.cifraclub.com.br/luiz-gonzaga/asa-branca/", Fontes.enderecoParaBaixar("http://m.cifraclub.com.br/luiz-gonzaga/asa-branca/?x=1"))
+        assertEquals("https://www.cifras.com.br/cifra/a/b", Fontes.enderecoParaBaixar("https://www.cifras.com.br/cifra/a/b"))
+    }
+
+    @Test
+    fun buscaGuardadaVoltaAoRetornarDaMusica() {
+        val a = Achado("Asa Branca", "Luiz Gonzaga", listOf(Versao("cifraclub", "https://www.cifraclub.com.br/luiz-gonzaga/asa-branca/", "Principal")))
+        Fontes.guardarBusca(" asa branca ", listOf(a))
+        assertEquals(listOf(a), Fontes.buscaGuardada("asa branca"))
+        assertEquals(null, Fontes.buscaGuardada(""))
+        // guarda só as últimas 6
+        for (i in 1..7) Fontes.guardarBusca("busca $i", listOf(a))
+        assertEquals(null, Fontes.buscaGuardada("asa branca"))
+        assertEquals(listOf(a), Fontes.buscaGuardada("busca 7"))
+    }
+
+    @Test
+    fun soOCifrasComBrNaoVaiAInternetNaBusca() {
+        assertEquals(listOf("cifraclub", "ultimate"), Fontes.lista.filter { it.usaRede }.map { it.id })
+    }
+
+    @Test
+    fun checagemAntiRoboEReconhecida() {
+        assertTrue(app.orfeu.data.NavegadorOculto.ehChecagem("<html><title>Just a moment...</title><script src=/cdn-cgi/challenge-platform/x></script></html>"))
+        assertEquals(false, app.orfeu.data.NavegadorOculto.ehChecagem("<html><title>Just a moment</title><pre>G D</pre></html>"))
+    }
 }
