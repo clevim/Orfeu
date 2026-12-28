@@ -325,6 +325,17 @@ object Cifra {
 
     private val RE_PARTE_NO_INICIO = Regex("^(\\s*)\\[([^\\]]{1,40})\\]")
 
+    /**
+     * Rótulo no começo de uma linha de acordes ("Intro:", "Solo:", "Final:"): devolve o tamanho do rótulo
+     * (com os dois-pontos), ou 0. A tela mostra o rótulo no estilo de título de parte e só os acordes na cor de acorde.
+     */
+    fun rotuloDaLinha(l: String): Int {
+        val m = RE_ROTULO_LINHA.find(l) ?: return 0
+        return if (Acordes.ehAcorde(m.groupValues[1])) 0 else m.range.last + 1
+    }
+
+    private val RE_ROTULO_LINHA = Regex("^\\s*(\\p{L}[\\p{L}\\d ºª'-]{0,24}):")
+
     /** "[Refrão]" ou "[Refrão]:" vira "Refrão". */
     fun nomeDaParte(l: String): String = l.trim().trim('[', ']', ':').trim()
 
@@ -382,11 +393,16 @@ object Cifra {
     /** Quebra o par acorde/letra nas mesmas colunas. Qualquer um dos dois pode vir vazio. */
     fun quebrar(acordes: String, letra: String, col: Int): List<LinhaCifra> {
         val out = mutableListOf<LinhaCifra>()
+        val temLetra = letra.isNotBlank()
+        // Acorde órfão: a linha de acordes passa do fim da letra. A letra é completada com espaços até o fim
+        // dos acordes, e o pedaço que sobra só com acordes ganha uma linha de letra vazia embaixo; assim ele
+        // não fica encostado na letra da linha seguinte, como se fosse dela.
         var a = acordes
-        var l = letra
+        var l = if (temLetra && acordes.length > letra.length) letra.padEnd(acordes.length) else letra
         fun emite(pa: String, pl: String) {
             if (pa.isNotBlank()) out += LinhaCifra(pa.trimEnd(), TipoLinha.ACORDES)
             if (pl.isNotBlank()) out += LinhaCifra(pl.trimEnd(), TipoLinha.LETRA)
+            else if (pa.isNotBlank() && temLetra) out += LinhaCifra("", TipoLinha.LETRA)
         }
         var voltas = 0
         while (maxOf(a.length, l.length) > col && voltas++ < 500) {
@@ -464,8 +480,16 @@ object Formas {
             DesenhosViolao.melhor(acorde)?.let { return it }
             pestana(a.raiz, a.tipo)?.let { return it }
         }
-        return calcular(a.raiz, a.intervalos, baixo, violao, afinacao)
-            ?: (if (padrao && baixo != null) DesenhosViolao.melhor(acorde) else null)
+        // Acorde com baixo (E/G#, D/F#): o banco primeiro (posições conferidas e da mais fácil para a mais
+        // difícil); o cálculo achava desenhos esquisitos para alguns deles.
+        // Fica o mais fácil dos dois (empate: o do banco).
+        val calculada = calcular(a.raiz, a.intervalos, baixo, violao, afinacao)
+        if (padrao && baixo != null) {
+            val doBanco = DesenhosViolao.melhor(acorde)
+            if (doBanco != null && (calculada == null ||
+                    DesenhosViolao.pontos(doBanco.casas, a.raiz) <= DesenhosViolao.pontos(calculada.casas, a.raiz))) return doBanco
+        }
+        return calculada
             ?: if (baixo != null) calcular(a.raiz, a.intervalos, null, violao, afinacao) else null
     }
 

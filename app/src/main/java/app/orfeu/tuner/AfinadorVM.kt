@@ -105,6 +105,15 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     @Volatile private var la = 440
     private var automatico = true
+
+    /**
+     * Acha a corda sozinho? Na viola, não: os pares repetem notas (Si no 5º e no 2º, Mi no 4º e no 1º) e o
+     * afinador confundia um par com o outro. Lá começa no modo manual, que passa sozinho para o próximo par.
+     */
+    val automaticoAgora: Boolean get() = automatico && !instrumento.emPares
+
+    /** Como estava antes do último "Recomeçar" (para o Desfazer). */
+    private var antesDeRecomecar: Leitura? = null
     private var voz = true
 
     private var gravando: Job? = null
@@ -206,7 +215,21 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         avanco?.cancel()
         esquecer()
         val l = _leitura.value
+        antesDeRecomecar = l
         _leitura.value = Leitura(instrumento = l.instrumento, afinacao = l.afinacao, festa = l.festa)
+    }
+
+    /** Desfaz o último "Recomeçar": as cordas que já estavam afinadas voltam (só no mesmo instrumento). */
+    fun desfazerRecomecar() {
+        val a = antesDeRecomecar ?: return
+        antesDeRecomecar = null
+        val l = _leitura.value
+        if (a.instrumento != l.instrumento || a.afinacao != l.afinacao) return
+        esquecer()
+        val tudo = a.afinadas.size >= afinacao.cordas.size
+        _leitura.value = l.copy(
+            afinadas = a.afinadas, corda = a.corda, estado = if (tudo) Estado.TUDO else Estado.OUVINDO, soando = false, cents = 0.0,
+        )
     }
 
     private fun esquecer() {
@@ -385,7 +408,8 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         if (historico.size < 3) return
         val mediana = historico.sorted()[historico.size / 2]
         val cordas = afinacao.cordas
-        val av = avaliar(mediana, cordas, la, atual.corda, automatico, atual.afinadas)
+        val auto = automaticoAgora
+        val av = avaliar(mediana, cordas, la, atual.corda, auto, atual.afinadas)
         if (av.corda != atual.corda) {
             // só troca de corda quando a mesma aparece 3 vezes seguidas
             if (av.corda == candidata) candidataVezes++ else { candidata = av.corda; candidataVezes = 1 }
@@ -429,7 +453,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         if (acabou) tudoDesde = agora
         val nova = atual.copy(estado = fim, cents = cents, corda = av.corda, afinadas = afinadas, festa = festa, soando = true)
         _leitura.value = nova
-        if (festa != atual.festa && !automatico && !acabou) agendarAvanco()
+        if (festa != atual.festa && !auto && !acabou) agendarAvanco()
         falarSobre(atual, nova, agora)
     }
 
@@ -444,8 +468,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
             val cordas = afinacao.cordas
             val prox = (1..cordas.size).map { (l.corda + it) % cordas.size }.firstOrNull { it !in l.afinadas } ?: return@launch
             trocarCorda(prox)
-            val cd = cordas[prox]
-            dizer("Agora, a ${ordinal(cd.numero)} corda, ${cd.nome}.", agora = SystemClock.elapsedRealtime(), naFila = true)
+            dizer(Falas.proxima(cordas[prox], instrumento.emPares), agora = SystemClock.elapsedRealtime(), naFila = true)
         }
     }
 
@@ -453,14 +476,15 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     private fun falarSobre(antes: Leitura, depois: Leitura, agora: Long) {
         if (!voz || !ttsPronto) return
-        val nome = afinacao.cordas[depois.corda].nome
+        val cd = afinacao.cordas[depois.corda]
+        val pares = instrumento.emPares
         when {
             depois.estado == Estado.TUDO && antes.estado != Estado.TUDO -> {
-                dizer("Tudo afinado. Bom som!", agora)
+                dizer(Falas.TUDO, agora)
                 ultimoFalado = Estado.TUDO
             }
             depois.festa != antes.festa -> {
-                dizer("Corda $nome afinada.", agora)
+                dizer(Falas.afinada(cd, pares), agora)
                 ultimoFalado = Estado.AFINADO
             }
             depois.estado == Estado.GRAVE || depois.estado == Estado.AGUDO -> {
@@ -468,7 +492,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
                 if (agora - estadoDesde < 1500) return
                 if (agora - falouEm < 3500) return
                 if (depois.estado == ultimoFalado && agora - falouEm < 9000) return
-                dizer(if (depois.estado == Estado.GRAVE) "Aperte um pouco a corda $nome." else "Afrouxe um pouco a corda $nome.", agora)
+                dizer(Falas.ajustar(depois.estado == Estado.GRAVE, cd, pares), agora)
                 ultimoFalado = depois.estado
             }
             else -> {}

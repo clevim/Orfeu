@@ -90,7 +90,20 @@ import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.CarregandoOrfeu
 import app.orfeu.ui.components.EntradaSuave
 import app.orfeu.ui.components.BotaoOuro
-import app.orfeu.ui.components.Titulo
+import app.orfeu.ui.components.TituloTela
+import app.orfeu.ui.components.TituloMusica
+import app.orfeu.ui.components.BotaoIcone
+import app.orfeu.ui.components.PASSO_CASCATA
+import app.orfeu.ui.components.animacoesLigadas
+import app.orfeu.ui.components.rotuloTom
+import app.orfeu.ui.components.textoVelocidade
+import app.orfeu.ui.components.zeroLimpo
+import app.orfeu.ui.theme.BORDA
+import app.orfeu.ui.theme.RAIO_CARTAO
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import app.orfeu.ui.components.Ajustador
 import app.orfeu.ui.components.BarraVoltarInicio
 import app.orfeu.ui.components.CifraSemCaixa
@@ -214,15 +227,18 @@ private class LeitorPdf(private val fd: ParcelFileDescriptor, private val render
     }
 }
 
+/** O que fazer depois de um erro: o mesmo botão "Abrir PDF" do Início, da busca e do Repertório. */
+private const val DE_NOVO = "Abra o PDF de novo pelo botão Abrir PDF."
+
 /** Abre o PDF (chamar fora da thread principal). Erros viram [ErroPdf] com uma mensagem clara. */
 private fun abrirPdf(ctx: Context, uri: String?): LeitorPdf {
-    if (uri.isNullOrBlank()) throw ErroPdf("Não achei o arquivo deste PDF. Escolha o arquivo de novo na tela inicial.")
+    if (uri.isNullOrBlank()) throw ErroPdf("Não achei o arquivo deste PDF. $DE_NOVO")
     val fd = try {
         ctx.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
     } catch (e: Exception) {
         // FileNotFoundException (apagado/movido) ou SecurityException (o celular tirou a permissão)
         null
-    } ?: throw ErroPdf("Não achei este PDF. Ele pode ter sido apagado ou movido. Escolha o arquivo de novo na tela inicial.")
+    } ?: throw ErroPdf("Não achei este PDF. Ele pode ter sido apagado ou movido. $DE_NOVO")
     val renderer = try {
         PdfRenderer(fd)
     } catch (e: SecurityException) {
@@ -230,7 +246,7 @@ private fun abrirPdf(ctx: Context, uri: String?): LeitorPdf {
         throw ErroPdf("Este PDF está protegido por senha. O Orfeu ainda não abre PDF com senha.")
     } catch (e: Exception) {
         runCatching { fd.close() }
-        throw ErroPdf("Não consegui ler este PDF. O arquivo pode estar danificado ou ainda estar só na nuvem.")
+        throw ErroPdf("Não consegui ler este PDF. O arquivo pode estar danificado ou ainda estar só na nuvem. $DE_NOVO")
     }
     if (renderer.pageCount <= 0) {
         runCatching { renderer.close() }
@@ -385,16 +401,16 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () ->
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().background(c.barra).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             BarraVoltarInicio(voltar, inicio)
-            Text(musica?.titulo ?: "PDF", fontFamily = Cinzel, fontWeight = FontWeight.Bold, fontSize = spAte(22f, 1.4f), lineHeight = spAte(27f, 1.4f), color = c.texto, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            leitor?.let { Text("Página ${paginaAtual + 1} de ${it.paginas}", fontSize = 18.sp, color = c.apoio) }
+            TituloMusica(musica?.titulo ?: "PDF")
+            leitor?.let { Text(zeroLimpo("Página ${paginaAtual + 1} de ${it.paginas}"), fontSize = 18.sp, color = c.apoio) }
         }
         val l = leitor
         if (l == null) {
             Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val e = erro
                 if (e != null) {
-                    Text(e, fontSize = 20.sp, color = c.texto)
-                    BotaoOuro("Voltar", Modifier.fillMaxWidth(), onClick = voltar)
+                    // Só o aviso: o "Voltar" já está em cima (antes havia dois).
+                    CaixaAviso(e)
                 } else {
                     CarregandoOrfeu("Abrindo o PDF…", compacto = true)
                 }
@@ -438,7 +454,7 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () ->
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BotaoCartao("Mais devagar", Modifier.weight(1f), 52.dp, 15, habilitado = vel > VEL_MIN) { mudarVelocidade(-1) }
-                Text("Velocidade $vel", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center)
+                Text("Velocidade\n${textoVelocidade(vel)}", fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center)
                 BotaoCartao("Mais rápido", Modifier.weight(1f), 52.dp, 15, habilitado = vel < VEL_MAX) { mudarVelocidade(+1) }
             }
         }
@@ -549,10 +565,10 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
         if (v.id !in falhos) falhos.add(v.id)
         val proximo = videos.firstOrNull { it.id !in falhos }
         if (proximo != null) {
-            aviso = "Esse vídeo não tocou dentro do Orfeu. Passei para outra versão."
+            aviso = "Esse vídeo não tocou dentro do Orfeu. Passei para outra gravação."
             tocar(proximo)
         } else {
-            erro = "Nenhuma dessas versões toca dentro do Orfeu. Toque em \"Abrir no app do YouTube\"."
+            erro = "Nenhuma dessas gravações toca dentro do Orfeu. Toque em \"Abrir no app do YouTube\"."
         }
     }
 
@@ -643,7 +659,9 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
     val bemol = Acordes.bemolPara(tomBase, transp)
     val tomAtual = if (cifra != null && cifra.tom.isNotEmpty()) Acordes.transpor(cifra.tom, transp, Acordes.bemolPara(cifra.tom, transp)) else ""
     val tamSp = Tamanhos.cifraSp[ajustes.fonte.coerceIn(0, Tamanhos.cifraSp.size - 1)]
-    val vel = (cifra?.velocidade?.takeIf { it in Tamanhos.VEL_MIN..Tamanhos.VEL_MAX } ?: ajustes.velocidade).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX)
+    var vel by remember(cifra?.id, ajustes.velocidade) {
+        mutableIntStateOf((cifra?.velocidade?.takeIf { it in Tamanhos.VEL_MIN..Tamanhos.VEL_MAX } ?: ajustes.velocidade).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX))
+    }
     val tam = spCifra(tamSp)
     val pxPorSegundo = with(densidade) { (tam * 1.3f).toPx() } * linhasPorMinuto(vel) / 60f
     RolarSozinho(rolar, rolagem, pxPorSegundo) { rolar = false }
@@ -658,18 +676,36 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
         if (salva != null) escopo.launch { Repertorio.salvar(salva.copy(transposicao = nova.transposicao)) }
     }
 
-    val botaoVideo: @Composable (Modifier) -> Unit = { mod ->
+    /** Muda a velocidade da rolagem e, se a música está no repertório, guarda só para ela. */
+    fun mudarVelocidade(d: Int) {
+        vel = (vel + d).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX)
+        val nova = vel
+        val m = cifra ?: return
+        val salva = Repertorio.lista.value.firstOrNull { it.id == m.id || (m.url.isNotEmpty() && it.url == m.url) } ?: return
+        escopo.launch { Repertorio.salvar(salva.copy(velocidade = nova)) }
+    }
+
+    fun tocarOuPausar() {
+        val p = player
+        if (p != null && atual != null) {
+            if (tocando) p.pause() else p.play()
+            tocando = !tocando
+        }
+    }
+
+    // "Tocar o vídeo" numa linha só; lado a lado (pouca largura) fica só "Tocar".
+    val botaoVideo: @Composable (Modifier, Boolean) -> Unit = { mod, curto ->
         val pronto = player != null && atual != null
         BotaoOuro(
-            if (tocando) "Pausar o vídeo" else "Tocar o vídeo", mod, 56.dp, 18, habilitado = pronto,
-            icone = if (tocando) Icones.Pausar else Icones.Tocar,
-        ) {
-            val p = player
-            if (p != null && atual != null) {
-                if (tocando) p.pause() else p.play()
-                tocando = !tocando
-            }
-        }
+            when {
+                curto && tocando -> "Pausar"
+                curto -> "Tocar"
+                tocando -> "Pausar o vídeo"
+                else -> "Tocar o vídeo"
+            },
+            mod, 52.dp, 18, habilitado = pronto, descricao = if (tocando) "Pausar o vídeo" else "Tocar o vídeo",
+            icone = if (tocando) Icones.Pausar else Icones.Tocar, maxLinhas = 1,
+        ) { tocarOuPausar() }
     }
     val botaoYouTube: @Composable () -> Unit = {
         BotaoCartao("Abrir no app do YouTube", Modifier.fillMaxWidth(), fonte = 17) {
@@ -680,19 +716,19 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
     val outrasVersoes: @Composable () -> Unit = {
         val outras = videos.filter { it.id != atual?.id && it.id !in falhos }
         if (outras.isNotEmpty()) {
-            Text("OUTRAS VERSÕES", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
+            Text("OUTRAS GRAVAÇÕES", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
             outras.forEachIndexed { i, v ->
                 key(v.id) {
-                    EntradaSuave(atraso = i * 60) {
+                    EntradaSuave(atraso = i * PASSO_CASCATA) {
                         Column(
-                            Modifier.fillMaxWidth().toqueVivo().background(c.cartao, RoundedCornerShape(16.dp)).border(2.dp, c.linha, RoundedCornerShape(16.dp))
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable(role = Role.Button, onClickLabel = "Tocar esta versão") { aviso = null; tocar(v) }
+                            Modifier.fillMaxWidth().toqueVivo().background(c.cartao, RoundedCornerShape(RAIO_CARTAO)).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO))
+                                .clip(RoundedCornerShape(RAIO_CARTAO))
+                                .clickable(role = Role.Button, onClickLabel = "Tocar esta gravação") { aviso = null; tocar(v) }
                                 .heightIn(min = ALVO_MIN).padding(14.dp),
                         ) {
-                            Text(v.titulo, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, color = c.texto)
+                            Text(zeroLimpo(v.titulo), fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, color = c.texto)
                             val sub = juntarInfo(listOf(v.canal, if (v.aoVivo) "ao vivo" else v.duracao))
-                            if (sub.isNotEmpty()) Text(sub, fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
+                            if (sub.isNotEmpty()) Text(zeroLimpo(sub), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
                         }
                     }
                 }
@@ -700,16 +736,25 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
         }
     }
 
+    val anima = animacoesLigadas()
+    var recolhido by remember { mutableStateOf(false) }
+    val alturaVideo by animateDpAsState(if (recolhido) 64.dp else 180.dp, tween(if (anima) 220 else 0), label = "alturaVideo")
+    val grande = letraGrande()
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BarraVoltarInicio(voltar, inicio, textoVoltar = if (musica != null) "Voltar à cifra" else "Voltar")
             if (!comCifra) {
-                Titulo("Tocar junto")
-                CampoBusca(q, { q = it }, { buscar() }, falar)
+                TituloTela("Ouvir no YouTube")
+                CampoBusca(q, { q = it }, { buscar() }, falar, ajuda = "Nome da música no YouTube")
             }
         }
         // O vídeo fica parado em cima; só o que está embaixo dele rola (a cifra não leva o vídeo embora).
-        Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF05091A), RoundedCornerShape(16.dp)).border(1.dp, c.ouro.copy(alpha = 0.4f), RoundedCornerShape(16.dp))) {
+        // Com a cifra ele é menor (180 dp) e pode recolher numa faixa de 64 dp enquanto a cifra rola.
+        val tamanho = if (comCifra) Modifier.height(alturaVideo) else Modifier.aspectRatio(16f / 9f)
+        Box(
+            Modifier.padding(horizontal = 16.dp).fillMaxWidth().then(tamanho).clip(RoundedCornerShape(RAIO_CARTAO))
+                .background(Color(0xFF05091A)).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO)),
+        ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 // A vista criada por código já se inicia sozinha (com os controles do YouTube);
@@ -727,8 +772,22 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                     v.release()
                 },
             )
-            if (atual == null) {
-                AvisoPlayer(
+            when {
+                comCifra && recolhido -> Row(
+                    Modifier.fillMaxSize().background(c.barra).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BotaoIcone(
+                        if (tocando) Icones.Pausar else Icones.Tocar, if (tocando) "Pausar o vídeo" else "Tocar o vídeo",
+                        ativo = true, onClick = { tocarOuPausar() },
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        zeroLimpo(atual?.titulo ?: "Vídeo"), fontSize = spAte(16f, 1.3f), lineHeight = spAte(20f, 1.3f), fontWeight = FontWeight.Bold,
+                        color = c.texto, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                }
+                atual == null -> AvisoPlayer(
                     when {
                         buscando -> "Procurando vídeos…"
                         erro != null -> "Nenhum vídeo para mostrar"
@@ -736,25 +795,25 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                     },
                     Modifier.fillMaxSize(),
                 )
+                // Dentro do quadro até o vídeo começar (antes era um quadro preto e o aviso ficava lá embaixo).
+                !comecou -> Box(Modifier.fillMaxSize().background(Color(0xFF05091A)), contentAlignment = Alignment.Center) {
+                    CarregandoOrfeu("Preparando o vídeo…", compacto = true, corTexto = Color(0xFFDCE2F2))
+                }
             }
         }
         if (comCifra && cifra != null) {
-            // Controles logo abaixo do vídeo: tocar o vídeo, rolar a cifra e o tom.
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val rolarBotao: @Composable (Modifier) -> Unit = { mod ->
-                    BotaoCartao(
-                        if (rolar) "Parar a cifra" else "Rolar a cifra", mod, 56.dp, 18,
-                        descricao = if (rolar) "Parar a rolagem da cifra" else "Rolar a cifra sozinha", icone = if (rolar) Icones.Pausar else Icones.Cifra,
-                    ) { rolar = !rolar }
+            // Nome e tom fixos entre o vídeo e a cifra, com o botão de recolher o vídeo.
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    TituloMusica(cifra.titulo, maxLinhas = 1)
+                    val tomTexto = rotuloTom(tomAtual)
+                    if (tomTexto.isNotEmpty()) Text(zeroLimpo(tomTexto), fontSize = spAte(16f, 1.3f), lineHeight = spAte(20f, 1.3f), color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                ParDeBotoes(botaoVideo, rolarBotao)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    Ajustador(
-                        "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
-                        descricao = if (tomAtual.isNotEmpty()) "Tom $tomAtual" else "Tom",
-                        menos = "Baixar meio tom", mais = "Subir meio tom", aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
-                    )
-                }
+                BotaoIcone(
+                    if (recolhido) Icones.Expandir else Icones.Recolher,
+                    if (recolhido) "Mostrar o vídeo inteiro" else "Diminuir o vídeo para ver mais cifra",
+                    contorno = true,
+                ) { recolhido = !recolhido }
             }
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rolagem)
@@ -765,34 +824,64 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
             ) {
                 aviso?.let { Text(it, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio) }
                 erro?.let { CaixaAviso(it) }
-                Text(
-                    juntarInfo(listOfNotNull(cifra.titulo, tomAtual.ifEmpty { null }?.let { "Tom $it" })).uppercase(),
-                    fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = c.ouro,
-                )
                 CifraSemCaixa(cifra.texto, transp, bemol, tamSp)
                 Spacer(Modifier.heightIn(min = 16.dp))
                 atual?.let { v ->
-                    Text("Vídeo: ${v.titulo}", fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
+                    Text(zeroLimpo("Vídeo: ${v.titulo}"), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
                 }
                 botaoYouTube()
                 outrasVersoes()
                 Text("PROCURAR OUTRO VÍDEO", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.ouro)
-                CampoBusca(q, { q = it }, { buscar() }, falar)
+                CampoBusca(q, { q = it }, { buscar() }, falar, ajuda = "Nome da música no YouTube")
                 Spacer(Modifier.heightIn(min = 24.dp))
+            }
+            // Barra de baixo igual à da cifra, no alcance do polegar: Tom e o vídeo; Rolar e a Velocidade.
+            Column(
+                Modifier.fillMaxWidth().background(c.barra).padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Ajustador(
+                        "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
+                        descricao = if (tomAtual.isNotEmpty()) rotuloTom(tomAtual) else "Tom",
+                        menos = "Baixar meio tom", mais = "Subir meio tom", aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
+                    )
+                    if (grande) {
+                        val pronto = player != null && atual != null
+                        BotaoOuro(
+                            if (tocando) "Pausar" else "Tocar", Modifier.weight(1f), 52.dp, 18, habilitado = pronto,
+                            descricao = if (tocando) "Pausar o vídeo" else "Tocar o vídeo", maxLinhas = 1,
+                        ) { tocarOuPausar() }
+                    } else {
+                        botaoVideo(Modifier.weight(1f), true)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BotaoCartao(
+                        if (rolar) "Parar" else "Rolar", Modifier.weight(1f), 52.dp, 18,
+                        descricao = if (rolar) "Parar a rolagem da cifra" else "Rolar a cifra sozinha",
+                        icone = if (grande) null else if (rolar) Icones.Pausar else Icones.Cifra, maxLinhas = 1,
+                    ) { rolar = !rolar }
+                    Ajustador(
+                        "Velocidade", textoVelocidade(vel), descricao = "Velocidade ${textoVelocidade(vel)}", menos = "Mais devagar", mais = "Mais rápido",
+                        podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
+                        aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+                    )
+                }
             }
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 atual?.let { v ->
-                    Text(v.titulo, fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = c.texto)
+                    Text(zeroLimpo(v.titulo), fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = c.texto)
                     val sub = listOf(v.canal, v.duracao).filter { it.isNotEmpty() }.joinToString(" · ")
-                    if (sub.isNotEmpty()) Text(sub, fontSize = 16.sp, color = c.apoio)
+                    if (sub.isNotEmpty()) Text(zeroLimpo(sub), fontSize = 16.sp, color = c.apoio)
                 }
                 // Sem vídeo escolhido os dois botões não fazem nada: ficam apagados (antes pareciam ligados).
                 val pronto = player != null && atual != null
                 ParDeBotoes(
-                    botaoVideo,
+                    { botaoVideo(it, !grande) },
                     {
-                        BotaoCartao("Do começo", it, 56.dp, 17, habilitado = pronto, icone = Icones.Recomecar) {
+                        BotaoCartao("Do começo", it, 52.dp, 17, habilitado = pronto, icone = Icones.Recomecar, maxLinhas = 1) {
                             val p = player
                             if (p != null && atual != null) {
                                 p.seekTo(0f)
@@ -802,10 +891,7 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                         }
                     },
                 )
-                when {
-                    buscando -> CarregandoOrfeu("Procurando vídeos…", compacto = true)
-                    atual != null && player == null -> CarregandoOrfeu("Preparando o vídeo…", compacto = true)
-                }
+                if (buscando) CarregandoOrfeu("Procurando vídeos…", compacto = true)
                 aviso?.let { Text(it, fontSize = 18.sp, lineHeight = 24.sp, color = c.apoio) }
                 erro?.let { CaixaAviso(it) }
                 botaoYouTube()

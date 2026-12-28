@@ -10,9 +10,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.navigation.NavBackStackEntry
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,12 +25,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,12 +36,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -57,10 +53,12 @@ import app.orfeu.data.NavegadorOculto
 import app.orfeu.data.Rede
 import app.orfeu.data.Repertorio
 import app.orfeu.data.Tamanhos
-import app.orfeu.ui.components.Icones
+import app.orfeu.ui.components.animacoesLigadas
 import app.orfeu.ui.components.SimboloOrfeu
 import app.orfeu.ui.screens.AfinadorTela
+import app.orfeu.ui.screens.ABAS_APP
 import app.orfeu.ui.screens.AjustesTela
+import app.orfeu.ui.screens.BarraAbas
 import app.orfeu.ui.screens.BuscaTela
 import app.orfeu.ui.screens.CifraTela
 import app.orfeu.ui.screens.InicioTela
@@ -150,54 +148,63 @@ private fun pdfDoIntent(i: Intent?): Uri? {
     return uri?.takeIf { it.scheme == "content" || it.scheme == "file" }
 }
 
-private data class Aba(val rota: String, val nome: String, val icone: ImageVector)
+private val ROTAS_ABAS = ABAS_APP.map { it.rota }.toSet()
 
-private val ABAS = listOf(
-    Aba("inicio", "Início", Icones.Casa),
-    Aba("cifras", "Cifras", Icones.Lupa),
-    Aba("afinar", "Afinar", Icones.Afinar),
-    // A estrela é o mesmo símbolo do "Salvar" das músicas.
-    Aba("repertorio", "Repertório", Icones.Estrela),
-)
-private val ROTAS_ABAS = ABAS.map { it.rota }.toSet()
+/** Telas cheias (abrem por cima das abas, deslizando de leve da direita). */
+private val TELAS_CHEIAS = setOf("musica", "cifra", "youtube", "pdf", "ajustes")
+
+private fun cheia(e: NavBackStackEntry): Boolean = e.destination.route?.substringBefore('?') in TELAS_CHEIAS
 
 private fun enc(s: String) = Uri.encode(s)
 
 /**
- * Segura a navegação por um instante depois de cada troca de tela: um toque duplo
- * (comum com a mão tremendo) não abre a mesma tela duas vezes nem volta duas telas.
+ * Segura a navegação por um instante: um toque duplo (comum com a mão tremendo) não abre a mesma tela
+ * duas vezes nem volta duas telas. Abrir e voltar contam separado: um "Voltar" logo seguido de "abrir outra"
+ * não é engolido (antes os dois dividiam o mesmo relógio). Abrir só bloqueia a MESMA tela repetida.
  * Por tempo, e não pelo estado da tela, porque o resultado do seletor de PDF chega
  * antes de a tela voltar a ficar ativa.
  */
-private class Trava {
-    private var ultima = 0L
+internal class Trava(private val relogio: () -> Long = { SystemClock.uptimeMillis() }) {
+    private var ultimaAbertura = Long.MIN_VALUE / 2
+    private var ultimaRota = ""
+    private var ultimaVolta = Long.MIN_VALUE / 2
 
-    /** [janela]: quanto tempo depois da última troca de tela um toque ainda é ignorado. */
-    fun pode(janela: Long): Boolean {
-        val agora = SystemClock.uptimeMillis()
-        if (agora - ultima < janela) return false
-        ultima = agora
+    /** Pode abrir [rota]? Não, se a mesma rota foi aberta há menos de [JANELA] ms. */
+    fun podeAbrir(rota: String): Boolean {
+        val agora = relogio()
+        if (rota == ultimaRota && agora - ultimaAbertura < JANELA) return false
+        ultimaRota = rota
+        ultimaAbertura = agora
         return true
+    }
+
+    /** Pode voltar? Não, se já voltou há menos de [JANELA] ms (toque duplo no Voltar). */
+    fun podeVoltar(): Boolean {
+        val agora = relogio()
+        if (agora - ultimaVolta < JANELA) return false
+        ultimaVolta = agora
+        // Depois de voltar, abrir de novo a mesma tela é um pedido novo.
+        ultimaRota = ""
+        return true
+    }
+
+    companion object {
+        const val JANELA = 400L
     }
 }
 
-/** Abrir uma tela: 600 ms protegem do toque duplo (a mesma tela abriria duas vezes). */
 private fun NavHostController.abrir(trava: Trava, rota: String) {
-    if (trava.pode(600)) navigate(rota) { launchSingleTop = true }
+    if (trava.podeAbrir(rota)) navigate(rota) { launchSingleTop = true }
 }
 
-/**
- * Volta uma tela, sem nunca tirar a tela de Início (o que deixaria o app em branco).
- * A janela do voltar é curta (350 ms): com 600 ms, um "Voltar" tocado logo depois de abrir
- * uma tela (ou duas voltas seguidas, uma de cada vez) era engolido sem nenhum sinal.
- */
+/** Volta uma tela, sem nunca tirar a tela de Início (o que deixaria o app em branco). */
 private fun NavHostController.voltarUma(trava: Trava) {
-    if (previousBackStackEntry != null && trava.pode(350)) popBackStack()
+    if (previousBackStackEntry != null && trava.podeVoltar()) popBackStack()
 }
 
 /** Volta direto para a tela de Início, de qualquer tela cheia. */
 private fun NavHostController.irInicio(trava: Trava) {
-    if (previousBackStackEntry != null && trava.pode(350)) popBackStack(graph.findStartDestination().id, inclusive = false)
+    if (previousBackStackEntry != null && trava.podeVoltar()) popBackStack(graph.findStartDestination().id, inclusive = false)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -238,29 +245,12 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
         pdfAberto()
         nav.navigate("pdf?id=${enc(m.id)}&url=${enc(m.url)}&titulo=${enc(m.titulo)}") { launchSingleTop = true }
     }
-    // O rótulo das abas cresce com as letras, mas até um limite para "Repertório" caber.
-    val escala = LocalDensity.current.fontScale
-    // O rótulo cresce com a letra do celular só até caber "Repertório" (com 14 sp ele era cortado em 320 dp a 200%).
-    val tamRotulo = if (escala <= 1f) 15.sp else (13f / escala).sp
     Scaffold(
         containerColor = c.fundo,
         contentColor = c.texto,
         bottomBar = {
             if (rotaAtual in ROTAS_ABAS) {
-                NavigationBar(containerColor = c.barra, contentColor = c.texto, tonalElevation = 0.dp) {
-                    ABAS.forEach { a ->
-                        NavigationBarItem(
-                            selected = rotaAtual == a.rota,
-                            onClick = { if (rotaAtual != a.rota) irAba(nav, a.rota) },
-                            icon = { Icon(a.icone, contentDescription = null) },
-                            label = { Text(a.nome, fontSize = tamRotulo, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = c.ouro, selectedTextColor = c.ouro, indicatorColor = c.ouro.copy(alpha = 0.18f),
-                                unselectedIconColor = c.apoio, unselectedTextColor = c.apoio,
-                            ),
-                        )
-                    }
-                }
+                BarraAbas(ABAS_APP.indexOfFirst { it.rota == rotaAtual }) { i -> irAba(nav, ABAS_APP[i].rota) }
             }
         },
     ) { pad ->
@@ -269,10 +259,29 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
                 // Com o teclado aberto, a tela encolhe acima dele (o app desenha atrás das barras do sistema).
                 .imePadding(),
         ) {
+            // Telas cheias entram deslizando 1/8 da largura com fade (250 ms) e o Voltar faz o inverso;
+            // trocar de aba é só um fade de 150 ms. Com "Remover animações", troca direto.
+            val anima = animacoesLigadas()
+            val t = if (anima) 250 else 0
+            val tAba = if (anima) 150 else 0
             NavHost(
                 nav, startDestination = "inicio",
-                enterTransition = { fadeIn(tween(220)) },
-                exitTransition = { fadeOut(tween(160)) },
+                enterTransition = {
+                    if (!anima) EnterTransition.None
+                    else if (cheia(targetState)) slideInHorizontally(tween(t)) { it / 8 } + fadeIn(tween(t)) else fadeIn(tween(tAba))
+                },
+                exitTransition = {
+                    if (!anima) ExitTransition.None
+                    else if (cheia(targetState)) slideOutHorizontally(tween(t)) { -it / 8 } + fadeOut(tween(t)) else fadeOut(tween(tAba))
+                },
+                popEnterTransition = {
+                    if (!anima) EnterTransition.None
+                    else if (cheia(initialState)) slideInHorizontally(tween(t)) { -it / 8 } + fadeIn(tween(t)) else fadeIn(tween(tAba))
+                },
+                popExitTransition = {
+                    if (!anima) ExitTransition.None
+                    else if (cheia(initialState)) slideOutHorizontally(tween(t)) { it / 8 } + fadeOut(tween(t)) else fadeOut(tween(tAba))
+                },
             ) {
                 composable("inicio") { InicioTela(rotas) }
                 composable("cifras?q={q}", arguments = listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" })) {

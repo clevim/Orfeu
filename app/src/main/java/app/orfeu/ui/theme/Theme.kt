@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.orfeu.R
 
@@ -44,7 +45,7 @@ data class Cores(
 )
 
 val Escuro = Cores(
-    fundo = Color(0xFF0F172E), barra = Color(0xFF16203F), cartao = Color(0xFF1E2A52), linha = Color(0xFF2E3B6E),
+    fundo = Color(0xFF0F172E), barra = Color(0xFF16203F), cartao = Color(0xFF1E2A52), linha = Color(0xFF5E70AC),
     ouro = Color(0xFFC5A04F), ouroClaro = Color(0xFFE6CB86), texto = Color(0xFFF6F1E4), apoio = Color(0xFFB8C0DA),
     sobreOuro = Color(0xFF0F172E), acorde = Color(0xFFE6CB86),
     grave = Color(0xFF8DB8FF), agudo = Color(0xFFFFA45C), afinado = Color(0xFF7EE0A1), ouvindo = Color(0xFFAEB8DE),
@@ -53,10 +54,10 @@ val Escuro = Cores(
 )
 
 val Claro = Cores(
-    fundo = Color(0xFFF6F2E9), barra = Color(0xFFFFFFFF), cartao = Color(0xFFFFFFFF), linha = Color(0xFFDDD2BA),
+    fundo = Color(0xFFF6F2E9), barra = Color(0xFFFFFFFF), cartao = Color(0xFFFFFFFF), linha = Color(0xFF9C8A63),
     ouro = Color(0xFF8A6A1F), ouroClaro = Color(0xFF8A6A1F), texto = Color(0xFF0F172E), apoio = Color(0xFF4A5275),
-    sobreOuro = Color(0xFFFFFFFF), acorde = Color(0xFF8A5A12),
-    grave = Color(0xFF1F5FBF), agudo = Color(0xFFB35400), afinado = Color(0xFF1E7A3C), ouvindo = Color(0xFF5B6488),
+    sobreOuro = Color(0xFFFFFFFF), acorde = Color(0xFF7A4A0A),
+    grave = Color(0xFF1F5FBF), agudo = Color(0xFFA64E00), afinado = Color(0xFF1E7A3C), ouvindo = Color(0xFF5B6488),
     corda = Color(0xFF8C8470), folhaApagada = Color(0xFFE3D9C2), tarraxaOk = Color(0xFFF3E7C6),
     madeira1 = Color(0xFF6B4A2E), madeira2 = Color(0xFF4A3220), braco = Color(0xFF5A3D25), claro = true,
 )
@@ -83,6 +84,18 @@ private val ClaroContraste = Claro.copy(
 )
 
 val LocalCores = staticCompositionLocalOf { Escuro }
+
+/** Raio dos botões e campos (todos iguais). Pílula só em filtros e chips. */
+val RAIO_BOTAO = 14.dp
+
+/** Raio dos cartões, painéis e avisos. */
+val RAIO_CARTAO = 20.dp
+
+/** Espessura única das bordas (cartões, botões, campos). Seleção usa [BORDA_SELECAO]. */
+val BORDA = 1.5.dp
+
+/** Borda do item escolhido (chip, aba, versão): ouro sólido. */
+val BORDA_SELECAO = 2.dp
 
 /**
  * Cores para uma "ilha escura" dentro do tema claro (ex.: a mão do instrumento no afinador):

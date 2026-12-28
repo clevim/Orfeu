@@ -125,3 +125,35 @@ fun ordinal(numero: String): String {
     val n = numero.takeWhile { it.isDigit() }.toIntOrNull() ?: return numero
     return ORDINAIS.getOrNull(n - 1) ?: numero
 }
+
+private val ORDINAIS_M = listOf("primeiro", "segundo", "terceiro", "quarto", "quinto", "sexto")
+
+/** "3ª" vira "terceiro" (os pares da viola: "o terceiro par"). */
+fun ordinalMasculino(numero: String): String {
+    val n = numero.takeWhile { it.isDigit() }.toIntOrNull() ?: return numero
+    return ORDINAIS_M.getOrNull(n - 1) ?: numero
+}
+
+/** Nome da nota como se fala: "Sol#" vira "Sol sustenido", "Sib" vira "Si bemol" (a voz e o leitor de tela). */
+fun notaFalada(nome: String): String = nome.replace("#", " sustenido").replace(Regex("(?<=[a-zà-ú])b$"), " bemol")
+
+/** Nome da nota para ler na tela: "Sol#" vira "Sol♯" (o "#" parecia jogo da velha). */
+fun notaVisivel(nome: String): String = nome.replace('#', '♯')
+
+/** Como a voz chama a corda: "a corda Mi" ou, na viola, "o terceiro par, Sol sustenido". */
+fun cordaFalada(cd: Corda, emPares: Boolean): String =
+    if (emPares) "o ${ordinalMasculino(cd.numero)} par, ${notaFalada(cd.nome)}" else "a corda ${notaFalada(cd.nome)}"
+
+/** Frases da voz do afinador (sem "#": o motor de voz lia "cerquilha"). */
+object Falas {
+    fun ajustar(grave: Boolean, cd: Corda, emPares: Boolean): String =
+        "${if (grave) "Aperte" else "Solte"} um pouco ${cordaFalada(cd, emPares)}."
+
+    fun afinada(cd: Corda, emPares: Boolean): String =
+        if (emPares) "${cordaFalada(cd, true).replaceFirstChar { it.uppercase() }}, afinado." else "Corda ${notaFalada(cd.nome)} afinada."
+
+    fun proxima(cd: Corda, emPares: Boolean): String =
+        if (emPares) "Agora, ${cordaFalada(cd, true)}." else "Agora, a ${ordinal(cd.numero)} corda, ${notaFalada(cd.nome)}."
+
+    const val TUDO = "Tudo afinado. Bom som!"
+}

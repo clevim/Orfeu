@@ -25,12 +25,14 @@ data class Musica(
     val transposicao: Int = 0,
     /** velocidade da rolagem guardada para esta música (0 = usar a dos Ajustes) */
     val velocidade: Int = 0,
+    /** casa do capotraste escolhida para esta música (0 = sem capotraste) */
+    val capotraste: Int = 0,
     val abertoEm: Long = System.currentTimeMillis(),
 ) {
     fun json(): JSONObject = JSONObject()
         .put("id", id).put("titulo", titulo).put("artista", artista).put("fonte", fonte)
         .put("url", url).put("tom", tom).put("texto", texto).put("transposicao", transposicao).put("velocidade", velocidade)
-        .put("abertoEm", abertoEm)
+        .put("capotraste", capotraste).put("abertoEm", abertoEm)
 
     companion object {
         fun de(o: JSONObject) = Musica(
@@ -38,7 +40,7 @@ data class Musica(
             titulo = o.optString("titulo").ifEmpty { "Sem nome" }, artista = o.optString("artista"),
             fonte = o.optString("fonte").ifEmpty { "texto" }, url = o.optString("url"), tom = o.optString("tom"),
             texto = o.optString("texto"), transposicao = o.optInt("transposicao"), velocidade = o.optInt("velocidade"),
-            abertoEm = o.optLong("abertoEm"),
+            capotraste = o.optInt("capotraste").coerceIn(0, 11), abertoEm = o.optLong("abertoEm"),
         )
     }
 }

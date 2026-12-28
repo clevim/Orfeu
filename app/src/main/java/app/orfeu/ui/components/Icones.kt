@@ -133,4 +133,24 @@ object Icones {
         circulo(10f, 17f, 2f),
         "M12 17v-6l3 1",
     )
+
+    /** Lucide "monitor-play": "Vídeo com a cifra" (o mesmo ícone na página da música e na cifra). */
+    val Video = traco(
+        "video",
+        "M10 7.75a.75.75 0 0 1 1.142-.638l3.664 2.249a.75.75 0 0 1 0 1.278l-3.664 2.25a.75.75 0 0 1-1.142-.64z",
+        "M12 17v4", "M8 21h8",
+        "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+    )
+
+    /** Lucide "sliders-horizontal": "Opções" da cifra (diferente da engrenagem dos Ajustes do app). */
+    val Controles = traco(
+        "controles",
+        "M21 4h-7", "M10 4H3", "M21 12h-9", "M8 12H3", "M21 20h-5", "M12 20H3", "M14 2v4", "M8 10v4", "M16 18v4",
+    )
+
+    /** Lucide "chevrons-down-up": recolher o vídeo numa faixa. */
+    val Recolher = traco("recolher", "M7 20l5-5 5 5", "M7 4l5 5 5-5")
+
+    /** Lucide "chevrons-up-down": mostrar o vídeo inteiro de novo. */
+    val Expandir = traco("expandir", "M7 15l5 5 5-5", "M7 9l5-5 5 5")
 }

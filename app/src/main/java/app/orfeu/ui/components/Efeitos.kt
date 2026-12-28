@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -142,8 +143,8 @@ fun SimboloOrfeu(altura: Dp, modifier: Modifier = Modifier, descricao: String? =
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Faz o conteúdo aparecer uma vez com fade, subindo 12 dp e crescendo de leve.
- * Em listas, use em cascata: `EntradaSuave(atraso = indice * 60) { ... }` (o atraso para em 480 ms).
+ * Faz o conteúdo aparecer uma vez: fade de 220 ms subindo 8 dp (sem crescer).
+ * Em listas, use em cascata: `EntradaSuave(atraso = indice * PASSO_CASCATA) { ... }` (o atraso para em 150 ms).
  * Numa LazyColumn, o item não anima de novo ao voltar à tela (o estado é guardado).
  */
 @Composable
@@ -156,8 +157,8 @@ fun EntradaSuave(atraso: Int = 0, modifier: Modifier = Modifier, conteudo: @Comp
             p.snapTo(1f)
             return@LaunchedEffect
         }
-        delay(atraso.coerceIn(0, 480).toLong())
-        p.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+        delay(atraso.coerceIn(0, ATRASO_MAX_CASCATA).toLong())
+        p.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
         vista = true
     }
     Box(
@@ -165,20 +166,23 @@ fun EntradaSuave(atraso: Int = 0, modifier: Modifier = Modifier, conteudo: @Comp
             val v = p.value
             if (v < 1f) {
                 alpha = v
-                translationY = (1 - v) * 12.dp.toPx()
-                val s = 0.97f + 0.03f * v
-                scaleX = s
-                scaleY = s
+                translationY = (1 - v) * 8.dp.toPx()
             }
         },
     ) { conteudo() }
 }
 
+/** Atraso entre um item e o próximo numa lista que entra em cascata (ms). */
+const val PASSO_CASCATA = 30
+
+/** Teto do atraso da cascata: o 6º item em diante entra junto (ms). */
+const val ATRASO_MAX_CASCATA = 150
+
 /**
- * Ao pressionar, o elemento afunda um pouco (escala 0,97) e inclina ~3° em 3D, voltando com mola.
+ * Ao pressionar, o elemento afunda de leve (escala 0,98) e volta com uma mola firme, sem balançar.
  * Passe [fonte] quando o elemento já tem um InteractionSource (Button, clickable); sem ele,
  * o toque é só observado (não interfere no clique nem na rolagem: se o dedo arrasta, desfaz).
- * Coloque antes do clip/background no Modifier, para inclinar o cartão inteiro.
+ * Coloque antes do clip/background no Modifier, para afundar o cartão inteiro.
  */
 fun Modifier.toqueVivo(fonte: InteractionSource? = null): Modifier = composed {
     if (!animacoesLigadas()) return@composed Modifier
@@ -187,7 +191,7 @@ fun Modifier.toqueVivo(fonte: InteractionSource? = null): Modifier = composed {
     val ativo = doBotao?.value ?: apertado
     val v by animateFloatAsState(
         if (ativo) 1f else 0f,
-        if (ativo) tween(90) else spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+        if (ativo) tween(90) else spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium),
         label = "toque",
     )
     val observar = if (fonte == null) {
@@ -212,95 +216,10 @@ fun Modifier.toqueVivo(fonte: InteractionSource? = null): Modifier = composed {
     } else Modifier
     observar.graphicsLayer {
         if (v != 0f) {
-            val s = 1f - 0.03f * v
+            val s = 1f - 0.02f * v
             scaleX = s
             scaleY = s
-            rotationX = 3f * v
-            cameraDistance = 16f * density
         }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Notas flutuando ao fundo
-// ---------------------------------------------------------------------------------------------
-
-private class Notinha(val x: Float, val fase: Float, val voltas: Int, val tam: Float, val balanco: Float, val dupla: Boolean)
-
-private val NOTINHAS = listOf(
-    Notinha(0.12f, 0.10f, 1, 12f, 0.015f, false),
-    Notinha(0.46f, 0.60f, 1, 11f, 0.012f, true),
-    Notinha(0.84f, 0.35f, 1, 12f, 0.014f, false),
-)
-
-/**
- * Três notinhas douradas subindo bem devagar ao fundo, quase imperceptíveis (só um respiro, não um enfeite).
- * Coloque atrás do conteúdo, com o tamanho da área: `Box { NotasFlutuando(Modifier.matchParentSize()); ... }`.
- * Com "Remover animações", ficam paradas.
- */
-@Composable
-fun NotasFlutuando(modifier: Modifier = Modifier) {
-    val c = LocalCores.current
-    val anima = animacoesLigadas()
-    var tempo: State<Float>? = null
-    if (anima) {
-        val inf = rememberInfiniteTransition(label = "notas")
-        tempo = inf.animateFloat(0f, 1f, infiniteRepeatable(tween(48000, easing = LinearEasing)), label = "t")
-    }
-    val cor = c.ouro
-    val forca = if (c.claro) 0.08f else 0.07f
-    val caminho = remember { Path() }
-    Canvas(modifier.clearAndSetSemantics { }) {
-        val t = tempo?.value ?: 0f
-        for (nt in NOTINHAS) {
-            val y01 = (nt.fase + t * nt.voltas) % 1f
-            // some nas pontas: aparece embaixo e apaga em cima
-            val alfa = forca * suaveEntre(y01)
-            if (alfa <= 0.003f) continue
-            val x = (nt.x + sin(2 * PI.toFloat() * (t * nt.voltas * 2 + nt.fase)) * nt.balanco) * size.width
-            val y = size.height * (1.05f - 1.1f * y01)
-            notinha(caminho, Offset(x, y), nt.tam.dp.toPx(), nt.dupla, cor.copy(alpha = alfa))
-        }
-    }
-}
-
-private fun suaveEntre(y: Float): Float = when {
-    y < 0.15f -> y / 0.15f
-    y > 0.75f -> ((1f - y) / 0.25f).coerceAtLeast(0f)
-    else -> 1f
-}
-
-/** Colcheia (♪) ou duas colcheias ligadas (♫), desenhadas. [h] = altura da haste. */
-private fun DrawScope.notinha(path: Path, base: Offset, h: Float, dupla: Boolean, cor: Color) {
-    val r = h * 0.28f
-    fun cabeca(cx: Float, cy: Float) {
-        rotate(-22f, Offset(cx, cy)) {
-            drawOval(cor, Offset(cx - r * 1.25f, cy - r * 0.9f), Size(r * 2.5f, r * 1.8f))
-        }
-    }
-    val w = (h * 0.09f).coerceAtLeast(1f)
-    val xh = base.x + r * 1.05f
-    cabeca(base.x, base.y)
-    drawLine(cor, Offset(xh, base.y - r * 0.3f), Offset(xh, base.y - h), strokeWidth = w)
-    if (dupla) {
-        val dx = h * 0.75f
-        val dy = -h * 0.18f
-        cabeca(base.x + dx, base.y + dy)
-        drawLine(cor, Offset(xh + dx, base.y + dy - r * 0.3f), Offset(xh + dx, base.y + dy - h), strokeWidth = w)
-        path.reset()
-        path.moveTo(xh, base.y - h)
-        path.lineTo(xh + dx, base.y + dy - h)
-        path.lineTo(xh + dx, base.y + dy - h + w * 2.6f)
-        path.lineTo(xh, base.y - h + w * 2.6f)
-        path.close()
-        drawPath(path, cor)
-    } else {
-        path.reset()
-        path.moveTo(xh, base.y - h)
-        path.cubicTo(xh + h * 0.12f, base.y - h * 0.72f, xh + h * 0.5f, base.y - h * 0.7f, xh + h * 0.32f, base.y - h * 0.32f)
-        path.cubicTo(xh + h * 0.38f, base.y - h * 0.6f, xh + h * 0.1f, base.y - h * 0.62f, xh, base.y - h * 0.75f)
-        path.close()
-        drawPath(path, cor)
     }
 }
 
@@ -309,12 +228,13 @@ private fun DrawScope.notinha(path: Path, base: Offset, h: Float, dupla: Boolean
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Indicador de carregamento do Orfeu: cinco cordas douradas vibrando em sequência (como um dedilhado)
- * e o texto embaixo. O leitor de tela lê o texto como "carregando".
+ * Indicador de carregamento do Orfeu: cinco cordas douradas sólidas vibrando em sequência (como um dedilhado)
+ * e o texto embaixo. Sem halo nem brilho. O leitor de tela lê o texto como "carregando".
  * @param compacto cordas menores e texto ao lado (para caber numa linha ou numa página).
+ * @param corTexto cor do texto (ex.: claro sobre o quadro escuro do vídeo); padrão c.apoio.
  */
 @Composable
-fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Boolean = false) {
+fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Boolean = false, corTexto: Color = Color.Unspecified) {
     val c = LocalCores.current
     val anima = animacoesLigadas()
     var ciclo: State<Float>? = null
@@ -322,7 +242,7 @@ fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Bool
     if (anima) {
         val inf = rememberInfiniteTransition(label = "carregando")
         ciclo = inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1700, easing = LinearEasing)), label = "ciclo")
-        fase = inf.animateFloat(0f, 2 * PI.toFloat(), infiniteRepeatable(tween(150, easing = LinearEasing)), label = "fase")
+        fase = inf.animateFloat(0f, 2 * PI.toFloat(), infiniteRepeatable(tween(220, easing = LinearEasing)), label = "fase")
     }
     val ouro = c.ouro
     val trilho = c.linha
@@ -361,7 +281,6 @@ fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Bool
                     val dx = amp * sin(PI.toFloat() * s / passos) * agora
                     if (s == 0) caminho.moveTo(x + dx, y) else caminho.lineTo(x + dx, y)
                 }
-                drawPath(caminho, ouro.copy(alpha = 0.25f), style = Stroke(w * 3f, cap = StrokeCap.Round))
                 drawPath(caminho, ouro, style = Stroke(w, cap = StrokeCap.Round))
             }
         }
@@ -369,13 +288,14 @@ fun CarregandoOrfeu(texto: String, modifier: Modifier = Modifier, compacto: Bool
     if (compacto) {
         Row(modifier.then(sem), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             cordas()
-            Text(texto, fontSize = 19.sp, color = c.apoio)
+            // Ao lado das cordas, a frase cresce só até 130% (no dobro, "Preparando o vídeo…" enchia o quadro).
+            Text(texto, fontSize = spAte(19f, 1.3f), lineHeight = spAte(24f, 1.3f), color = corTexto.takeOrElse { c.apoio }, modifier = Modifier.weight(1f, fill = false))
         }
     } else {
         Column(modifier.then(sem).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             cordas()
             Spacer(Modifier.height(12.dp))
-            Text(texto, fontSize = 19.sp, color = c.apoio, textAlign = TextAlign.Center)
+            Text(texto, fontSize = 19.sp, color = corTexto.takeOrElse { c.apoio }, textAlign = TextAlign.Center)
         }
     }
 }
