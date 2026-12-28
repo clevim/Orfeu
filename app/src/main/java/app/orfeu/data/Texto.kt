@@ -98,7 +98,9 @@ object Texto {
 
     /** O mesmo ruído, no texto como a pessoa escreveu (com acento e maiúsculas). */
     private val RE_RUIDO_CRU = Regex(
-        "(?iU)\\b(?:como tocar|de cifras?|cifras?|cifrada|letras?|acordes?|m[uú]sicas?|tablaturas?|tabs?|(?:no|para|pra) viol[aã]o)\\b",
+        // Sem a flag U (UNICODE_CHARACTER_CLASS): o Android não aceita e a regex quebrava ao carregar o objeto,
+        // fechando o app em toda busca. As bordas de palavra são feitas à mão, valendo para letras acentuadas.
+        "(?i)(?<![\\p{L}\\p{N}])(?:como tocar|de cifras?|cifras?|cifrada|letras?|acordes?|m[uú]sicas?|tablaturas?|tabs?|(?:no|para|pra) viol[aã]o)(?![\\p{L}\\p{N}])",
     )
 
     /**

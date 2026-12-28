@@ -292,6 +292,8 @@ fun CifraTela(
     var ajustesAbertos by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<AvisoCifra?>(null) }
     /** a rolagem parou por um toque longo na cifra (outro toque longo volta a rolar) */
+    /** barra de cima aberta por um toque enquanto rola */
+    var topoAberto by remember { mutableStateOf(false) }
     var pausadoPorToque by remember { mutableStateOf(false) }
     var dicaVista by remember { mutableStateOf(ajustes.dicaVirarVista) }
     /** transposição de antes da série de toques no tom (o "Desfazer" volta para ela) */
@@ -417,6 +419,11 @@ fun CifraTela(
     }
 
     /** Toque longo na cifra: para a rolagem (com aviso e vibração curta); outro toque longo volta a rolar. */
+    /** Toque curto na cifra rolando: mostra a barra de cima por 4 s (a rolagem continua). */
+    fun tocouNaCifra() {
+        if (rolar) topoAberto = true
+    }
+
     fun segurouNaCifra() {
         if (rolar) {
             rolar = false
@@ -456,10 +463,22 @@ fun CifraTela(
     SideEffect { painelCompleto = compacta }
     Column(Modifier.fillMaxSize()) {
         val m = musica
-        Cabecalho(
-            m?.titulo, m?.artista.orEmpty().takeIf { m?.fonte != "pdf" && m?.fonte != "texto" }.orEmpty(), textoTom, extra, voltar, inicio,
-            compacta = compacta, recolhido = compacta && rolar && m != null, anima = anima,
-        )
+        // Rolando, a barra de cima some inteira (a cifra ganha a tela); volta ao pausar ou num toque na cifra
+        // (por 4 s, sem parar a rolagem).
+        LaunchedEffect(topoAberto, rolar) {
+            if (topoAberto && rolar) { delay(4000); topoAberto = false }
+            if (!rolar) topoAberto = false
+        }
+        AnimatedVisibility(
+            m == null || !rolar || topoAberto,
+            enter = if (anima) expandVertically(tween(220)) + fadeIn(tween(220)) else EnterTransition.None,
+            exit = if (anima) shrinkVertically(tween(220)) + fadeOut(tween(160)) else ExitTransition.None,
+        ) {
+            Cabecalho(
+                m?.titulo, m?.artista.orEmpty().takeIf { m?.fonte != "pdf" && m?.fonte != "texto" }.orEmpty(), textoTom, extra, voltar, inicio,
+                compacta = compacta, recolhido = false, anima = anima,
+            )
+        }
         when {
             erro != null -> EntradaSuave {
                 CaixaAviso(erro.orEmpty(), Modifier.padding(18.dp)) {
@@ -486,6 +505,7 @@ fun CifraTela(
                 // margem: 16 dp à esquerda e 28 dp à direita (lá fica a régua)
                 val margemPx = with(densidade) { (MARGEM_CIFRA + MARGEM_REGUA).toPx() }
                 val segurar by rememberUpdatedState<() -> Unit>({ segurouNaCifra() })
+                val tocar by rememberUpdatedState<() -> Unit>({ tocouNaCifra() })
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     // a cifra aparece com um fade curto ao abrir (uma vez; nada anima enquanto ela rola)
                     EntradaSuave(modifier = Modifier.fillMaxSize()) {
@@ -547,6 +567,7 @@ fun CifraTela(
                                                 if (waitForUpOrCancellation() == null) saiu = true
                                                 true
                                             }
+                                            if (soltou == true && !saiu) tocar()
                                             if (soltou == null && !saiu) {
                                                 val agora = currentEvent.changes.firstOrNull { it.id == baixo.id }
                                                 val parado = agora == null || (agora.position - baixo.position).getDistance() < viewConfiguration.touchSlop
