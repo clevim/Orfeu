@@ -85,6 +85,7 @@ import app.orfeu.data.Fontes
 import app.orfeu.data.Musica
 import app.orfeu.data.Repertorio
 import app.orfeu.data.Tamanhos
+import app.orfeu.data.Texto
 import app.orfeu.music.Acordes
 import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.BotaoOuro
@@ -109,6 +110,8 @@ import app.orfeu.ui.theme.RAIO_BOTAO
 import app.orfeu.ui.theme.RAIO_CARTAO
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.selection.selectable
+import app.orfeu.ui.theme.BORDA_SELECAO
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.NavigationBar
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
@@ -258,7 +261,7 @@ fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, a
         ParDeBotoes(
             { BotaoOuro("Procurar", it, altura = 56.dp, fonte = 19, icone = Icones.Lupa) { foco.clearFocus(); aoBuscar() } },
             { BotaoCartao("Falar", it, altura = 56.dp, fonte = 19, descricao = "Falar o nome da música", icone = Icones.Microfone) { foco.clearFocus(); aoFalar() } },
-            pesos = 1.85f to 1f,
+            pesos = 1.85f to 1f, rotulos = "Procurar" to "Falar",
         )
     }
 }
@@ -301,15 +304,20 @@ fun InicioTela(r: Rotas) {
         Spacer(Modifier.height(28.dp))
         EntradaSuave(PASSO_CASCATA) { Cota("Ferramentas") }
         Spacer(Modifier.height(2.dp))
-        EntradaSuave(PASSO_CASCATA) { LinhaFerramenta(Icones.Afinar, "Afinar o instrumento", "Violão, viola caipira ou cavaquinho", onClick = r.afinar) }
-        EntradaSuave(PASSO_CASCATA * 2) { LinhaFerramenta(Icones.Pdf, "Abrir PDF", "Uma cifra em PDF guardada no celular", onClick = pdf) }
+        EntradaSuave(PASSO_CASCATA) { LinhaFerramenta(Icones.Afinar, "Afinar o instrumento", "Violão, viola caipira ou cavaquinho", tituloCurto = "Afinar", onClick = r.afinar) }
+        EntradaSuave(PASSO_CASCATA * 2) {
+            Column {
+                LinhaFerramenta(Icones.Pdf, "Abrir PDF", "Uma cifra em PDF guardada no celular", onClick = pdf)
+                AjudaPdf(Modifier.padding(top = 8.dp, bottom = 4.dp))
+            }
+        }
         // Com uma música aberta antes, o YouTube já abre procurando por ela (e com a cifra dela embaixo).
         val u = ultima
         EntradaSuave(PASSO_CASCATA * 3) {
             if (u != null) {
-                LinhaFerramenta(Icones.Video, "Ouvir no YouTube", "Para tocar junto: ${u.titulo}") { r.ouvirCifra(u) }
+                LinhaFerramenta(Icones.Video, "Ouvir no YouTube", "Para tocar junto: ${u.titulo}", tituloCurto = "YouTube") { r.ouvirCifra(u) }
             } else {
-                LinhaFerramenta(Icones.Video, "Ouvir no YouTube", "Para tocar junto") { r.ouvir("") }
+                LinhaFerramenta(Icones.Video, "Ouvir no YouTube", "Para tocar junto", tituloCurto = "YouTube") { r.ouvir("") }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -367,6 +375,9 @@ private fun mudancaDeTom(m: Musica): String? {
     return if (t < 0) "você baixou $quanto" else "você subiu $quanto"
 }
 
+/** Quantas músicas a busca mostra de cada vez ("Ver mais" mostra outras tantas). */
+private const val POR_VEZ = 12
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BuscaTela(inicial: String, r: Rotas) {
@@ -377,9 +388,12 @@ fun BuscaTela(inicial: String, r: Rotas) {
     // A lista não sobrevive à ida para a página da música (a tela sai da composição): volta da última busca guardada.
     var resultados by remember { mutableStateOf(Fontes.buscaGuardada(feita)) }
     var buscando by remember { mutableStateOf(false) }
+    /** sites que ainda não responderam (os resultados aparecem aos poucos, sem esperar o mais lento) */
+    var faltam by remember { mutableStateOf(0) }
     var erro by remember { mutableStateOf<String?>(null) }
     var colar by rememberSaveable { mutableStateOf(false) }
     var tarefa by remember { mutableStateOf<Job?>(null) }
+    var mostrar by remember { mutableStateOf(POR_VEZ) }
     val escopo = rememberCoroutineScope()
     val salvas by Repertorio.lista.collectAsState()
     val pdf = lancadorPdf(r.abrirPdf)
@@ -387,26 +401,52 @@ fun BuscaTela(inicial: String, r: Rotas) {
         val termo = q.trim()
         if (termo.isEmpty()) return
         feita = termo
-        buscando = true; erro = null; aba = 0
+        buscando = true; erro = null; aba = 0; resultados = null; faltam = 1; mostrar = POR_VEZ
         tarefa?.cancel()
         tarefa = escopo.launch {
-            val res = runCatching { Fontes.buscar(termo) }
-            // Uma busca nova cancelou esta: não mexe no que a nova vai mostrar.
-            if (!isActive) return@launch
-            buscando = false
-            resultados = res.getOrNull()
-            erro = when {
-                res.isFailure -> Fontes.mensagemDeErro(res.exceptionOrNull() ?: Exception())
-                resultados.isNullOrEmpty() -> "Não achei em nenhum site. Tente \"nome da música - cantor\" ou cole o link de uma cifra."
-                else -> null
-            }
-            // Testa em segundo plano se as primeiras músicas abrem: as que abrem sobem na lista,
-            // as que o site não deixa ler descem para o fim. A cifra testada já fica guardada.
-            resultados.orEmpty().take(8).forEach { a ->
-                launch {
-                    for (v in a.versoes.take(2)) if (Fontes.verificar(v.url)) break
+            val testados = mutableSetOf<String>()
+            // Testa em segundo plano se as músicas abrem: as que abrem sobem na lista, as que o site não deixa
+            // ler descem (e os endereços adivinhados que não abrem somem). A cifra testada já fica guardada.
+            fun testar(lista: List<Achado>) {
+                lista.forEachIndexed { i, a ->
+                    val alvo = if (a.soPalpite) a.versoes else if (i < 8) a.versoes.take(2) else emptyList()
+                    val novos = alvo.filter { testados.add(it.url) }
+                    if (novos.isNotEmpty()) launch { for (v in novos) if (Fontes.verificar(v.url) && !v.palpite) break }
                 }
             }
+            try {
+                Fontes.buscarAosPoucos(termo).collect { p ->
+                    faltam = p.faltam
+                    if (p.semInternet) {
+                        resultados = null
+                        erro = Fontes.mensagemDeErro(java.io.IOException("sem internet"))
+                    } else if (p.achados.isNotEmpty() || p.terminou) {
+                        resultados = p.achados
+                        testar(p.achados)
+                        erro = if (p.terminou && p.achados.isEmpty()) "Não achei em nenhum site. Tente só o nome da música, ou toque em Falar." else null
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (resultados.isNullOrEmpty()) erro = Fontes.mensagemDeErro(e)
+            }
+            // Uma busca nova cancelou esta: não mexe no que a nova vai mostrar.
+            if (isActive) {
+                buscando = false
+                faltam = 0
+            }
+        }
+    }
+    /** "Parar": fica com o que já chegou. */
+    fun parar() {
+        tarefa?.cancel()
+        tarefa = null
+        buscando = false
+        faltam = 0
+        if (resultados.isNullOrEmpty()) {
+            resultados = null
+            erro = "Busca parada. Toque em Procurar para tentar de novo."
         }
     }
     val estado by Fontes.acessivel.collectAsState()
@@ -423,39 +463,44 @@ fun BuscaTela(inicial: String, r: Rotas) {
     Column(Modifier.fillMaxSize().verticalScroll(rolagem).padding(horizontal = MARGEM, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Titulo("Cifras")
         CampoBusca(q, { q = it }, { buscar() }, falar)
-        // Quebra em duas linhas quando não cabe (com a rolagem de lado, "Salvas" ficava cortado na borda).
-        // O filtro do repertório só aparece quando há música nele (com 0, era um filtro que não mostrava nada).
+        // Quebra em duas linhas quando não cabe. O filtro do repertório só aparece quando há música nele.
         if (salvas.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("Todos os sites", aba == 0) { aba = 0 }
-                Chip("No repertório (${salvas.size})", aba == 1) { aba = 1 }
-            }
+            FiltroBusca(aba, salvas.size) { aba = it }
         }
         if (aba == 0 || salvas.isEmpty()) {
-            val lista = resultados
+            // Endereço adivinhado que o teste disse que não abre some da lista (não fica no fim).
+            val lista = resultados?.let { Fontes.semPalpitesFechados(it, estado) }
             val msg = erro
             when {
-                buscando -> CarregandoOrfeu("Procurando…", Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                buscando && lista.isNullOrEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CarregandoOrfeu("Procurando…", Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                    BotaoParar { parar() }
+                }
                 msg != null -> Text(msg, style = Tipo.corpo, color = c.texto)
+                lista != null && lista.isEmpty() && !buscando ->
+                    Text("Não achei em nenhum site. Tente só o nome da música, ou toque em Falar.", style = Tipo.corpo, color = c.texto)
                 lista != null -> {
                     // A lista vem logo depois da cota, sem espaço entre as linhas (cada linha tem seu filete).
                     Column {
                     Cota(quantos(lista.size, "música encontrada", "músicas encontradas"), Modifier.padding(top = 8.dp, bottom = 2.dp))
                     // A verificação em segundo plano reordena a lista (as que abrem sobem). Só nos primeiros 2 s
-                    // ou até a pessoa rolar a tela: depois a ordem fica parada (antes os cartões trocavam
+                    // depois que a primeira música aparece, ou até a pessoa rolar a tela: depois a ordem de quem
+                    // já está na tela fica parada e o que chega depois entra no fim (antes os cartões trocavam
                     // de lugar enquanto ela lia, e o toque caía na música errada).
                     val ordemViva = remember(lista, estado) { Fontes.ordenarAchados(lista, estado) }
-                    var ordemFixa by remember(lista) { mutableStateOf<List<Achado>?>(null) }
+                    var ordemFixa by remember(feita) { mutableStateOf<List<String>?>(null) }
                     val viva by rememberUpdatedState(ordemViva)
-                    LaunchedEffect(lista) {
+                    val temLista = lista.isNotEmpty()
+                    LaunchedEffect(feita, temLista) {
+                        if (!temLista) return@LaunchedEffect
                         delay(2000)
-                        if (ordemFixa == null) ordemFixa = viva
+                        if (ordemFixa == null) ordemFixa = viva.map { it.chave }
                     }
-                    LaunchedEffect(lista, rolagem.isScrollInProgress) {
-                        if (rolagem.isScrollInProgress && ordemFixa == null) ordemFixa = viva
+                    LaunchedEffect(feita, rolagem.isScrollInProgress) {
+                        if (rolagem.isScrollInProgress && ordemFixa == null && viva.isNotEmpty()) ordemFixa = viva.map { it.chave }
                     }
-                    val ordem = ordemFixa ?: ordemViva
-                    ordem.forEachIndexed { i, a ->
+                    val ordem = Fontes.ordemNaTela(ordemViva, ordemFixa)
+                    ordem.take(mostrar).forEachIndexed { i, a ->
                         val fechada = a.versoes.isNotEmpty() && a.versoes.all { estado[it.url] == false }
                         val guardada = a.versoes.any { v -> Repertorio.acharPorUrl(v.url) != null }
                         // Só quantas versões: os nomes dos sites (quatro linhas em dourado) ficam na página da música.
@@ -465,7 +510,7 @@ fun BuscaTela(inicial: String, r: Rotas) {
                         )
                         // chave fixa por música: quando a lista se reordena, cada cartão vai junto com a sua música
                         androidx.compose.runtime.key(a.chave) {
-                            EntradaSuave(atraso = i * PASSO_CASCATA) {
+                            EntradaSuave(atraso = (i % POR_VEZ) * PASSO_CASCATA) {
                                 ItemMusica(a.titulo, a.artista, info) {
                                     Selecao.achado = a
                                     r.detalhe(a)
@@ -473,12 +518,24 @@ fun BuscaTela(inicial: String, r: Rotas) {
                             }
                         }
                     }
+                    if (ordem.size > mostrar) {
+                        Spacer(Modifier.height(12.dp))
+                        BotaoCartao(
+                            "Ver mais (${ordem.size - mostrar})", Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17,
+                            descricao = "Ver mais ${ordem.size - mostrar} músicas", icone = Icones.Expandir,
+                        ) { mostrar += POR_VEZ }
+                    }
+                    if (buscando && faltam > 0) {
+                        Spacer(Modifier.height(12.dp))
+                        ProcurandoMais { parar() }
+                    }
                     }
                 }
                 else -> Text("Escreva ou fale o nome da música. O Orfeu procura no Cifra Club, no Cifras.com.br, no Ultimate Guitar e em outros sites. Você também pode colar o link de uma cifra.", style = Tipo.corpo, color = c.apoio)
             }
         } else {
-            val filtradas = salvas.filter { q.isBlank() || it.titulo.contains(q.trim(), true) || it.artista.contains(q.trim(), true) }
+            // Sem acento, palavra por palavra e aceitando um ou dois erros de digitação.
+            val filtradas = salvas.filter { Texto.parecido(q, "${it.titulo} ${it.artista}") }
             when {
                 salvas.isEmpty() -> Text("Nenhuma música no repertório ainda.", style = Tipo.corpo, color = c.apoio)
                 filtradas.isEmpty() -> Text("Nenhuma música do repertório com \"${q.trim()}\".", style = Tipo.corpo, color = c.apoio)
@@ -496,6 +553,83 @@ fun BuscaTela(inicial: String, r: Rotas) {
 }
 
 /**
+ * "Todos os sites" | "No repertório (N)": duas partes iguais numa linha, discretas (borda; a escolhida com borda
+ * de bronze, fundo Cedro e ✓). A letra diminui um pouco para caber numa linha (411 dp com letra 1.3); se nem
+ * assim couber (tela estreita com letra grande), viram os chips de sempre, um embaixo do outro.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FiltroBusca(aba: Int, n: Int, escolher: (Int) -> Unit) {
+    val c = LocalCores.current
+    val medidor = rememberTextMeasurer()
+    val dens = LocalDensity.current
+    val inteiros = listOf("Todos os sites", "No repertório ($n)")
+    val curtos = listOf("Todos os sites", "Repertório ($n)")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val vao = 8.dp
+        // texto + ✓ (18 + 4 dp) + 8 dp de cada lado + 4 dp de folga
+        val livre = with(dens) { ((maxWidth - vao) / 2 - 16.dp - 22.dp - 4.dp).toPx() }
+        // primeiro o nome inteiro, a letra baixando até 90% (nunca abaixo de 14 sp); depois "Repertório (N)"
+        val escolha = listOf(inteiros, curtos).firstNotNullOfOrNull { rots ->
+            listOf(1.3f, 1.15f, 1f, 0.9f).firstOrNull { e ->
+                val t = spAte(16f, e)
+                rots.all { medidor.measure(it, Tipo.botao.copy(fontSize = t, fontWeight = FontWeight.Bold)).size.width <= livre }
+            }?.let { rots to it }
+        }
+        val rotulos = escolha?.first ?: inteiros
+        val escala = escolha?.second
+        if (escala == null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip(rotulos[0], aba == 0) { escolher(0) }
+                Chip(rotulos[1], aba == 1) { escolher(1) }
+            }
+        } else {
+            val tam = spAte(16f, escala)
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(vao)) {
+                rotulos.forEachIndexed { i, rot ->
+                    val ativo = aba == i
+                    val forma = RoundedCornerShape(RAIO_BOTAO)
+                    Row(
+                        Modifier.weight(1f).heightIn(min = ALVO_MIN).toqueVivo().clip(forma)
+                            .background(if (ativo) c.sup2 else Color.Transparent)
+                            .border(if (ativo) BORDA_SELECAO else BORDA, if (ativo) c.bronze else c.filete, forma)
+                            .selectable(selected = ativo, role = Role.Tab) { escolher(i) }
+                            .semantics { contentDescription = inteiros[i] }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                    ) {
+                        if (ativo) {
+                            Icon(Icones.Check, contentDescription = null, tint = c.bronze, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            rot, style = Tipo.botao, fontSize = tam, lineHeight = tam * 1.25f, color = c.texto,
+                            fontWeight = if (ativo) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "Parar" a busca: fica com o que já chegou. */
+@Composable
+private fun BotaoParar(onClick: () -> Unit) {
+    BotaoCartao("Parar", Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17, descricao = "Parar a busca", icone = Icones.Pausar, onClick = onClick)
+}
+
+/** Embaixo da lista enquanto os sites mais lentos não responderam. */
+@Composable
+private fun ProcurandoMais(parar: () -> Unit) {
+    val c = LocalCores.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CarregandoOrfeu("Procurando em mais sites…", Modifier.fillMaxWidth(), compacto = true, corTexto = c.apoio)
+        BotaoParar(parar)
+    }
+}
+
+/**
  * "Abrir PDF" e "Colar cifra": os mesmos nomes e ícones na busca e no Repertório.
  * Na Bancada são linhas de ferramenta (ícone, nome e explicação), depois da cota "Outras formas".
  */
@@ -508,12 +642,17 @@ fun BotoesPdfColar(abrirPdf: () -> Unit, colar: () -> Unit) {
     }
 }
 
-/** Onde ficam os PDFs que chegaram pelo WhatsApp (a pergunta mais comum de quem abre um PDF). */
+/**
+ * Como abrir no Orfeu um PDF que chegou pelo WhatsApp (a pergunta mais comum de quem abre um PDF).
+ * O caminho verdadeiro é o "Abrir com" do próprio WhatsApp (a pasta Documentos > WhatsApp muda de lugar
+ * em cada Android e nem sempre aparece no seletor de arquivos).
+ */
 @Composable
-fun AjudaPdf() {
+fun AjudaPdf(modifier: Modifier = Modifier) {
     Text(
-        "Os PDFs do WhatsApp ficam em Documentos > WhatsApp.", style = Tipo.apoio,
-        color = LocalCores.current.apoio,
+        "No WhatsApp, toque no PDF, depois em ⋮ › Abrir com › Orfeu.", style = Tipo.apoio,
+        fontSize = spAte(16f, 1.5f), lineHeight = spAte(22f, 1.5f),
+        color = LocalCores.current.apoio, modifier = modifier,
     )
 }
 
@@ -551,17 +690,42 @@ fun ItemMusica(titulo: String, artista: String, info: String, pdf: Boolean = inf
 
 /**
  * Dois botões lado a lado; com a letra grande, um embaixo do outro (lado a lado, "Abrir um PDF" quebrava em três linhas).
- * Cada botão recebe o Modifier que deve usar.
+ * Com [rotulos] (texto de cada botão, com ícone), os nomes são medidos: se algum não couber inteiro na sua parte
+ * da largura, também empilha (em 320 dp com 130% o "Falar" virava "Fal/ar"). Cada botão recebe o Modifier que deve usar.
  */
 @Composable
-fun ParDeBotoes(primeiro: @Composable (Modifier) -> Unit, segundo: @Composable (Modifier) -> Unit, pesos: Pair<Float, Float> = 1f to 1f) {
-    if (letraGrande()) {
+fun ParDeBotoes(
+    primeiro: @Composable (Modifier) -> Unit, segundo: @Composable (Modifier) -> Unit, pesos: Pair<Float, Float> = 1f to 1f,
+    rotulos: Pair<String, String>? = null, fonte: Int = 19,
+) {
+    val empilhado: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             primeiro(Modifier.fillMaxWidth())
             segundo(Modifier.fillMaxWidth())
         }
-    } else {
+    }
+    if (letraGrande()) { empilhado(); return }
+    if (rotulos == null) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            primeiro(Modifier.weight(pesos.first))
+            segundo(Modifier.weight(pesos.second))
+        }
+        return
+    }
+    val medidor = rememberTextMeasurer()
+    val estilo = TextStyle(fontFamily = Atkinson, fontWeight = FontWeight.Bold, fontSize = fonte.sp)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val d = LocalDensity.current
+        val e = d.fontScale.coerceIn(1f, 1.6f)
+        // ícone (22 dp × letra) + 8 dp + recuo de 10 dp de cada lado + 2 dp de folga
+        val extra = with(d) { (22.dp * e + 8.dp + 22.dp).toPx() }
+        val util = constraints.maxWidth - with(d) { 8.dp.toPx() }
+        val soma = pesos.first + pesos.second
+        val cabe = remember(rotulos, estilo, util) {
+            medidor.measure(rotulos.first, estilo, maxLines = 1, softWrap = false).size.width + extra <= util * pesos.first / soma &&
+                medidor.measure(rotulos.second, estilo, maxLines = 1, softWrap = false).size.width + extra <= util * pesos.second / soma
+        }
+        if (!cabe) empilhado() else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             primeiro(Modifier.weight(pesos.first))
             segundo(Modifier.weight(pesos.second))
         }
@@ -614,9 +778,12 @@ fun RepertorioTela(r: Rotas) {
     val escopo = rememberCoroutineScope()
     var removerId by rememberSaveable { mutableStateOf<String?>(null) }
     var colar by rememberSaveable { mutableStateOf(false) }
+    var filtro by rememberSaveable { mutableStateOf("") }
     val pdf = lancadorPdf(r.abrirPdf)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MARGEM, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Titulo("Repertório")
+        // Com várias músicas, um campo para achar no caderno: sem acento, palavra por palavra e com 1–2 letras erradas.
+        if (salvas.size >= 4) FiltroRepertorio(filtro) { filtro = it }
         if (salvas.isEmpty()) {
             // Vazio: o caderno desenhado e uma frase que diz o que fazer.
             Column(
@@ -632,8 +799,16 @@ fun RepertorioTela(r: Rotas) {
         } else {
             // O caderno: cota com quantas, e as músicas em linhas com filete.
             Column {
-                Cota(quantos(salvas.size, "música no caderno", "músicas no caderno"), Modifier.padding(top = 4.dp, bottom = 2.dp))
-                salvas.forEachIndexed { i, m ->
+                val achadas = if (filtro.isBlank()) salvas else salvas.filter { Texto.parecido(filtro, "${it.titulo} ${it.artista}") }
+                Cota(
+                    if (filtro.isBlank()) quantos(salvas.size, "música no caderno", "músicas no caderno")
+                    else quantos(achadas.size, "música achada", "músicas achadas"),
+                    Modifier.padding(top = 4.dp, bottom = 2.dp),
+                )
+                if (achadas.isEmpty()) {
+                    Text("Nenhuma música do caderno com \"${filtro.trim()}\". Para procurar nos sites, use a aba Cifras.", style = Tipo.corpo, color = c.apoio, modifier = Modifier.padding(vertical = 8.dp))
+                }
+                achadas.forEachIndexed { i, m ->
                     EntradaSuave(atraso = i * PASSO_CASCATA) {
                         LinhaRepertorio(m, abrir = { abrirMusica(r, m) }, remover = { removerId = m.id })
                     }
@@ -709,6 +884,29 @@ private fun LinhaRepertorio(m: Musica, abrir: () -> Unit, remover: () -> Unit) {
     }
 }
 
+/** Campo para achar uma música no caderno (Repertório), com lupa e o "x" para apagar. */
+@Composable
+private fun FiltroRepertorio(valor: String, aoMudar: (String) -> Unit) {
+    val c = LocalCores.current
+    val foco = LocalFocusManager.current
+    val tam = spAte(19f, 1.6f)
+    OutlinedTextField(
+        value = valor, onValueChange = aoMudar, modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp),
+        placeholder = { Text(if (letraGrande()) "Achar" else "Achar no caderno", style = Tipo.corpo, fontSize = tam, color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(Icones.Lupa, contentDescription = null, tint = c.apoio) },
+        trailingIcon = if (valor.isNotEmpty()) {
+            { IconButton(onClick = { aoMudar("") }) { Icon(Icons.Filled.Close, contentDescription = "Apagar o que foi escrito", tint = c.apoio) } }
+        } else null,
+        textStyle = Tipo.corpo.copy(fontSize = tam, color = c.texto), singleLine = true, shape = RoundedCornerShape(RAIO_BOTAO),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, capitalization = KeyboardCapitalization.Sentences),
+        keyboardActions = KeyboardActions(onDone = { foco.clearFocus() }),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = c.bronze, unfocusedBorderColor = c.filete, focusedContainerColor = c.sup, unfocusedContainerColor = c.sup,
+            cursorColor = c.bronze, focusedTextColor = c.texto, unfocusedTextColor = c.texto,
+        ),
+    )
+}
+
 /** Grupo dos Ajustes: cota com o nome, explicação e o controle (sem cartão: só a cota e o espaço). */
 @Composable
 private fun CaixaAjuste(titulo: String, explicacao: String = "", conteudo: @Composable () -> Unit) {
@@ -761,7 +959,10 @@ fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () ->
         }
         Column(Modifier.padding(top = 10.dp)) {
         Cota("Aparência e afinador")
-        LinhaInterruptor("Modo claro (creme)", a.claro, "Fundo creme, bom para lugares bem iluminados.") { v -> mudar { it.copy(claro = v) } }
+        LinhaInterruptor(
+            "Modo claro (creme)", a.claro,
+            if (a.temaEscolhido) "Fundo creme, bom para lugares bem iluminados." else "Fundo creme, bom para lugares bem iluminados. Por enquanto segue o tema do celular.",
+        ) { v -> mudar { it.copy(claro = v, temaEscolhido = true) } }
         LinhaInterruptor("Alto contraste", a.contraste, "Cores mais fortes e bordas bem marcadas.") { v -> mudar { it.copy(contraste = v) } }
         LinhaInterruptor("Afinador fala comigo", a.voz, "Diz em voz alta se a corda está grave, aguda ou afinada.") { v -> mudar { it.copy(voz = v) } }
         LinhaInterruptor("Achar a corda sozinho", a.automatico, "O afinador descobre qual corda você tocou.") { v -> mudar { it.copy(automatico = v) } }
@@ -803,7 +1004,7 @@ val ABAS_APP = listOf(
 /**
  * Barra de baixo (Jacarandá, com filete em cima): a aba escolhida ganha um traste de bronze em cima,
  * o ícone em bronze e o nome em negrito (não depende só da cor). As outras ficam em apoio.
- * O nome cresce com a letra do celular até 16 sp, diminuindo só o necessário para "Repertório" caber.
+ * O nome cresce com a letra do celular até 18 sp, diminuindo só o necessário para "Repertório" caber.
  */
 @Composable
 fun BarraAbas(atual: Int, escolher: (Int) -> Unit) {
@@ -822,9 +1023,10 @@ fun BarraAbas(atual: Int, escolher: (Int) -> Unit) {
                     .selectable(selected = ativo, role = Role.Tab) { if (!ativo) escolher(i) },
                 contentAlignment = Alignment.Center,
             ) {
-                // tamanho "de verdade" (em sp com a letra 1,0): 14,5 normal, crescendo até 16
-                val alvo = minOf(14.5f * e, 16f)
-                val larguraMax = constraints.maxWidth - with(LocalDensity.current) { 4.dp.toPx() }
+                // tamanho "de verdade" (em sp com a letra 1,0): 14,5 normal, crescendo até 18 com a letra grande
+                // (diminui só o necessário para "Repertório" caber inteiro na largura da aba)
+                val alvo = minOf(14.5f * e, 18f)
+                val larguraMax = constraints.maxWidth - with(LocalDensity.current) { 2.dp.toPx() }
                 val medida = remember(alvo, e) {
                     medidor.measure("Repertório", TextStyle(fontFamily = Atkinson, fontWeight = FontWeight.Bold, fontSize = (alvo / e).sp)).size.width
                 }

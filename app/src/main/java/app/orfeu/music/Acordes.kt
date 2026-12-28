@@ -483,14 +483,14 @@ object Formas {
         // Acorde com baixo (E/G#, D/F#): o banco primeiro (posições conferidas e da mais fácil para a mais
         // difícil); o cálculo achava desenhos esquisitos para alguns deles.
         // Fica o mais fácil dos dois (empate: o do banco).
-        val calculada = calcular(a.raiz, a.intervalos, baixo, violao, afinacao)
+        val calculada = calcular(a.raiz, a.intervalos, baixo, violao, afinacao, viola = instrumento == "viola")
         if (padrao && baixo != null) {
             val doBanco = DesenhosViolao.melhor(acorde)
             if (doBanco != null && (calculada == null ||
                     DesenhosViolao.pontos(doBanco.casas, a.raiz) <= DesenhosViolao.pontos(calculada.casas, a.raiz))) return doBanco
         }
         return calculada
-            ?: if (baixo != null) calcular(a.raiz, a.intervalos, null, violao, afinacao) else null
+            ?: if (baixo != null) calcular(a.raiz, a.intervalos, null, violao, afinacao, viola = instrumento == "viola") else null
     }
 
     /** Esquece os desenhos já montados (quando o banco de desenhos acaba de ser carregado). */
@@ -532,7 +532,14 @@ object Formas {
         return presas.size to false
     }
 
-    private fun calcular(raiz: Int, iv: List<Int>, baixo: Int?, violao: Boolean, afinacao: List<Int>): Forma? {
+    /** Pena por abafar o 5º par da viola (além da de toda corda abafada): só vale quando poupa uma pestana alta. */
+    private const val PENA_ABAFAR_PAR = 2
+
+    /**
+     * [viola]: na viola pode-se deixar de tocar o 5º par (o mais grave), com pena. Sem isso o Dó no
+     * Cebolão em Ré e o Ré no Cebolão em Mi só tinham desenho com pestana na 10ª casa.
+     */
+    private fun calcular(raiz: Int, iv: List<Int>, baixo: Int?, violao: Boolean, afinacao: List<Int>, viola: Boolean = false): Forma? {
         val notas = iv.map { (raiz + it) % 12 }.toSet()
         val permitidas = if (baixo != null) notas + baixo else notas
         val n = afinacao.size
@@ -560,8 +567,9 @@ object Formas {
             val (qtDedos, pestana) = dedos(escolha.toList())
             if (qtDedos > 4) return
             val penalBaixo = if (baixo == null && grave != raiz) (if (violao) 6 else 2) else 0
+            val penaPar = if (viola && abafadas > 0) PENA_ABAFAR_PAR else 0
             // casa alta pesa mais: para quem está começando, desenho perto da cabeça do braço é mais fácil
-            val pontos = abertura * 2 + abafadas * 4 + qtDedos + (if (pestana) 2 else 0) + penalBaixo + (presas.maxOrNull() ?: 0) * 2
+            val pontos = abertura * 2 + abafadas * 4 + qtDedos + (if (pestana) 2 else 0) + penalBaixo + penaPar + (presas.maxOrNull() ?: 0) * 2
             if (pontos < melhorPontos) {
                 melhorPontos = pontos
                 melhor = escolha.toList()
@@ -581,7 +589,7 @@ object Formas {
                         tenta(i + 1)
                     }
                 }
-                if (violao && i < 2) {
+                if ((violao && i < 2) || (viola && i == 0)) {
                     escolha[i] = -1
                     tenta(i + 1)
                 }

@@ -16,6 +16,12 @@ data class Corda(val numero: String, val nome: String, val letra: String, val mi
 data class Afinacao(val nome: String, val cordas: List<Corda>)
 data class Instrumento(val id: String, val nome: String, val descricao: String, val emPares: Boolean, val afinacoes: List<Afinacao>)
 
+/** Afinação [indice] do instrumento [instrumento] (índices em [INSTRUMENTOS]), sempre dentro dos limites. */
+fun afinacaoDe(instrumento: Int, indice: Int): Afinacao {
+    val inst = INSTRUMENTOS[instrumento.coerceIn(0, INSTRUMENTOS.size - 1)]
+    return inst.afinacoes[indice.coerceIn(0, inst.afinacoes.size - 1)]
+}
+
 private fun c(n: String, nome: String, l: String, midi: Int, outra: Int? = null) = Corda(n, nome, l, midi, outra)
 
 /** Cordas da mais grave (no braço, à esquerda) para a mais aguda. */
@@ -39,6 +45,8 @@ val INSTRUMENTOS = listOf(
         "cavaco", "Cavaquinho", "4 cordas", false,
         listOf(
             Afinacao("Padrão", listOf(c("4ª", "Ré", "D", 62), c("3ª", "Sol", "G", 67), c("2ª", "Si", "B", 71), c("1ª", "Ré", "D", 74))),
+            // "Natural": a 1ª corda em Mi, como as quatro cordas mais finas do violão (D-G-B-E)
+            Afinacao("Natural (Ré-Sol-Si-Mi)", listOf(c("4ª", "Ré", "D", 62), c("3ª", "Sol", "G", 67), c("2ª", "Si", "B", 71), c("1ª", "Mi", "E", 76))),
         ),
     ),
 )

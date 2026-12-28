@@ -194,10 +194,21 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         val a = afIdx.coerceIn(0, INSTRUMENTOS[i].afinacoes.size - 1)
         val l = _leitura.value
         if (l.instrumento == i && l.afinacao == a) return
-        prefs.edit().putInt("instrumento", i).putInt("afinacao", a).apply()
+        // Cada instrumento guarda a sua afinação ("afinacao_viola", "afinacao_cavaco"): trocar para o violão
+        // e voltar não perde o Cebolão nem a Natural. "afinacao" fica por compatibilidade.
+        prefs.edit().putInt("instrumento", i).putInt("afinacao", a).putInt("afinacao_${INSTRUMENTOS[i].id}", a).apply()
         esquecer()
         avanco?.cancel()
         _leitura.value = Leitura(instrumento = i, afinacao = a)
+    }
+
+    /** Afinação guardada para o instrumento [instIdx] (a última escolhida nele), para trocar de instrumento sem perdê-la. */
+    fun afinacaoGuardada(instIdx: Int): Int {
+        val i = instIdx.coerceIn(0, INSTRUMENTOS.size - 1)
+        val l = _leitura.value
+        val guardada = prefs.getInt("afinacao_${INSTRUMENTOS[i].id}", -1)
+        val v = if (guardada >= 0) guardada else if (i == l.instrumento) l.afinacao else 0
+        return v.coerceIn(0, INSTRUMENTOS[i].afinacoes.size - 1)
     }
 
     fun escolherCorda(i: Int) {

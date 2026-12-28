@@ -157,6 +157,8 @@ data class CifraBaixada(
     val composicao: String = "",
     /** id do vídeo do YouTube que o próprio site liga à música (11 caracteres), ou "" quando não veio */
     val youtubeId: String = "",
+    /** veio da cópia gravada no aparelho porque não havia internet (a tela avisa) */
+    val copiaGuardada: Boolean = false,
 )
 
 /**
@@ -211,7 +213,7 @@ object CifraClub {
         } catch (e: Exception) {
             // A busca do site mudou ou respondeu com erro: seguimos com o plano B.
         }
-        if (lista.isEmpty()) lista += palpites(q)
+        // Os endereços adivinhados (palpites) ficam com a busca geral (Fontes), que sabe se já há resultado real.
         if (lista.isEmpty() && semInternet != null) throw semInternet
         lista.distinctBy { it.url }
     }
@@ -240,21 +242,39 @@ object CifraClub {
      * Plano B sem a busca: monta o endereço a partir de "música - artista"
      * ou "música do/da/de artista" (vale o último "do/da/de", por causa de títulos como "Chão de Giz").
      */
-    fun palpites(q: String): List<Resultado> {
-        val traco = Regex("\\s+[-–—]\\s+").split(q, limit = 2)
-        val partes = if (traco.size == 2) {
-            traco
-        } else {
-            val m = Regex("\\s+(?:de|do|da|dos|das)\\s+", RegexOption.IGNORE_CASE).findAll(q).lastOrNull()
-            if (m == null) emptyList() else listOf(q.substring(0, m.range.first), q.substring(m.range.last + 1))
-        }
-        if (partes.size != 2) return emptyList()
-        val musica = partes[0].trim()
-        val artista = partes[1].trim()
+    fun palpites(q: String, artistasReais: List<String> = emptyList()): List<Resultado> {
+        val (musica, artista) = separar(q, artistasReais) ?: return emptyList()
         val sm = Rede.slug(musica)
         val sa = Rede.slug(artista)
         if (sm.isEmpty() || sa.isEmpty()) return emptyList()
         return listOf(Resultado(musica, artista, "$SITE/$sa/$sm/"))
+    }
+
+    private val RE_TRACO = Regex("\\s+[-–—]\\s+")
+    private val RE_DE = Regex("\\s+(?:de|do|da|dos|das)\\s+", RegexOption.IGNORE_CASE)
+    private val LIGACOES = setOf("de", "do", "da", "dos", "das", "e")
+
+    /**
+     * Separa a consulta em (música, cantor), ou null. Com traço ("Asa Branca - Luiz Gonzaga") separa sempre.
+     * Com "do/da/de/dos/das" (o último), só quando o que sobra parece nome de cantor: duas palavras ou mais
+     * com inicial maiúscula, ou parecido com o cantor de um resultado real ([artistasReais]).
+     */
+    fun separar(q: String, artistasReais: List<String> = emptyList()): Pair<String, String>? {
+        val traco = RE_TRACO.split(q.trim(), limit = 2)
+        if (traco.size == 2) {
+            val m = traco[0].trim()
+            val a = traco[1].trim()
+            return if (m.isEmpty() || a.isEmpty()) null else m to a
+        }
+        val m = RE_DE.findAll(q).lastOrNull() ?: return null
+        val musica = q.substring(0, m.range.first).trim()
+        val artista = q.substring(m.range.last + 1).trim()
+        if (musica.isEmpty() || artista.isEmpty()) return null
+        val palavras = artista.split(Regex("\\s+")).filter { it.lowercase() !in LIGACOES }
+        val maiusculas = palavras.count { it.firstOrNull()?.isUpperCase() == true }
+        val pareceNome = maiusculas >= 2 && maiusculas == palavras.size
+        val bateComReal = artistasReais.any { r -> r.isNotBlank() && Texto.parecido(artista, r) }
+        return if (pareceNome || bateComReal) musica to artista else null
     }
 
     /**
@@ -297,9 +317,22 @@ object CifraClub {
             null
         } ?: return null
         val b = lerApi(bruto, url) ?: return null
-        // A API não lista as outras versões; a simplificada existe na maioria das músicas (a busca já supõe isso).
         val base = normalizarLink(url)
-        return if (base == null) b else b.copy(versoes = listOf(Versao("cifraclub", base + "simplificada.html", "Simplificada")))
+        return if (base == null) b else b.copy(versoes = versoesConhecidas(base))
+    }
+
+    /**
+     * A API não lista as outras versões: montamos as que o site costuma ter para cada instrumento
+     * (simplificada, cavaquinho, viola caipira). O teste em segundo plano (Fontes.verificar) confirma
+     * quais abrem; as que não abrem ficam por último na página da música.
+     */
+    fun versoesConhecidas(base: String): List<Versao> {
+        val raiz = if (base.endsWith(".html")) base.substringBeforeLast('/') + "/" else base
+        return listOf(
+            "simplificada.html" to "Simplificada",
+            "cavaquinho.html" to "Cavaquinho",
+            "viola-caipira.html" to "Viola caipira",
+        ).map { (arq, rot) -> Versao("cifraclub", raiz + arq, rot) }
     }
 
     /**

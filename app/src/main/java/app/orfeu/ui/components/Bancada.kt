@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -76,29 +83,53 @@ fun tracoLapis(atraso: Int = 40): Float {
 }
 
 /**
+ * Estilo da cota (mono em caixa-alta espaçada) no tamanho [sp] crescendo até [maxEscala].
+ * Nunca fica abaixo de 14 sp de verdade e, com a letra grande, o espaçamento entre as letras diminui
+ * (0,10 em → 0,05 em) para a palavra caber sem ficar miúda.
+ */
+@Composable
+fun estiloCota(sp: Float = 14f, maxEscala: Float = 1.25f): TextStyle {
+    val e = LocalDensity.current.fontScale
+    val tam = spAte(sp.coerceAtLeast(14f), maxEscala)
+    val espaco = when {
+        e >= 1.45f -> 0.05.em
+        e >= 1.15f -> 0.08.em
+        else -> 0.1.em
+    }
+    return Tipo.cota.copy(fontSize = tam, lineHeight = tam * 1.28f, letterSpacing = espaco)
+}
+
+/**
  * Cota: o rótulo de seção da planta do luthier. Mono em caixa-alta espaçada, em [LocalCores].apoio,
  * com a linha de cota indo até a margem e um tique na ponta. O leitor de tela lê como título de seção.
  * [comFilete] false: só o rótulo (quando já há um filete logo embaixo).
+ * Se o rótulo não deixa ao menos 28 dp para a linha, a linha some e o rótulo usa a largura toda
+ * (antes sobrava um risquinho ao lado do texto quebrado).
  */
 @Composable
 fun Cota(texto: String, modifier: Modifier = Modifier, comFilete: Boolean = true, cor: Color = Color.Unspecified) {
     val c = LocalCores.current
     val corTexto = if (cor == Color.Unspecified) c.apoio else cor
-    Row(modifier.fillMaxWidth().semantics { heading() }, verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            texto.uppercase(), style = Tipo.cota, fontSize = spAte(14f, 1.25f), lineHeight = spAte(18f, 1.25f),
-            color = corTexto,
-        )
-        if (comFilete) {
-            val p = tracoLapis()
-            val filete = c.filete
-            Spacer(Modifier.width(10.dp))
-            Canvas(Modifier.weight(1f).height(14.dp)) {
-                val y = size.height / 2f - 3.dp.toPx()
-                val fim = size.width * p
-                val w = FILETE.toPx()
-                drawLine(filete, Offset(0f, y), Offset(fim, y), strokeWidth = w)
-                if (p >= 1f) drawLine(filete, Offset(size.width - w / 2, y), Offset(size.width - w / 2, y + 7.dp.toPx()), strokeWidth = w)
+    val estilo = estiloCota()
+    val medidor = rememberTextMeasurer()
+    val rotulo = texto.uppercase()
+    BoxWithConstraints(modifier.fillMaxWidth().semantics { heading() }) {
+        val larguraTexto = remember(rotulo, estilo) { medidor.measure(rotulo, estilo, maxLines = 1, softWrap = false).size.width }
+        val folga = constraints.maxWidth - larguraTexto - with(LocalDensity.current) { 38.dp.toPx() }
+        val comLinha = comFilete && folga >= 0
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(rotulo, style = estilo, color = corTexto, modifier = if (comLinha) Modifier else Modifier.weight(1f, fill = false))
+            if (comLinha) {
+                val p = tracoLapis()
+                val filete = c.filete
+                Spacer(Modifier.width(10.dp))
+                Canvas(Modifier.weight(1f).height(14.dp)) {
+                    val y = size.height / 2f - 3.dp.toPx()
+                    val fim = size.width * p
+                    val w = FILETE.toPx()
+                    drawLine(filete, Offset(0f, y), Offset(fim, y), strokeWidth = w)
+                    if (p >= 1f) drawLine(filete, Offset(size.width - w / 2, y), Offset(size.width - w / 2, y + 7.dp.toPx()), strokeWidth = w)
+                }
             }
         }
     }
@@ -153,6 +184,8 @@ fun Peca(texto: String, modifier: Modifier = Modifier) {
 /**
  * Linha de ferramenta (Início, Repertório): ícone do ofício em bronze, título forte, apoio embaixo,
  * filete embaixo e "›" no fim. Ocupa metade da altura de um cartão. A linha inteira é um botão (72 dp ou mais).
+ * O título fica sempre numa linha: se não couber, usa [tituloCurto] ("Afinar"); nunca parte uma palavra
+ * ("instrument/o"). O leitor de tela lê o título inteiro.
  */
 @Composable
 fun LinhaFerramenta(
@@ -161,21 +194,32 @@ fun LinhaFerramenta(
     sub: String = "",
     modifier: Modifier = Modifier,
     icTam: Dp = 30.dp,
+    tituloCurto: String? = null,
     onClick: () -> Unit,
 ) {
     val c = LocalCores.current
     Row(
         modifier.fillMaxWidth().toqueVivo().fileteEmbaixo(c.filete)
-            .clickable(role = Role.Button, onClick = onClick).heightIn(min = 74.dp).padding(vertical = 12.dp),
+            .clickable(role = Role.Button, onClickLabel = null, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = if (sub.isEmpty()) titulo else "$titulo. $sub" }
+            .heightIn(min = 74.dp).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(44.dp), contentAlignment = Alignment.CenterStart) {
             Icon(icone, contentDescription = null, tint = c.bronze, modifier = Modifier.size(tamanhoIcone(icTam).coerceAtMost(40.dp)))
         }
         Spacer(Modifier.width(6.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(zeroLimpo(titulo), style = Tipo.corpoForte, fontSize = Tipo.corpoForte.fontSize * 1.05f, color = c.texto)
-            if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = Tipo.apoio, color = c.apoio)
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val medidor = rememberTextMeasurer()
+            val estilo = Tipo.corpoForte
+            val cabe = remember(titulo, estilo, constraints.maxWidth) {
+                medidor.measure(titulo, estilo, maxLines = 1, softWrap = false).size.width <= constraints.maxWidth
+            }
+            val mostrado = if (cabe || tituloCurto == null) titulo else tituloCurto
+            Column(Modifier.fillMaxWidth().clearAndSetSemantics { }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(zeroLimpo(mostrado), style = estilo, color = c.texto, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = Tipo.apoio, color = c.apoio)
+            }
         }
         Icon(Icones.Seta, contentDescription = null, tint = c.apoio, modifier = Modifier.size(22.dp))
     }

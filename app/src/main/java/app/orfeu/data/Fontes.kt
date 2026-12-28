@@ -9,6 +9,11 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Request
 import org.json.JSONArray
@@ -30,12 +35,29 @@ data class Versao(
     val rotulo: String,
     /** detalhe curto: nota dos usuários, tom... */
     val detalhe: String = "",
+    /**
+     * Endereço adivinhado a partir do que a pessoa digitou ("música - cantor"), sem o site confirmar.
+     * Não conta como site no desempate e some da busca quando o teste em segundo plano diz que não abre.
+     */
+    val palpite: Boolean = false,
 )
 
 /** Uma música achada na busca, com todas as versões encontradas nos sites. */
 data class Achado(val titulo: String, val artista: String, val versoes: List<Versao>) {
     val chave: String get() = Fontes.chave(titulo, artista)
     val sites: List<String> get() = versoes.map { Fontes.nome(it.fonte) }.distinct()
+    /** Sites que de fato acharam a música (os endereços adivinhados não contam). */
+    val sitesReais: List<String> get() = versoes.filter { !it.palpite }.map { Fontes.nome(it.fonte) }.distinct()
+    /** Só tem endereços adivinhados. */
+    val soPalpite: Boolean get() = versoes.isNotEmpty() && versoes.all { it.palpite }
+}
+
+/**
+ * Um momento da busca, para mostrar os resultados aos poucos: o que já chegou, quantos sites ainda
+ * faltam responder e, no fim, se nenhum site respondeu por falta de internet.
+ */
+data class ParcialBusca(val achados: List<Achado>, val faltam: Int, val semInternet: Boolean = false) {
+    val terminou: Boolean get() = faltam == 0
 }
 
 /** Um site de cifras. Cada um sabe buscar e ler a própria página; o Orfeu mostra tudo no motor dele. */
@@ -73,44 +95,148 @@ object Fontes {
         return t + "|" + Rede.slug(artista)
     }
 
+    /** Tempo máximo de cada site na busca. */
+    private const val TEMPO_SITE = 15_000L
+
     /**
-     * Procura em todos os sites ao mesmo tempo e junta as versões da mesma música.
-     * Um site fora do ar não atrapalha os outros; só dá erro se nenhum respondeu por falta de internet.
+     * Procura em todos os sites ao mesmo tempo e junta as versões da mesma música. Devolve o resultado
+     * final; para mostrar aos poucos, use [buscarAosPoucos]. Sem internet em todos os sites: IOException.
      */
-    suspend fun buscar(consulta: String): List<Achado> = withContext(Dispatchers.IO) {
+    suspend fun buscar(consulta: String): List<Achado> {
+        var ultimo = ParcialBusca(emptyList(), 0)
+        buscarAosPoucos(consulta).collect { ultimo = it }
+        if (ultimo.semInternet) throw IOException("sem internet")
+        return ultimo.achados
+    }
+
+    /**
+     * Procura em todos os sites ao mesmo tempo e manda o que já chegou a cada site que responde
+     * (o site mais lento não segura a lista). Um site fora do ar não atrapalha os outros.
+     * - A consulta vai sem acento e sem "cifra", "letra", "acordes", "como tocar" ([Texto.limparConsulta]).
+     * - Os endereços adivinhados ([palpites]) entram só quando nenhum resultado real tem título parecido.
+     * - Nada achado: tenta de novo sem a última palavra e com a troca m/n no fim ([Texto.novasTentativas]).
+     * - Nenhum site respondeu por falta de internet: o último envio vem vazio com semInternet (mesmo havendo
+     *   palpite: ele não abriria).
+     */
+    fun buscarAosPoucos(consulta: String, fontes: List<suspend (String) -> List<Achado>> = fontesDaBusca()): Flow<ParcialBusca> = channelFlow {
         val q = consulta.trim()
-        if (q.isEmpty()) return@withContext emptyList()
+        if (q.isEmpty()) {
+            send(ParcialBusca(emptyList(), 0))
+            return@channelFlow
+        }
         // Link colado: abre direto, de qualquer site conhecido (ou tenta ler como página de cifra).
         achaLink(q)?.let { url ->
             val f = paraUrl(url)
             val limpo = f?.endereco(url) ?: url
-            return@withContext listOf(Achado("Abrir este link", nome(f?.id ?: "web"), listOf(Versao(f?.id ?: "web", limpo, "Link colado"))))
+            send(ParcialBusca(listOf(Achado("Abrir este link", nome(f?.id ?: "web"), listOf(Versao(f?.id ?: "web", limpo, "Link colado")))), 0))
+            return@channelFlow
         }
-        val falhasDeRede = java.util.concurrent.atomic.AtomicInteger(0)
-        val tarefas = lista.map { f -> suspend { f.buscar(q) } } + listOf(suspend { BuscaNaWeb.buscar(q) })
-        // Quantas buscas vão de fato à internet (o Cifras.com.br só monta o endereço e nunca falha).
-        val comRede = lista.count { it.usaRede } + 1
-        val partes = supervisorScope {
-            tarefas.map { t ->
-                async {
-                    try {
-                        withTimeoutOrNull(15_000) { t() } ?: emptyList()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: IOException) {
-                        falhasDeRede.incrementAndGet()
-                        emptyList()
-                    } catch (e: Exception) {
-                        emptyList()
+        val crua = Texto.tirarRuido(q)
+        val consultas = listOf(Texto.limparConsulta(q)) + Texto.novasTentativas(Texto.limparConsulta(q))
+        var semRede = false
+        for ((volta, termo) in consultas.withIndex()) {
+            // Enquanto houver outra grafia para tentar, a busca não acabou (a tela não mostra "não achei" no meio).
+            val restam = consultas.size - 1 - volta
+            val reais = java.util.Collections.synchronizedList(mutableListOf<Achado>())
+            val falhasDeRede = java.util.concurrent.atomic.AtomicInteger(0)
+            val faltam = java.util.concurrent.atomic.AtomicInteger(fontes.size)
+            val trava = kotlinx.coroutines.sync.Mutex()
+            suspend fun mandar() = trava.withLock {
+                val copia = synchronized(reais) { reais.toList() }
+                val f = faltam.get()
+                send(ParcialBusca(juntar(comPalpites(copia, palpites(crua, copia.map { it.artista }))), if (f == 0 && copia.isEmpty() && restam > 0) 1 else f))
+            }
+            // Os palpites aparecem logo (não dependem da internet); somem se chegar resultado real parecido.
+            if (palpites(crua, emptyList()).isNotEmpty()) mandar()
+            supervisorScope {
+                fontes.forEach { f ->
+                    launch {
+                        try {
+                            withTimeoutOrNull(TEMPO_SITE) { f(termo) }?.let { reais += it }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: IOException) {
+                            falhasDeRede.incrementAndGet()
+                        } catch (e: Exception) {
+                            // o site mudou ou respondeu com erro: os outros seguem
+                        }
+                        faltam.decrementAndGet()
+                        mandar()
                     }
                 }
-            }.awaitAll()
+            }
+            if (reais.isNotEmpty()) {
+                val copia = synchronized(reais) { reais.toList() }
+                guardarBusca(q, juntar(comPalpites(copia, palpites(crua, copia.map { it.artista }))))
+                return@channelFlow
+            }
+            semRede = falhasDeRede.get() >= fontes.size
+            // Sem internet não adianta tentar outras grafias.
+            if (semRede) break
         }
-        val juntos = juntar(partes.flatten())
-        if (juntos.isEmpty() && falhasDeRede.get() >= comRede) throw IOException("sem internet")
-        if (juntos.isNotEmpty()) guardarBusca(q, juntos)
-        juntos
+        if (semRede) {
+            send(ParcialBusca(emptyList(), 0, semInternet = true))
+            return@channelFlow
+        }
+        // Nada real em nenhuma tentativa: ficam os palpites (o teste em segundo plano tira os que não abrem).
+        val final = juntar(palpites(crua, emptyList()))
+        if (final.isNotEmpty()) guardarBusca(q, final)
+        send(ParcialBusca(final, 0))
+    }.flowOn(Dispatchers.IO)
+
+    /** Os sites que buscam pela internet (o Cifras.com.br só monta o endereço: entra como palpite) e a busca na web. */
+    fun fontesDaBusca(): List<suspend (String) -> List<Achado>> = buildList {
+        lista.filter { it.usaRede }.forEach { f -> add { t -> f.buscar(t) } }
+        add { t -> BuscaNaWeb.buscar(t) }
     }
+
+    /**
+     * Endereços adivinhados (Cifra Club e Cifras.com.br) a partir de "música - cantor" ou "música do cantor".
+     * O "do/da/de" só separa quando o que sobra parece nome de cantor: duas palavras ou mais com
+     * maiúscula ("Chão de Giz do Zé Ramalho") ou parecido com o cantor de um resultado real
+     * ([artistasReais]). Assim "trem das onze adoniram" não vira a música "trem" do cantor "onze adoniram".
+     */
+    fun palpites(q: String, artistasReais: List<String>): List<Achado> {
+        val p = CifraClub.separar(q, artistasReais) ?: return emptyList()
+        val (musica, artista) = p
+        val sm = Rede.slug(musica)
+        val sa = Rede.slug(artista)
+        if (sm.isEmpty() || sa.isEmpty()) return emptyList()
+        return listOf(
+            Achado(
+                musica, artista,
+                listOf(
+                    Versao(FonteCifraClub.id, "https://www.cifraclub.com.br/$sa/$sm/", "Principal", palpite = true),
+                    Versao(FonteCifrasComBr.id, "https://www.cifras.com.br/cifra/$sa/$sm", "Principal", palpite = true),
+                ),
+            ),
+        )
+    }
+
+    /** Junta os palpites aos resultados reais, descartando o palpite quando já há resultado real de título parecido. */
+    fun comPalpites(reais: List<Achado>, palpites: List<Achado>): List<Achado> {
+        val ficam = palpites.filter { p -> reais.none { r -> Texto.parecido(p.titulo, r.titulo) || Texto.parecido(r.titulo, p.titulo) } }
+        return reais + ficam
+    }
+
+    /**
+     * Ordem na tela: antes de fixar, a viva (as que abrem sobem); depois de fixar, quem já estava fica no lugar
+     * (as que sumiram saem) e o que chegou depois entra no fim, na ordem viva.
+     */
+    fun ordemNaTela(viva: List<Achado>, fixa: List<String>?): List<Achado> {
+        if (fixa == null) return viva
+        val porChave = viva.associateBy { it.chave }
+        val ja = fixa.mapNotNull { porChave[it] }
+        val vistas = fixa.toHashSet()
+        return ja + viva.filter { it.chave !in vistas }
+    }
+
+    /** Tira da lista os endereços adivinhados que o teste disse que não abrem (e a música que ficou sem versão). */
+    fun semPalpitesFechados(a: List<Achado>, estado: Map<String, Boolean>): List<Achado> =
+        a.mapNotNull { ach ->
+            val v = ach.versoes.filterNot { it.palpite && estado[it.url] == false }
+            if (v.isEmpty()) null else if (v.size == ach.versoes.size) ach else ach.copy(versoes = v)
+        }
 
     /** Últimas buscas feitas: ao voltar da página da música, a lista de resultados aparece de novo sem buscar outra vez. */
     private val buscas = object : LinkedHashMap<String, List<Achado>>(8, 0.75f, true) {
@@ -149,7 +275,11 @@ object Fontes {
         val ordem = lista.map { it.id } + "web"
         return mapa.values.map { a -> a.copy(versoes = a.versoes.sortedBy { v -> ordem.indexOf(v.fonte).let { if (it < 0) 99 else it } }) }
             // Músicas achadas em mais sites tendem a ser a certa: sobem, mantendo a ordem da busca no empate.
-            .withIndex().sortedWith(compareByDescending<IndexedValue<Achado>> { it.value.sites.size.coerceAtMost(2) }.thenBy { it.index })
+            // Endereço adivinhado não conta como site (e a música só de palpite fica depois das reais).
+            .withIndex().sortedWith(
+                compareByDescending<IndexedValue<Achado>> { it.value.sitesReais.size.coerceAtMost(2) }
+                    .thenBy { if (it.value.soPalpite) 1 else 0 }.thenBy { it.index },
+            )
             .map { it.value }
     }
 
@@ -171,7 +301,7 @@ object Fontes {
         _acessivel.value[url]?.let { return it }
         val ok = testes.withPermit {
             _acessivel.value[url] ?: try {
-                baixar(url)
+                baixar(url, usarCopia = false)
                 true
             } catch (e: CancellationException) {
                 throw e
@@ -215,20 +345,65 @@ object Fontes {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CifraBaixada>?) = size > 24
     }
 
-    /** Baixa e lê a cifra de qualquer site, sempre mostrada no motor do Orfeu. */
-    suspend fun baixar(url: String): CifraBaixada = withContext(Dispatchers.IO) {
+    /**
+     * Baixa e lê a cifra de qualquer site, sempre mostrada no motor do Orfeu. Cada cifra baixada fica
+     * gravada no aparelho ([CopiasDeCifra]); sem internet, com [usarCopia], volta a cópia gravada com
+     * copiaGuardada = true (a tela avisa). O teste de "abre ou não" passa usarCopia = false.
+     */
+    suspend fun baixar(url: String, usarCopia: Boolean = true): CifraBaixada = withContext(Dispatchers.IO) {
         synchronized(guardadas) { guardadas[url] }?.let { return@withContext it }
         val f = paraUrl(url)
         val endereco = enderecoParaBaixar(url)
         // Cifra Club: API do app primeiro, depois a página, depois o navegador oculto.
-        val b = if (f === FonteCifraClub) {
-            CifraClub.baixar(endereco)
-        } else {
-            val html = Rede.pagina(endereco)
-            if (f != null) f.lerPagina(html, endereco) else Generica.lerPagina(html, endereco)
+        val b = try {
+            if (f === FonteCifraClub) {
+                CifraClub.baixar(endereco)
+            } else {
+                val html = Rede.pagina(endereco)
+                if (f != null) f.lerPagina(html, endereco) else Generica.lerPagina(html, endereco)
+            }
+        } catch (e: IOException) {
+            if (usarCopia) CopiasDeCifra.ler(url)?.let { return@withContext it.copy(copiaGuardada = true) }
+            throw e
         }
         synchronized(guardadas) { guardadas[url] = b }
+        CopiasDeCifra.gravar(url, b)
         b
+    }
+
+    /** Aviso para a cifra que veio da cópia gravada no aparelho. */
+    const val AVISO_COPIA = "Sem internet: mostrando a cópia guardada"
+
+    /** "Simplificada (fácil)": o nome do site e a palavra que a pessoa procura. */
+    fun rotuloVisivel(v: Versao): String =
+        if (v.rotulo.contains("simplificada", ignoreCase = true)) "Simplificada (fácil)" else v.rotulo
+
+    /** A versão é para o instrumento [id] ("viola" ou "cavaco")? Pelo nome ou pelo endereço. */
+    fun versaoDoInstrumento(v: Versao, id: String): Boolean {
+        val t = Texto.normalizar(v.rotulo + " " + v.url.substringAfterLast('/'))
+        return when (id) {
+            "cavaco" -> t.contains("cavaco") || t.contains("cavaquinho")
+            "viola" -> t.contains("viola")
+            else -> false
+        }
+    }
+
+    /**
+     * Versão da música para o instrumento escolhido (índice em INSTRUMENTOS: 1 viola, 2 cavaquinho),
+     * que não esteja marcada como "não abre". Violão: null (a principal já é de violão).
+     */
+    fun versaoParaInstrumento(versoes: List<Versao>, instrumento: Int, estado: Map<String, Boolean>): Versao? {
+        val id = app.orfeu.tuner.INSTRUMENTOS.getOrNull(instrumento)?.id ?: return null
+        if (id == "violao") return null
+        return versoes.filter { versaoDoInstrumento(it, id) && estado[it.url] != false }
+            .sortedBy { if (estado[it.url] == true) 0 else 1 }.firstOrNull()
+    }
+
+    /** "Tem versão para cavaquinho" / "Tem versão para viola caipira", ou null. Para a página da música. */
+    fun avisoVersaoInstrumento(versoes: List<Versao>, instrumento: Int, estado: Map<String, Boolean>): String? {
+        versaoParaInstrumento(versoes, instrumento, estado) ?: return null
+        val nome = app.orfeu.tuner.INSTRUMENTOS[instrumento].nome.replaceFirstChar { it.lowercase() }
+        return "Tem versão para $nome"
     }
 
     /**

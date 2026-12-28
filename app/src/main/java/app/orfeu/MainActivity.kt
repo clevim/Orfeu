@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.navigation.NavBackStackEntry
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -91,8 +92,12 @@ class MainActivity : ComponentActivity() {
             val repertorioPronto by Repertorio.pronto.collectAsState()
             val escopo = rememberCoroutineScope()
             LaunchedEffect(Unit) { Repertorio.carregar(applicationContext) }
-            val ajustes = ajustesLidos
-            val claro = ajustes?.claro ?: false
+            // No primeiro uso segue o tema do Android (claro ou escuro do sistema); depois que a pessoa mexe no
+            // "Modo claro" dos Ajustes, vale a escolha dela. As telas recebem o tema já resolvido.
+            val sistemaEscuro = isSystemInDarkTheme()
+            val lidos = ajustesLidos
+            val claro = if (lidos != null && lidos.temaEscolhido) lidos.claro else !sistemaEscuro
+            val ajustes = lidos?.let { if (it.claro == claro) it else it.copy(claro = claro) }
             // Ícones da barra de cima e da de baixo escuros no modo creme e claros no modo azul,
             // seguindo o tema do app (e não o modo escuro do Android).
             DisposableEffect(claro) {

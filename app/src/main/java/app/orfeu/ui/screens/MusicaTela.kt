@@ -114,6 +114,11 @@ import app.orfeu.data.SobreMusica
 import app.orfeu.data.Tamanhos
 import app.orfeu.data.Versao
 import app.orfeu.data.Video
+import app.orfeu.data.afinacaoIndiceDosAcordes
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.layout.onSizeChanged
 import app.orfeu.data.YouTube
 import app.orfeu.music.Acordes
 import app.orfeu.music.Cifra
@@ -272,6 +277,8 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
             }
             cifra == null -> Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) { CarregandoOrfeu("Buscando a cifra…") }
             else -> {
+                // Sem internet, a cópia guardada: avisa (a cifra pode estar desatualizada).
+                if (cifra?.copiaGuardada == true) Text(Fontes.AVISO_COPIA + ".", style = Tipo.apoio, color = c.apoio)
                 // Uma ação principal, na largura toda. Salvar e Ouvir embaixo, meio a meio.
                 BotaoOuro(
                     "Tocar a cifra", Modifier.fillMaxWidth(), altura = 60.dp, fonte = 19, icone = Icones.Tocar, maxLinhas = 1,
@@ -299,6 +306,7 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
                     0 -> ConteudoAcordes(
                         cifra, acordes, ajustes, ordenadas, escolhida, estadoVersoes,
                         abrirVersoes = { verVersoes = true },
+                        escolherVersao = { u -> automatico = false; if (escolhida != u) escolhida = u },
                     )
                     1 -> ConteudoLetra(cifra, erro)
                     2 -> Ouvir(if (nomeArtista.isNotBlank()) "$nomeMusica $nomeArtista" else nomeMusica, cifra?.youtubeId.orEmpty()) {
@@ -354,33 +362,42 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
 /**
  * Abas discretas no estilo cota: rótulos em mono caixa-alta, a escolhida em texto forte com um traste de bronze
  * embaixo (não depende só da cor), e um filete sob a fileira. O traste desliza de uma aba para a outra em 220 ms.
- * Com a letra grande, viram duas fileiras (2 + 2) para os rótulos caberem inteiros em 320 dp.
+ * Os rótulos são medidos: se algum não couber inteiro (com folga) no seu quarto da largura, viram duas
+ * fileiras (2 + 2). Antes a troca dependia só da letra grande e, em 411 dp com 130%, "ACORDES" encostava em "LETRA".
  */
 @Composable
 private fun AbasMusica(atual: Int, escolher: (Int) -> Unit) {
     val c = LocalCores.current
     val anima = animacoesLigadas()
-    val tam = spAte(14f, 1.3f)
-    val fileiras = if (letraGrande()) ABAS_MUSICA.indices.chunked(2) else listOf(ABAS_MUSICA.indices.toList())
-    Column(Modifier.fillMaxWidth().selectableGroup()) {
-        fileiras.forEach { fileira ->
-            BoxWithConstraints(Modifier.fillMaxWidth().fileteEmbaixo(c.filete)) {
-                val largura = maxWidth / fileira.size
-                val pos = fileira.indexOf(atual)
-                val x by animateDpAsState(largura * pos.coerceAtLeast(0), tween(if (anima) 220 else 0), label = "indicadorAba")
-                if (pos >= 0) Box(Modifier.align(Alignment.BottomStart).offset(x = x).width(largura).height(4.dp).padding(horizontal = 10.dp).background(c.bronze))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    fileira.forEach { i ->
-                        val ativo = i == atual
-                        Box(
-                            Modifier.weight(1f).heightIn(min = ALVO_MIN).selectable(selected = ativo, role = Role.Tab) { escolher(i) }.padding(horizontal = 2.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                ABAS_MUSICA[i].uppercase(), style = Tipo.cota, fontSize = tam, lineHeight = tam * 1.2f,
-                                fontWeight = if (ativo) FontWeight.Bold else FontWeight.Medium, color = if (ativo) c.texto else c.apoio,
-                                maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
-                            )
+    val estilo = estiloCota(14f, 1.3f)
+    val estiloForte = estilo.copy(fontWeight = FontWeight.Bold)
+    val medidor = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val folga = with(LocalDensity.current) { 8.dp.toPx() }
+        val parte = constraints.maxWidth / ABAS_MUSICA.size
+        val cabem = remember(estiloForte, parte) {
+            ABAS_MUSICA.all { medidor.measure(it.uppercase(), estiloForte, maxLines = 1, softWrap = false).size.width + folga <= parte }
+        }
+        val fileiras = if (cabem) listOf(ABAS_MUSICA.indices.toList()) else ABAS_MUSICA.indices.chunked(2)
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            fileiras.forEach { fileira ->
+                BoxWithConstraints(Modifier.fillMaxWidth().fileteEmbaixo(c.filete)) {
+                    val largura = maxWidth / fileira.size
+                    val pos = fileira.indexOf(atual)
+                    val x by animateDpAsState(largura * pos.coerceAtLeast(0), tween(if (anima) 220 else 0), label = "indicadorAba")
+                    if (pos >= 0) Box(Modifier.align(Alignment.BottomStart).offset(x = x).width(largura).height(4.dp).padding(horizontal = 10.dp).background(c.bronze))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        fileira.forEach { i ->
+                            val ativo = i == atual
+                            Box(
+                                Modifier.weight(1f).heightIn(min = ALVO_MIN).selectable(selected = ativo, role = Role.Tab) { escolher(i) }.padding(horizontal = 2.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    ABAS_MUSICA[i].uppercase(), style = if (ativo) estiloForte else estilo,
+                                    color = if (ativo) c.texto else c.apoio, maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     }
                 }
@@ -400,9 +417,12 @@ private fun EtiquetaMusica(
     val c = LocalCores.current
     Etiqueta {
         val cabeca = juntarInfo(listOfNotNull("Cifra", versao?.let { rotuloVersao(it) })).uppercase()
-        Text(cabeca, style = Tipo.ficha, fontSize = spAte(14f, 1.3f), color = c.apoio)
+        val grande = letraGrande()
+        Text(cabeca, style = estiloCota(14f, 1.3f), color = c.apoio)
         Spacer(Modifier.height(6.dp))
-        Text(zeroLimpo(titulo), style = Tipo.tituloMusica, fontSize = spAte(40f, 1.25f), lineHeight = spAte(46f, 1.25f), color = c.texto, modifier = Modifier.semantics { heading() })
+        // Com a letra grande o nome cresce menos (até 110%): em 320 × 600 o "Tocar a cifra" tem de aparecer sem rolar.
+        val escTitulo = if (grande) 1.1f else 1.25f
+        Text(zeroLimpo(titulo), style = Tipo.tituloMusica, fontSize = spAte(40f, escTitulo), lineHeight = spAte(46f, escTitulo), color = c.texto, modifier = Modifier.semantics { heading() })
         if (artista.isNotBlank()) Text(zeroLimpo(artista), style = Tipo.corpo, color = c.apoio)
         Spacer(Modifier.height(14.dp))
         val colunas = listOf(
@@ -415,7 +435,7 @@ private fun EtiquetaMusica(
             val (rot, valor, sub) = colunas[i]
             val toque = if (i == 2 && verVersoes != null) Modifier.toqueVivo().clickable(role = Role.Button, onClickLabel = "Escolher outra versão", onClick = verVersoes) else Modifier
             Column(m.then(toque).padding(horizontal = 8.dp, vertical = 10.dp)) {
-                Text(rot.uppercase(), style = Tipo.cota, fontSize = spAte(13f, 1.15f), lineHeight = spAte(16f, 1.15f), color = c.apoio, maxLines = 1, softWrap = false)
+                Text(rot.uppercase(), style = estiloCota(14f, 1.15f), color = c.apoio, maxLines = 1, softWrap = false)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(zeroLimpo(valor), style = Tipo.numero, fontSize = spAte(28f, 1.15f), lineHeight = spAte(32f, 1.15f), color = c.texto, maxLines = 1, softWrap = false)
                     if (i == 2 && verVersoes != null) Icon(Icones.Seta, contentDescription = null, tint = c.bronze, modifier = Modifier.size(20.dp))
@@ -423,13 +443,20 @@ private fun EtiquetaMusica(
                 if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = Tipo.apoio, fontSize = spAte(15f, 1.3f), lineHeight = spAte(19f, 1.3f), color = c.apoio, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (letraGrande()) {
-            // Letra grande: a ficha vira linhas (lado a lado, "ACORDES" não cabia em 320 dp).
-            Column(Modifier.fillMaxWidth().fileteEmbaixo(c.filete, topo = true)) {
-                colunas.indices.forEach { i ->
-                    celula(i, Modifier.fillMaxWidth().then(if (i < 2) Modifier.fileteEmbaixo(c.filete) else Modifier))
-                }
-            }
+        // Três colunas só quando os rótulos ("ACORDES", "VERSÃO") cabem inteiros na coluna; senão (letra grande,
+        // ou 320 dp com 130%) a ficha vira uma linha compacta.
+        val medidor = rememberTextMeasurer()
+        val estRot = estiloCota(14f, 1.15f)
+        val folgaCol = with(LocalDensity.current) { 22.dp.toPx() }
+        var larguraFicha by remember { mutableIntStateOf(0) }
+        val colunasCabem = larguraFicha > 0 && remember(estRot, larguraFicha) {
+            colunas.all { medidor.measure(it.first.uppercase(), estRot, maxLines = 1, softWrap = false).size.width + folgaCol <= larguraFicha / 3f }
+        }
+        Box(Modifier.fillMaxWidth().height(0.dp).onSizeChanged { larguraFicha = it.width })
+        if (grande || !colunasCabem) {
+            // Letra grande: a ficha vira uma linha compacta que quebra entre os itens ("TOM G · 3 ACORDES · VERSÃO 1/4 ›").
+            // Antes eram três linhas altas e o "Tocar a cifra" ficava fora da primeira tela em celular baixo.
+            FichaCompacta(colunas.map { it.first to it.second }, verVersoes)
         } else {
             Row(
                 Modifier.fillMaxWidth().height(IntrinsicSize.Min)
@@ -444,10 +471,39 @@ private fun EtiquetaMusica(
     }
 }
 
-/** A versão "Simplificada" dos sites aparece como "Versão fácil" (a palavra que a pessoa procura). */
+/** A versão "Simplificada" dos sites aparece como "Simplificada (fácil)": o nome do site e a palavra que a pessoa procura. */
 private fun versaoFacil(v: Versao) = v.rotulo.contains("simplificada", ignoreCase = true)
 
-private fun rotuloVersao(v: Versao) = if (versaoFacil(v)) "Versão fácil" else v.rotulo
+private fun rotuloVersao(v: Versao) = Fontes.rotuloVisivel(v)
+
+/**
+ * A ficha técnica numa linha que quebra entre os itens (letra grande): rótulo em cota e valor em mono.
+ * "VERSÃO 1/4 ›" é um botão (52 dp de altura) quando há outras versões.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FichaCompacta(itens: List<Pair<String, String>>, abrirVersoes: (() -> Unit)?) {
+    val c = LocalCores.current
+    val estiloRot = estiloCota(14f, 1.15f)
+    val tam = spAte(24f, 1.15f)
+    Column(Modifier.fillMaxWidth().fileteEmbaixo(c.filete, topo = true).padding(top = 6.dp, bottom = 2.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            itens.forEachIndexed { i, (rot, valor) ->
+                val versao = i == itens.lastIndex && abrirVersoes != null
+                val toque = if (versao) Modifier.toqueVivo().clickable(role = Role.Button, onClickLabel = "Escolher outra versão", onClick = abrirVersoes!!) else Modifier
+                Row(
+                    toque.heightIn(min = if (versao) ALVO_MIN else 40.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(rot.uppercase(), style = estiloRot, color = c.apoio, maxLines = 1, softWrap = false)
+                    Spacer(Modifier.width(6.dp))
+                    Text(zeroLimpo(valor), style = Tipo.numero, fontSize = tam, lineHeight = tam * 1.15f, color = c.texto, maxLines = 1, softWrap = false)
+                    if (versao) Icon(Icones.Seta, contentDescription = null, tint = c.bronze, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun LinhaVersao(v: Versao, escolhida: Boolean, naoAbre: Boolean, onClick: () -> Unit) {
@@ -480,7 +536,7 @@ private fun LinhaVersao(v: Versao, escolhida: Boolean, naoAbre: Boolean, onClick
 @Composable
 private fun ConteudoAcordes(
     cifra: CifraBaixada?, acordes: List<String>, ajustes: Ajustes, ordenadas: List<Versao>, escolhida: String,
-    estado: Map<String, Boolean>, abrirVersoes: () -> Unit,
+    estado: Map<String, Boolean>, abrirVersoes: () -> Unit, escolherVersao: (String) -> Unit = {},
 ) {
     val c = LocalCores.current
     if (cifra == null) return
@@ -489,13 +545,26 @@ private fun ConteudoAcordes(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (acordes.isNotEmpty()) {
                 Cota("Acordes desta música", Modifier.padding(top = 4.dp))
-                FaixaAcordes(acordes, ajustes.instrumentoAcordes, ajustes.afinacaoViola, comTitulo = false, aoTocar = { balao = it })
+                FaixaAcordes(acordes, ajustes.instrumentoAcordes, ajustes.afinacaoIndiceDosAcordes, comTitulo = false, aoTocar = { balao = it })
                 Text(
-                    tituloFaixaAcordes(ajustes.instrumentoAcordes, ajustes.afinacaoViola) + ". Toque num acorde para ver maior.",
+                    tituloFaixaAcordes(ajustes.instrumentoAcordes, ajustes.afinacaoIndiceDosAcordes) + ". Toque num acorde para ver maior.",
                     style = Tipo.apoio, color = c.apoio,
                 )
             } else {
                 Text("Esta versão não tem acordes reconhecidos.", style = Tipo.corpo, color = c.apoio)
+            }
+            // "Tem versão para cavaquinho": o arranjo do site para o instrumento dos desenhos, a um toque.
+            val paraInstrumento = remember(ordenadas, ajustes.instrumentoAcordes, estado) {
+                Fontes.versaoParaInstrumento(ordenadas, ajustes.instrumentoAcordes, estado)
+            }
+            val aviso = remember(ordenadas, ajustes.instrumentoAcordes, estado) {
+                Fontes.avisoVersaoInstrumento(ordenadas, ajustes.instrumentoAcordes, estado)
+            }
+            if (paraInstrumento != null && aviso != null && paraInstrumento.url != escolhida) {
+                Spacer(Modifier.height(4.dp))
+                BotaoCartao(aviso, Modifier.fillMaxWidth(), fonte = 17, icone = Icones.Afinar, descricao = "$aviso. Abrir essa versão") {
+                    escolherVersao(paraInstrumento.url)
+                }
             }
             if (ordenadas.size > 1) {
                 val outras = ordenadas.count { it.url != escolhida }
@@ -512,8 +581,8 @@ private fun ConteudoAcordes(
                         if (temFacil) {
                             Text(
                                 buildAnnotatedString {
-                                    append("Tem uma ")
-                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = c.texto)) { append("versão fácil") }
+                                    append("Tem uma versão ")
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = c.texto)) { append("simplificada (fácil)") }
                                     append(", para quem está começando")
                                 },
                                 style = Tipo.apoio, color = c.apoio,
@@ -523,13 +592,14 @@ private fun ConteudoAcordes(
                         }
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text("Ver", style = Tipo.botao, color = c.bronze, maxLines = 1, softWrap = false)
-                    Icon(Icones.Seta, contentDescription = null, tint = c.bronze, modifier = Modifier.size(22.dp))
+                    // Com a letra grande fica só a seta: o "Ver" roubava a largura e o título quebrava em três linhas.
+                    if (!letraGrande()) Text("Ver", style = Tipo.botao, color = c.bronze, maxLines = 1, softWrap = false)
+                    Icon(Icones.Seta, contentDescription = null, tint = c.bronze, modifier = Modifier.size(if (letraGrande()) 30.dp else 22.dp))
                 }
             }
         }
     }
-    balao?.let { a -> BalaoAcorde(a, ajustes.instrumentoAcordes, ajustes.afinacaoViola) { balao = null } }
+    balao?.let { a -> BalaoAcorde(a, ajustes.instrumentoAcordes, ajustes.afinacaoIndiceDosAcordes) { balao = null } }
 }
 
 @Composable

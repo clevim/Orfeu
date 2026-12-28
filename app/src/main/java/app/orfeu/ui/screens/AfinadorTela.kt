@@ -287,7 +287,10 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         Estado.OUVINDO -> when {
             tocando -> "Ouça a nota" to "Tocando ${notaEscrita(af.cordas[l.tocandoNota].nome)}. Compare com a sua corda."
             auto -> "Toque uma corda" to "Deixe a corda soar. O Orfeu acha qual é."
-            inst.emPares -> "Toque o ${cd.numero.replace('ª', 'º')} par" to "Afine as duas cordas do par, uma de cada vez."
+            // O Orfeu aceita qualquer uma das duas cordas do par (a fina ou a grossa): a pessoa afina as duas.
+            inst.emPares && cd.outra != null -> "Toque o ${cd.numero.replace('ª', 'º')} par" to
+                "Afine as duas cordas do par, a fina e a grossa, uma de cada vez. O Orfeu reconhece as duas."
+            inst.emPares -> "Toque o ${cd.numero.replace('ª', 'º')} par" to "Afine as duas cordas do par, uma de cada vez (as duas têm a mesma nota)."
             else -> "Toque a ${cd.numero} corda" to "Toque o ${notaEscrita(cd.nome)} e deixe soar."
         }
         Estado.GRAVE -> "Aperte a corda um pouco" to "O ${notaEscrita(cd.nome)} está baixo. Gire a tarraxa devagar."
@@ -326,11 +329,17 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
             // Letra grande: instrumento e afinação numa linha só, e a escolha abre numa folha (sobra lugar para a roseta).
             LinhaInstrumento(inst.nome + if (inst.afinacoes.size > 1) " · ${af.nome}" else "") { trocarAberto = true }
         } else {
-            SeletorInstrumento(instIdx) { vm.escolher(it, 0) }
+            SeletorInstrumento(instIdx) { vm.escolher(it, vm.afinacaoGuardada(it)) }
             if (inst.afinacoes.size > 1) {
                 // Um seletor só ("Cebolão em Mi ▾") no lugar de uma fileira de botões por afinação.
                 SeletorAfinacao(inst.afinacoes.map { it.nome }, afIdx) { vm.escolher(instIdx, it) }
             }
+        }
+
+        // Sem o microfone, o pedido vem antes da roseta: o botão "Permitir o microfone" aparece sem rolar
+        // (em 320 × 600 dp com letra 2.0 ele ficava lá embaixo, depois da roseta).
+        if (!permitido) {
+            CartaoMicrofone(negadoDeVez = negado && negadoDeVez, aoPermitir = { pedir.launch(Manifest.permission.RECORD_AUDIO) }, aoAjustes = { abrirAjustesDoApp(ctx) })
         }
 
         // ---- Roseta: a escala de cents é o anel de tesselas e a nota fica dentro da boca do violão
@@ -341,7 +350,7 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
 
         // ---- Recado (ou o pedido do microfone)
         when {
-            !permitido -> CartaoMicrofone(negadoDeVez = negado && negadoDeVez, aoPermitir = { pedir.launch(Manifest.permission.RECORD_AUDIO) }, aoAjustes = { abrirAjustesDoApp(ctx) })
+            !permitido -> {}
             mic == Microfone.FALHOU -> CartaoAviso(
                 Icones.Microfone, "O microfone não respondeu",
                 "Feche outros apps que estejam usando o microfone (chamada, gravador) e tente de novo.",
@@ -383,7 +392,7 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     }
 
     if (trocarAberto) {
-        FolhaInstrumento(instIdx, afIdx, fechar = { trocarAberto = false }) { i, a -> vm.escolher(i, a) }
+        FolhaInstrumento(instIdx, afIdx, fechar = { trocarAberto = false }) { i, a -> vm.escolher(i, if (a < 0) vm.afinacaoGuardada(i) else a) }
     }
 }
 
@@ -405,8 +414,8 @@ private fun anguloTessela(i: Float): Float = 180f + (i + 0.5f) * 180f / TESSELAS
 @Composable
 private fun Roseta(l: Leitura, nota: String, rotulo: String, cor: Color, ativo: Boolean, brilho: Float, semAnimacao: Boolean) {
     val c = LocalCores.current
-    // No claro a roseta continua escura (a boca do violão é escura de verdade): uma "ilha" de Ébano.
-    val k = c.ilha()
+    // No claro a roseta fica num creme escurecido (antes era uma ilha preta no meio da tela clara).
+    val k = c.roseta()
     val dens = LocalDensity.current
     val medindo = l.estado != Estado.OUVINDO
     val alvo = if (medindo) l.cents.toFloat().coerceIn(-50f, 50f) else 0f
@@ -546,6 +555,23 @@ private fun Roseta(l: Leitura, nota: String, rotulo: String, cor: Color, ativo: 
             Text("AGUDO ›", style = estilo, color = c.apoio, maxLines = 1)
         }
     }
+}
+
+/**
+ * Cores da roseta. No escuro, as do tema. No claro, um disco de creme escurecido: as tesselas apagadas são enfeite
+ * (contraste baixo de propósito, como no escuro); o ponteiro, a tessela-alvo verde, o grave/agudo, o bronze e as
+ * marcas ficam a 3:1 ou mais sobre o disco e sobre as tesselas; a nota (texto) a 10:1 sobre a boca.
+ */
+internal fun Cores.roseta(): Cores = when {
+    !claro -> this
+    contraste -> copy(
+        fundo = Color(0xFFEDE3D1), tessela = Color(0xFFD8CBB3), folhaApagada = Color(0xFFD8CBB3),
+        barra = Color(0xFFE2D6C0), cartao = Color(0xFFE2D6C0), sup2 = Color(0xFFD6C8AE), boca = Color(0xFFD9C9AB),
+    )
+    else -> copy(
+        fundo = Color(0xFFE6D9C2), tessela = Color(0xFFD3C4A9), folhaApagada = Color(0xFFD3C4A9),
+        barra = Color(0xFFDCCDB2), cartao = Color(0xFFDCCDB2), sup2 = Color(0xFFCFBEA0), boca = Color(0xFFD2BF9F),
+    )
 }
 
 /** Um setor de anel (tessela) entre [r0] e [r1], começando em [a0] graus e varrendo [varre] graus. */
@@ -902,31 +928,33 @@ private fun Acao(icone: ImageVector, texto: String, descricao: String, modifier:
 
 @Composable
 private fun CartaoMicrofone(negadoDeVez: Boolean, aoPermitir: () -> Unit, aoAjustes: () -> Unit) {
+    // O botão vem logo abaixo do título; as explicações vêm depois (antes era preciso rolar para achar o botão).
     CartaoAviso(
         Icones.Microfone, "Deixe o Orfeu ouvir",
         "Para saber se a corda está afinada, o Orfeu escuta pelo microfone. Nada é gravado nem enviado.",
+        botoesPrimeiro = true,
     ) {
         val c = LocalCores.current
         if (negadoDeVez) {
+            BotaoOuro("Abrir os ajustes do celular", Modifier.fillMaxWidth(), onClick = aoAjustes)
             Text(
                 "O celular bloqueou o microfone para o Orfeu. Abra os ajustes, toque em Permissões e ligue o Microfone.",
                 style = Tipo.corpo.copy(fontSize = spAte(17f, 1.5f), lineHeight = spAte(24f, 1.5f)), color = c.texto,
             )
-            BotaoOuro("Abrir os ajustes do celular", Modifier.fillMaxWidth(), onClick = aoAjustes)
         } else {
+            BotaoOuro("Permitir o microfone", Modifier.fillMaxWidth(), onClick = aoPermitir)
             // Avisa antes: a pergunta do Android fala em "gravar áudio" e assustava.
             Text(
                 "O celular vai perguntar se pode \u201cgravar áudio\u201d. Pode permitir: o Orfeu só escuta.",
                 style = Tipo.corpoForte.copy(fontSize = spAte(17f, 1.5f), lineHeight = spAte(24f, 1.5f)), color = c.texto,
             )
-            BotaoOuro("Permitir o microfone", Modifier.fillMaxWidth(), onClick = aoPermitir)
         }
         Text("Sem o microfone, toque em “Tocar a nota” e afine de ouvido.", style = Tipo.apoio.copy(fontSize = spAte(16f, 1.5f), lineHeight = spAte(22f, 1.5f)), color = c.apoio)
     }
 }
 
 @Composable
-private fun CartaoAviso(icone: ImageVector, titulo: String, texto: String, botoes: @Composable () -> Unit) {
+private fun CartaoAviso(icone: ImageVector, titulo: String, texto: String, botoesPrimeiro: Boolean = false, botoes: @Composable () -> Unit) {
     val c = LocalCores.current
     val forma = RoundedCornerShape(RAIO_CARTAO)
     Column(
@@ -941,8 +969,9 @@ private fun CartaoAviso(icone: ImageVector, titulo: String, texto: String, botoe
         val tam = spAte(22f, 1.3f)
         val estiloTitulo = Tipo.instrucao.copy(fontSize = tam, lineHeight = tam * 1.25f)
         if (LocalDensity.current.fontScale > 1.3f) {
-            // letra grande: o título ocupa a largura toda, com o selo em cima
-            selo()
+            // letra grande: o título ocupa a largura toda, com o selo em cima (sem selo quando o botão vem logo
+            // abaixo do título: assim ele aparece sem rolar)
+            if (!botoesPrimeiro) selo()
             Text(titulo, style = estiloTitulo, color = c.texto, modifier = Modifier.semantics { heading() })
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -950,8 +979,9 @@ private fun CartaoAviso(icone: ImageVector, titulo: String, texto: String, botoe
                 Text(titulo, style = estiloTitulo, color = c.texto, modifier = Modifier.weight(1f).semantics { heading() })
             }
         }
+        if (botoesPrimeiro) botoes()
         Text(texto, style = Tipo.corpo.copy(fontSize = spAte(17f, 1.5f), lineHeight = spAte(24f, 1.5f)), color = c.apoio)
-        botoes()
+        if (!botoesPrimeiro) botoes()
     }
 }
 
@@ -1071,7 +1101,7 @@ private val CURTOS = listOf("Violão", "Viola", "Cavaco")
 
 /**
  * Violão | Viola caipira | Cavaquinho em chips (pílula). Cada chip tem a largura do nome; se não couberem,
- * os nomes encurtam aos poucos ("Cavaco", depois "Viola"). O escolhido é bronze cheio e leva ✓ (não depende só da cor).
+ * os nomes encurtam aos poucos ("Viola", depois "Cavaco"). O escolhido é bronze cheio e leva ✓ (não depende só da cor).
  */
 @Composable
 private fun SeletorInstrumento(atual: Int, escolher: (Int) -> Unit) {
@@ -1087,9 +1117,10 @@ private fun SeletorInstrumento(atual: Int, escolher: (Int) -> Unit) {
         fun larguras(nomes: List<String>) = nomes.mapIndexed { i, nome ->
             with(dens) { medidor.measure(nome, estilo).size.width.toDp() } + folga + if (i == atual) visto else 0.dp
         }
-        // Primeiro os nomes inteiros; depois "Cavaco"; por último também "Viola".
+        // Primeiro os nomes inteiros; depois "Viola" (o "Cavaquinho" fica inteiro, igual ao resto do app);
+        // por último também "Cavaco".
         val inteiros = INSTRUMENTOS.map { it.nome }
-        val opcoes = listOf(inteiros, inteiros.mapIndexed { i, n -> if (i == 2) CURTOS[2] else n }, CURTOS)
+        val opcoes = listOf(inteiros, inteiros.mapIndexed { i, n -> if (i == 1) CURTOS[1] else n }, CURTOS)
         val nomes = opcoes.firstOrNull { larguras(it).fold(0.dp) { a, b -> a + b } + vao * 2 <= maxWidth } ?: CURTOS
         val pesos = larguras(nomes)
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(vao)) {
@@ -1154,7 +1185,7 @@ private fun FolhaInstrumento(inst: Int, afin: Int, fechar: () -> Unit, escolher:
         ) {
             RotuloGrupo("Instrumento")
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                INSTRUMENTOS.forEachIndexed { i, ins -> OpcaoFolha(ins.nome, i == inst) { escolher(i, 0); if (INSTRUMENTOS[i].afinacoes.size == 1) fechar() } }
+                INSTRUMENTOS.forEachIndexed { i, ins -> OpcaoFolha(ins.nome, i == inst) { escolher(i, -1); if (INSTRUMENTOS[i].afinacoes.size == 1) fechar() } }
             }
             val atual = INSTRUMENTOS[inst.coerceIn(0, INSTRUMENTOS.size - 1)]
             if (atual.afinacoes.size > 1) {

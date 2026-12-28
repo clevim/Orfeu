@@ -116,6 +116,16 @@ import app.orfeu.ui.components.toqueVivo
 import app.orfeu.ui.theme.AtkinsonMono
 import app.orfeu.ui.theme.*
 import app.orfeu.ui.components.*
+import app.orfeu.music.Capotraste
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableFloatStateOf
 import app.orfeu.ui.theme.LocalCores
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
@@ -162,7 +172,10 @@ fun ManterTelaAcesa() {
 
 private const val VEL_MIN = 1
 private const val VEL_MAX = 6
-private val ESCALAS = listOf(1f, 1.4f, 1.8f)
+/** Zoom do PDF: de 1× (a página na largura da tela) a 3×; "Ampliar" e "Reduzir" andam de 0,5 em 0,5. */
+private const val ZOOM_MIN = 1f
+private const val ZOOM_MAX = 3f
+private const val PASSO_ZOOM = 0.5f
 
 /** Proporção de uma folha A4 em pé (largura / altura), usada até a página ser aberta. */
 private const val A4 = 0.7071f
@@ -314,14 +327,19 @@ private fun velocidadeInicial(musica: Musica?, ajustes: Ajustes): Int =
     (musica?.velocidade?.takeIf { it > 0 } ?: ajustes.velocidade).coerceIn(VEL_MIN, VEL_MAX)
 
 @Composable
-fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit = voltar) {
+fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit = voltar) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val densidade = LocalDensity.current
+    // O "Abrir PDF" do aviso de erro troca o PDF aqui mesmo (sem abrir outra tela por cima).
+    var musica by remember(musicaInicial?.id, musicaInicial?.url) { mutableStateOf(musicaInicial) }
+    val escolherOutro = lancadorPdf { m -> musica = m }
     val uri = musica?.url
     var leitor by remember { mutableStateOf<LeitorPdf?>(null) }
     var erro by remember { mutableStateOf<String?>(null) }
-    var zoom by remember { mutableIntStateOf(0) }
+    /** Zoom guardado (a página é redesenhada nesta largura) e o zoom de um gesto de pinça em andamento. */
+    var zoom by remember { mutableFloatStateOf(ZOOM_MIN) }
+    var pinca by remember { mutableFloatStateOf(1f) }
     var rolar by remember { mutableStateOf(false) }
     var vel by remember(musica?.id, ajustes.velocidade) { mutableIntStateOf(velocidadeInicial(musica, ajustes)) }
     val lista = rememberLazyListState()
@@ -407,11 +425,13 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () ->
         }
         val l = leitor
         if (l == null) {
-            Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val e = erro
                 if (e != null) {
-                    // Só o aviso: o "Voltar" já está em cima (antes havia dois).
-                    CaixaAviso(e)
+                    // O aviso já traz o que fazer: o botão "Abrir PDF" dentro dele (o "Voltar" já está em cima).
+                    CaixaAviso(e.removeSuffix(" $DE_NOVO"), iconePequeno = true) {
+                        BotaoOuro("Abrir PDF", Modifier.fillMaxWidth(), icone = Icones.Pdf, maxLinhas = 1, onClick = escolherOutro)
+                    }
                 } else {
                     CarregandoOrfeu("Abrindo o PDF…", compacto = true)
                 }
@@ -419,8 +439,31 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () ->
             return@Column
         }
         val maxPixels = remember { (Runtime.getRuntime().maxMemory() / 10 / 4).coerceIn(2_000_000L, 8_000_000L) }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val larguraPagina = maxWidth * ESCALAS[zoom]
+        BoxWithConstraints(
+            Modifier.weight(1f).fillMaxWidth()
+                // Pinça com dois dedos: durante o gesto só aumenta a imagem (graphicsLayer); ao soltar, a página é
+                // redesenhada na largura nova. Com um dedo nada é consumido: a página continua rolando.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var mudou = false
+                        do {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            if (ev.changes.count { it.pressed } >= 2) {
+                                val z = ev.calculateZoom()
+                                if (z != 1f) {
+                                    pinca = (pinca * z).coerceIn(ZOOM_MIN / zoom, ZOOM_MAX / zoom)
+                                    mudou = true
+                                }
+                                ev.changes.forEach { it.consume() }
+                            }
+                        } while (ev.changes.any { it.pressed })
+                        if (mudou) zoom = (zoom * pinca).coerceIn(ZOOM_MIN, ZOOM_MAX)
+                        pinca = 1f
+                    }
+                },
+        ) {
+            val larguraPagina = maxWidth * zoom
             val larguraPx = with(densidade) { larguraPagina.roundToPx() }
             // Uma rolagem de lado só para o documento inteiro (com zoom, todas as páginas andam juntas).
             // Tocar na página enquanto rola pausa a rolagem. Sem clickable: ele juntava todas as
@@ -436,7 +479,12 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () ->
                             }
                         }
                     }
-                    .horizontalScroll(horizontal),
+                    .horizontalScroll(horizontal)
+                    .graphicsLayer {
+                        scaleX = pinca
+                        scaleY = pinca
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    },
             ) {
                 LazyColumn(
                     state = lista,
@@ -469,17 +517,28 @@ fun PdfTela(musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () ->
                     escopo.launch { lista.animateScrollToItem((paginaAtual + 1).coerceAtMost(l.paginas - 1)) }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BotaoCartao(
-                    if (zoom < ESCALAS.size - 1) "Ampliar +" else "Tamanho normal", Modifier.weight(1f), fonte = 16,
-                    descricao = if (zoom < ESCALAS.size - 1) "Ampliar a página" else "Voltar ao tamanho normal",
-                ) {
-                    zoom = (zoom + 1) % ESCALAS.size
+            // Reduzir e Ampliar continuam (para quem não faz a pinça); com a letra grande, Rolar ganha a linha de baixo.
+            val reduzir: @Composable (Modifier) -> Unit = { m ->
+                BotaoCartao("Reduzir −", m, fonte = 16, habilitado = zoom > ZOOM_MIN + 0.01f, descricao = "Reduzir a página", maxLinhas = 1) {
+                    zoom = (zoom - PASSO_ZOOM).coerceAtLeast(ZOOM_MIN)
                 }
+            }
+            val ampliar: @Composable (Modifier) -> Unit = { m ->
+                BotaoCartao("Ampliar +", m, fonte = 16, habilitado = zoom < ZOOM_MAX - 0.01f, descricao = "Ampliar a página", maxLinhas = 1) {
+                    zoom = (zoom + PASSO_ZOOM).coerceAtMost(ZOOM_MAX)
+                }
+            }
+            val botaoRolar: @Composable (Modifier) -> Unit = { m ->
                 BotaoOuro(
-                    if (rolar) "Parar" else "Rolar", Modifier.weight(1f), fonte = 16,
+                    if (rolar) "Parar" else "Rolar", m, fonte = 16, icone = if (rolar) Icones.Pausar else Icones.Tocar, maxLinhas = 1,
                     descricao = if (rolar) "Parar a rolagem" else "Rolar a página sozinha",
                 ) { rolar = !rolar }
+            }
+            if (letraGrande()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { reduzir(Modifier.weight(1f)); ampliar(Modifier.weight(1f)) }
+                botaoRolar(Modifier.fillMaxWidth())
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { reduzir(Modifier.weight(1f)); ampliar(Modifier.weight(1f)); botaoRolar(Modifier.weight(1f)) }
             }
         }
     }
@@ -657,7 +716,11 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
 
     // ---- Tom e rolagem da cifra
     val tomBase = cifra?.let { m -> m.tom.ifEmpty { Acordes.acordesDoTexto(m.texto, 0).firstOrNull().orEmpty() } }.orEmpty()
-    val bemol = Acordes.bemolPara(tomBase, transp)
+    // Capotraste da música (o mesmo da tela da cifra): a cifra mostra o desenho tocado (tom − capo);
+    // o tom escrito continua sendo o que soa.
+    val capo = (cifra?.capotraste ?: 0).coerceIn(0, 11)
+    val transpForma = Acordes.normalizarTransposicao(transp - capo)
+    val bemol = Acordes.bemolPara(tomBase, transpForma)
     val tomAtual = if (cifra != null && cifra.tom.isNotEmpty()) Acordes.transpor(cifra.tom, transp, Acordes.bemolPara(cifra.tom, transp)) else ""
     val tamSp = Tamanhos.cifraSp[ajustes.fonte.coerceIn(0, Tamanhos.cifraSp.size - 1)]
     var vel by remember(cifra?.id, ajustes.velocidade) {
@@ -806,8 +869,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     TituloMusica(cifra.titulo, maxLinhas = 1)
-                    val tomTexto = rotuloTom(tomAtual)
-                    if (tomTexto.isNotEmpty()) Text(zeroLimpo(tomTexto), fontSize = spAte(16f, 1.3f), lineHeight = spAte(20f, 1.3f), color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val tomTexto = juntarInfo(listOfNotNull(rotuloTom(tomAtual).ifEmpty { null }, if (capo > 0) Capotraste.descrever(capo) else null))
+                    if (tomTexto.isNotEmpty()) Text(zeroLimpo(tomTexto), fontSize = spAte(16f, 1.3f), lineHeight = spAte(20f, 1.3f), color = c.apoio, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 BotaoIcone(
                     if (recolhido) Icones.Expandir else Icones.Recolher,
@@ -824,7 +887,7 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
             ) {
                 aviso?.let { Text(it, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio) }
                 erro?.let { CaixaAviso(it) }
-                CifraSemCaixa(cifra.texto, transp, bemol, tamSp)
+                CifraSemCaixa(cifra.texto, transpForma, bemol, tamSp)
                 Spacer(Modifier.heightIn(min = 16.dp))
                 atual?.let { v ->
                     Text(zeroLimpo("Vídeo: ${v.titulo}"), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
@@ -835,37 +898,41 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                 CampoBusca(q, { q = it }, { buscar() }, falar, ajuda = "Nome da música no YouTube")
                 Spacer(Modifier.heightIn(min = 24.dp))
             }
-            // Barra de baixo igual à da cifra, no alcance do polegar: Tom e o vídeo; Rolar e a Velocidade.
+            // Dock igual ao da tela da cifra, no alcance do polegar: TOM [−] G [+] e o vídeo; depois "▶ Rolar" (bronze)
+            // e VELOCIDADE [−] 3 [+] com a escada de trastes. Com capotraste, o tom diz "Soa em" e a casa embaixo.
             Column(
-                Modifier.fillMaxWidth().background(c.barra).padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxWidth().background(c.sup)
+                    .drawBehind { drawLine(c.filete, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Ajustador(
-                        "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
-                        descricao = if (tomAtual.isNotEmpty()) rotuloTom(tomAtual) else "Tom",
-                        menos = "Baixar meio tom", mais = "Subir meio tom", aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DockAjustador(
+                        if (capo > 0) "Soa em" else "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
+                        descricao = (if (tomAtual.isNotEmpty()) rotuloTom(tomAtual) else "Tom") + (if (capo > 0) ", ${Capotraste.descrever(capo)}" else ""),
+                        menos = "Baixar meio tom", mais = "Subir meio tom", corValor = c.bronze,
+                        aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
+                        embaixo = if (capo > 0) ({ Text(zeroLimpo("CAPO $capo"), style = estiloCota(14f, 1.1f), color = c.apoio, maxLines = 1, softWrap = false) }) else null,
                     )
-                    if (grande) {
-                        val pronto = player != null && atual != null
+                    val pronto = player != null && atual != null
+                    // O ícone só entra quando cabe com o nome inteiro (em 320 dp com 130% virava "To…").
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        val comIcone = !grande && maxWidth >= 128.dp
                         BotaoOuro(
-                            if (tocando) "Pausar" else "Tocar", Modifier.weight(1f), 52.dp, 18, habilitado = pronto,
-                            descricao = if (tocando) "Pausar o vídeo" else "Tocar o vídeo", maxLinhas = 1,
+                            if (tocando) "Pausar" else "Tocar", Modifier.fillMaxWidth(), 52.dp, 18, habilitado = pronto,
+                            descricao = if (tocando) "Pausar o vídeo" else "Tocar o vídeo",
+                            icone = if (!comIcone) null else if (tocando) Icones.Pausar else Icones.Video, maxLinhas = 1,
                         ) { tocarOuPausar() }
-                    } else {
-                        botaoVideo(Modifier.weight(1f), true)
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BotaoCartao(
-                        if (rolar) "Parar" else "Rolar", Modifier.weight(1f), 52.dp, 18,
-                        descricao = if (rolar) "Parar a rolagem da cifra" else "Rolar a cifra sozinha",
-                        icone = if (grande) null else if (rolar) Icones.Pausar else Icones.Cifra, maxLinhas = 1,
-                    ) { rolar = !rolar }
-                    Ajustador(
-                        "Velocidade", textoVelocidade(vel), descricao = "Velocidade ${textoVelocidade(vel)}", menos = "Mais devagar", mais = "Mais rápido",
+                Filete()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DockBotaoRolar(rolar, if (rolar) "Pausar a rolagem da cifra" else "Rolar a cifra sozinha", Modifier.weight(1f)) { rolar = !rolar }
+                    DockAjustador(
+                        "Velocidade", "$vel", descricao = "Velocidade ${textoVelocidade(vel)}", menos = "Mais devagar", mais = "Mais rápido",
                         podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
                         aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+                        embaixo = { DockEscada(vel) },
                     )
                 }
             }
