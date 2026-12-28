@@ -33,16 +33,16 @@ object SobreMusica {
     private fun procurar(q: String): List<String> {
         val o = json("$API/w/api.php?action=query&list=search&format=json&srlimit=6&srsearch=${Rede.cod(q)}")
         val arr = o.optJSONObject("query")?.optJSONArray("search") ?: return emptyList()
-        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("title")?.takeIf { t -> t.isNotBlank() } }
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.campoTexto("title")?.takeIf { t -> t.isNotBlank() } }
     }
 
     private fun resumo(titulo: String): JSONObject? = runCatching {
         json("$API/api/rest_v1/page/summary/${Rede.cod(titulo.replace(' ', '_')).replace("+", "%20")}")
-    }.getOrNull()?.takeIf { it.optString("type") != "disambiguation" && it.optString("extract").length > 40 }
+    }.getOrNull()?.takeIf { it.campoTexto("type") != "disambiguation" && it.campoTexto("extract").length > 40 }
 
     private fun montar(r: JSONObject, doArtista: Boolean) = Sobre(
-        r.optString("title"), r.optString("extract"), r.optString("description"),
-        r.optJSONObject("content_urls")?.optJSONObject("mobile")?.optString("page").orEmpty(), doArtista,
+        r.campoTexto("title"), r.campoTexto("extract"), r.campoTexto("description"),
+        r.optJSONObject("content_urls")?.optJSONObject("mobile")?.campoTexto("page").orEmpty(), doArtista,
     )
 
     suspend fun buscar(titulo: String, artista: String): Sobre? = withContext(Dispatchers.IO) {
@@ -53,7 +53,7 @@ object SobreMusica {
             for (n in nomes.take(4)) {
                 if (!Rede.slug(n).startsWith(st)) continue
                 val r = resumo(n) ?: continue
-                val txt = Rede.slug(r.optString("extract") + " " + r.optString("description"))
+                val txt = Rede.slug(r.campoTexto("extract") + " " + r.campoTexto("description"))
                 val ehMusica = Regex("cancao|musica|single|samba|baiao|toada|marcha|bolero|composta|gravada|lancad").containsMatchIn(txt)
                 val doCantor = sa.isEmpty() || sa.split('-').filter { it.length > 2 }.any { txt.contains(it) }
                 if (ehMusica && doCantor) return@withContext montar(r, false)

@@ -22,6 +22,9 @@ class RegexAndroidTest {
         val flag = Regex("""\(\?([a-zA-Z]+)(-[a-zA-Z]+)?[):]""")
         raiz!!.walkTopDown().filter { it.extension == "kt" }.forEach { f ->
             f.readLines().forEachIndexed { i, linha ->
+                // comentários podem falar da flag (o do Texto.kt explica por que ela saiu)
+                val t = linha.trimStart()
+                if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return@forEachIndexed
                 if (linha.contains("UNICODE_CHARACTER_CLASS")) ruins += "${f.name}:${i + 1}"
                 flag.findAll(linha).forEach { m ->
                     val letras = m.groupValues[1] + m.groupValues[2].drop(1)

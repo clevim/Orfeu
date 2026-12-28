@@ -142,11 +142,18 @@ private fun pdfDoIntent(i: Intent?): Uri? {
     if (i == null) return null
     val uri: Uri? = when (i.action) {
         Intent.ACTION_VIEW -> i.data
-        Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
-            i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            i.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        // Ler o extra desempacota todos os extras do outro app: um Parcelable que só existe nele dá
+        // BadParcelableException e fechava o Orfeu ao abrir. A versão tipada só a partir do 34 (no 33 ela
+        // tem um defeito conhecido; o IntentCompat do AndroidX faz o mesmo corte).
+        Intent.ACTION_SEND -> try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                i.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            }
+        } catch (e: RuntimeException) {
+            null
         }
         else -> null
     }

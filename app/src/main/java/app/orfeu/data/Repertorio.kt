@@ -36,10 +36,10 @@ data class Musica(
 
     companion object {
         fun de(o: JSONObject) = Musica(
-            id = o.optString("id").ifEmpty { UUID.randomUUID().toString() },
-            titulo = o.optString("titulo").ifEmpty { "Sem nome" }, artista = o.optString("artista"),
-            fonte = o.optString("fonte").ifEmpty { "texto" }, url = o.optString("url"), tom = o.optString("tom"),
-            texto = o.optString("texto"), transposicao = o.optInt("transposicao"), velocidade = o.optInt("velocidade"),
+            id = o.campoTexto("id").ifEmpty { UUID.randomUUID().toString() },
+            titulo = o.campoTexto("titulo").ifEmpty { "Sem nome" }, artista = o.campoTexto("artista"),
+            fonte = o.campoTexto("fonte").ifEmpty { "texto" }, url = o.campoTexto("url"), tom = o.campoTexto("tom"),
+            texto = o.campoTexto("texto"), transposicao = o.optInt("transposicao"), velocidade = o.optInt("velocidade"),
             capotraste = o.optInt("capotraste").coerceIn(0, 11), abertoEm = o.optLong("abertoEm"),
         )
     }

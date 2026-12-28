@@ -109,8 +109,9 @@ object NavegadorOculto {
     private suspend fun carregar(ctx: Context, url: String): String? = suspendCancellableCoroutine { cont ->
         val web: WebView = try {
             WebSemToque(ctx)
-        } catch (e: Exception) {
-            // WebView sendo atualizado ou ausente no celular: segue sem ele.
+        } catch (e: Throwable) {
+            // WebView sendo atualizado ou ausente no celular: segue sem ele. Throwable: durante a atualização
+            // pela Play Store a biblioteca nativa do WebView pode faltar (UnsatisfiedLinkError, que é Error).
             cont.resume(null)
             return@suspendCancellableCoroutine
         }

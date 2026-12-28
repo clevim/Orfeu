@@ -228,11 +228,11 @@ object CifraClub {
         val out = mutableListOf<Resultado>()
         for (i in 0 until docs.length()) {
             val d = docs.optJSONObject(i) ?: continue
-            val artistaSlug = d.optString("d")
-            val musicaSlug = d.optString("u")
-            val musica = d.optString("m")
+            val artistaSlug = d.campoTexto("d")
+            val musicaSlug = d.campoTexto("u")
+            val musica = d.campoTexto("m")
             if (artistaSlug.isNotEmpty() && musicaSlug.isNotEmpty() && musica.isNotEmpty()) {
-                out += Resultado(musica, d.optString("a"), "$SITE/$artistaSlug/$musicaSlug/")
+                out += Resultado(musica, d.campoTexto("a"), "$SITE/$artistaSlug/$musicaSlug/")
             }
         }
         return out
@@ -346,18 +346,18 @@ object CifraClub {
         } catch (e: Exception) {
             return null
         }
-        val conteudo = o.optString("content")
+        val conteudo = o.campoTexto("content")
         if (conteudo.isBlank()) return null
         val semTab = tirarTabsDaApi(conteudo)
         val texto = tirarPontos(limparTexto(Jsoup.parse("<pre>$semTab</pre>").selectFirst("pre")?.wholeText().orEmpty()))
         if (texto.isBlank()) return null
-        val tom = o.optString("stdShapeKey").trim().takeIf { RE_TOM_EXATO.matches(it) }.orEmpty()
+        val tom = o.campoTexto("stdShapeKey").trim().takeIf { RE_TOM_EXATO.matches(it) }.orEmpty()
         val capo = o.optInt("capo", 0)
         val corpo = if (capo in 1..12) "Capotraste na ${capo}ª casa\n\n$texto" else texto
-        val yt = o.optString("youtubeId").trim().takeIf { RE_YT.matches(it) }.orEmpty()
+        val yt = o.campoTexto("youtubeId").trim().takeIf { RE_YT.matches(it) }.orEmpty()
         return CifraBaixada(
-            o.optJSONObject("music")?.optString("name")?.trim().orEmpty().ifEmpty { "Cifra" },
-            o.optJSONObject("artist")?.optString("name")?.trim().orEmpty(),
+            o.optJSONObject("music")?.campoTexto("name")?.trim().orEmpty().ifEmpty { "Cifra" },
+            o.optJSONObject("artist")?.campoTexto("name")?.trim().orEmpty(),
             tom, corpo, url, "cifraclub", youtubeId = yt,
         )
     }
@@ -499,12 +499,12 @@ object CifraClub {
             val t = o.opt("@type")
             return when (t) {
                 is String -> listOf(t)
-                is org.json.JSONArray -> (0 until t.length()).map { t.optString(it) }
+                is org.json.JSONArray -> (0 until t.length()).map { t.campoTexto(it) }
                 else -> emptyList()
             }
         }
         fun nomeDe(v: Any?): String = when (v) {
-            is JSONObject -> v.optString("name").trim()
+            is JSONObject -> v.campoTexto("name").trim()
             is org.json.JSONArray -> (0 until v.length()).map { nomeDe(v.opt(it)) }.firstOrNull { it.isNotEmpty() }.orEmpty()
             else -> ""
         }
@@ -518,7 +518,7 @@ object CifraClub {
             }
             for (o in objs) {
                 val ehComposicao = "MusicComposition" in tipos(o)
-                if (ehComposicao && titulo.isEmpty()) titulo = o.optString("name").trim()
+                if (ehComposicao && titulo.isEmpty()) titulo = o.campoTexto("name").trim()
                 val a = nomeDe(o.opt("byArtist"))
                 if (a.isNotEmpty() && (artista.isEmpty() || ehComposicao)) artista = a
             }

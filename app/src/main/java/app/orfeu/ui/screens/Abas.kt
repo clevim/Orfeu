@@ -428,7 +428,9 @@ fun BuscaTela(inicial: String, r: Rotas) {
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable, e não só Exception: um erro grave dentro da busca (como o ExceptionInInitializerError
+                // da regex que o Android não aceitava) vira aviso na tela em vez de fechar o app.
                 if (resultados.isNullOrEmpty()) erro = Fontes.mensagemDeErro(e)
             }
             // Uma busca nova cancelou esta: não mexe no que a nova vai mostrar.

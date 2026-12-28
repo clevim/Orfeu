@@ -10,6 +10,15 @@ import android.graphics.Color as AColor
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import app.orfeu.ui.components.spAte
 import app.orfeu.ui.components.juntarInfo
@@ -323,6 +332,49 @@ fun abrirNoYouTube(ctx: Context, id: String?, consulta: String) {
     }
 }
 
+/**
+ * O player do YouTube (biblioteca androidyoutubeplayer) é um WebView sem WebViewClient próprio. Quando o Android
+ * derruba o processo que desenha as páginas (falta de memória, ou ele quebra com as páginas pesadas que o
+ * navegador oculto abre na busca e na página da música), cada WebView do app precisa dizer que tratou a queda:
+ * um só que não diz (o do player) fecha o app inteiro. Este WebViewClient repassa tudo ao de antes (o padrão do
+ * Android, que abre links fora do app) e, na queda, chama [aoCair] para a tela trocar o player por um novo:
+ * o antigo não pode mais ser usado.
+ */
+internal fun YouTubePlayerView.tratarQuedaDoWebView(aoCair: () -> Unit) {
+    val web = acharWebView(this) ?: return
+    val antes = web.webViewClient
+    web.webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
+            antes.shouldOverrideUrlLoading(view, request)
+
+        override fun shouldOverrideKeyEvent(view: WebView?, event: KeyEvent?): Boolean = antes.shouldOverrideKeyEvent(view, event)
+
+        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) = antes.onPageStarted(view, url, favicon)
+
+        override fun onPageFinished(view: WebView?, url: String?) = antes.onPageFinished(view, url)
+
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) =
+            antes.onReceivedError(view, request, error)
+
+        override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) =
+            antes.onReceivedHttpError(view, request, errorResponse)
+
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+            antes.shouldInterceptRequest(view, request)
+
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            aoCair()
+            return true
+        }
+    }
+}
+
+private fun acharWebView(v: View): WebView? {
+    if (v is WebView) return v
+    if (v is ViewGroup) for (i in 0 until v.childCount) acharWebView(v.getChildAt(i))?.let { return it }
+    return null
+}
+
 private fun velocidadeInicial(musica: Musica?, ajustes: Ajustes): Int =
     (musica?.velocidade?.takeIf { it > 0 } ?: ajustes.velocidade).coerceIn(VEL_MIN, VEL_MAX)
 
@@ -605,6 +657,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
     var comecou by remember { mutableStateOf(false) }
     var busca by remember { mutableStateOf<Job?>(null) }
     val caixa = remember { CaixaPlayer() }
+    /** Muda quando o WebView do player cai: a vista é trocada por uma nova (ver [tratarQuedaDoWebView]). */
+    var vidaPlayer by remember { mutableIntStateOf(0) }
     val escopo = rememberCoroutineScope()
     // Cifra embaixo do vídeo: tom e rolagem automática, como na tela da cifra.
     var transp by remember(cifra?.id) { mutableIntStateOf(Acordes.normalizarTransposicao(cifra?.transposicao ?: 0)) }
@@ -818,23 +872,33 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
             Modifier.padding(horizontal = 16.dp).fillMaxWidth().then(tamanho).clip(RoundedCornerShape(RAIO_ETIQUETA))
                 .background(c.ilha().boca).border(BORDA, c.filete, RoundedCornerShape(RAIO_ETIQUETA)),
         ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                // A vista criada por código já se inicia sozinha (com os controles do YouTube);
-                // chamar initialize() de novo registrava o observador de rede duas vezes.
-                factory = { contexto ->
-                    YouTubePlayerView(contexto).also { v ->
-                        v.addYouTubePlayerListener(ouvinte)
-                        caixa.vista = v
-                    }
-                },
-                onRelease = { v ->
-                    caixa.vista = null
-                    player = null
-                    v.removeYouTubePlayerListener(ouvinte)
-                    v.release()
-                },
-            )
+            key(vidaPlayer) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    // A vista criada por código já se inicia sozinha (com os controles do YouTube);
+                    // chamar initialize() de novo registrava o observador de rede duas vezes.
+                    factory = { contexto ->
+                        YouTubePlayerView(contexto).also { v ->
+                            v.addYouTubePlayerListener(ouvinte)
+                            caixa.vista = v
+                            v.tratarQuedaDoWebView {
+                                // o player antigo não pode mais ser chamado; o novo toca o mesmo vídeo quando ficar pronto
+                                if (caixa.vista === v) caixa.vista = null
+                                player = null
+                                tocando = false
+                                vidaPlayer++
+                            }
+                        }
+                    },
+                    onRelease = { v ->
+                        // na troca por um player novo, o novo pode já estar na caixa
+                        if (caixa.vista === v) caixa.vista = null
+                        player = null
+                        v.removeYouTubePlayerListener(ouvinte)
+                        v.release()
+                    },
+                )
+            }
             when {
                 comCifra && recolhido -> Row(
                     Modifier.fillMaxSize().background(c.barra).padding(horizontal = 6.dp),

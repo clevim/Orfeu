@@ -156,7 +156,7 @@ object YouTube {
     }
 
     private fun deBloco(r: JSONObject): Video? {
-        val id = r.optString("videoId")
+        val id = r.campoTexto("videoId")
         if (!ID_VALIDO.matches(id)) return null
         val titulo = texto(r.optJSONObject("title")).ifEmpty { texto(r.optJSONObject("headline")) }
         if (titulo.isBlank()) return null
@@ -168,13 +168,13 @@ object YouTube {
         r.optJSONArray("thumbnailOverlays")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val s = arr.optJSONObject(i)?.optJSONObject("thumbnailOverlayTimeStatusRenderer") ?: continue
-                if (s.optString("style") == "LIVE") aoVivo = true
+                if (s.campoTexto("style") == "LIVE") aoVivo = true
                 if (duracao.isEmpty()) duracao = texto(s.optJSONObject("text"))
             }
         }
         r.optJSONArray("badges")?.let { arr ->
             for (i in 0 until arr.length()) {
-                val estilo = arr.optJSONObject(i)?.optJSONObject("metadataBadgeRenderer")?.optString("style").orEmpty()
+                val estilo = arr.optJSONObject(i)?.optJSONObject("metadataBadgeRenderer")?.campoTexto("style").orEmpty()
                 if (estilo.contains("LIVE")) aoVivo = true
             }
         }
@@ -183,27 +183,27 @@ object YouTube {
 
     /** Formato novo que o YouTube vem usando em parte das listas. */
     private fun deLockup(r: JSONObject): Video? {
-        if (r.optString("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return null
-        val id = r.optString("contentId")
+        if (r.campoTexto("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return null
+        val id = r.campoTexto("contentId")
         if (!ID_VALIDO.matches(id)) return null
         val meta = r.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel") ?: return null
-        val titulo = meta.optJSONObject("title")?.optString("content").orEmpty()
+        val titulo = meta.optJSONObject("title")?.campoTexto("content").orEmpty()
         if (titulo.isBlank()) return null
         val canal = meta.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")
             ?.optJSONArray("metadataRows")?.optJSONObject(0)
             ?.optJSONArray("metadataParts")?.optJSONObject(0)
-            ?.optJSONObject("text")?.optString("content").orEmpty()
+            ?.optJSONObject("text")?.campoTexto("content").orEmpty()
         return Video(id, titulo.trim(), canal.trim())
     }
 
     /** Texto de um campo do YouTube: {"simpleText": ...} ou {"runs": [{"text": ...}, ...]}. */
     private fun texto(o: JSONObject?): String {
         if (o == null) return ""
-        val simples = o.optString("simpleText")
+        val simples = o.campoTexto("simpleText")
         if (simples.isNotEmpty()) return simples
-        val runs = o.optJSONArray("runs") ?: return o.optString("content")
+        val runs = o.optJSONArray("runs") ?: return o.campoTexto("content")
         val sb = StringBuilder()
-        for (i in 0 until runs.length()) sb.append(runs.optJSONObject(i)?.optString("text").orEmpty())
+        for (i in 0 until runs.length()) sb.append(runs.optJSONObject(i)?.campoTexto("text").orEmpty())
         return sb.toString()
     }
 

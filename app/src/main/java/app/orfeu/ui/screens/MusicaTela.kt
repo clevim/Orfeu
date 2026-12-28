@@ -80,6 +80,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -693,6 +694,8 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
     var tocando by remember { mutableStateOf(false) }
     val falhos = remember { mutableStateListOf<String>() }
     val vista = remember { arrayOfNulls<YouTubePlayerView>(1) }
+    /** Muda quando o WebView do player cai: a vista é trocada por uma nova (ver [tratarQuedaDoWebView]). */
+    var vidaPlayer by remember { mutableIntStateOf(0) }
     var tentativa by remember { mutableIntStateOf(0) }
     /** Conta os toques em "Tocar o vídeo": cada um dá 10 s para o vídeo começar. */
     var pedidoTocar by remember { mutableIntStateOf(0) }
@@ -771,16 +774,31 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
             return@Column
         }
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(RAIO_ETIQUETA)).background(c.ilha().boca).border(BORDA, c.filete, RoundedCornerShape(RAIO_ETIQUETA))) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { contexto -> YouTubePlayerView(contexto).also { v -> v.addYouTubePlayerListener(ouvinte); vista[0] = v } },
-                onRelease = { v ->
-                    vista[0] = null
-                    player = null
-                    v.removeYouTubePlayerListener(ouvinte)
-                    v.release()
-                },
-            )
+            key(vidaPlayer) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { contexto ->
+                        YouTubePlayerView(contexto).also { v ->
+                            v.addYouTubePlayerListener(ouvinte)
+                            vista[0] = v
+                            v.tratarQuedaDoWebView {
+                                // o player antigo não pode mais ser chamado; o novo deixa o mesmo vídeo pronto
+                                if (vista[0] === v) vista[0] = null
+                                player = null
+                                tocando = false
+                                vidaPlayer++
+                            }
+                        }
+                    },
+                    onRelease = { v ->
+                        // na troca por um player novo, o novo pode já estar guardado
+                        if (vista[0] === v) vista[0] = null
+                        player = null
+                        v.removeYouTubePlayerListener(ouvinte)
+                        v.release()
+                    },
+                )
+            }
             if (atual == null) {
                 AvisoPlayer("Procurando a música…", Modifier.fillMaxSize())
             } else if (player == null || (pedidoTocar > 0 && !tocando)) {

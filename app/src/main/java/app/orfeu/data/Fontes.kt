@@ -5,7 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
@@ -148,7 +148,10 @@ object Fontes {
             }
             // Os palpites aparecem logo (não dependem da internet); somem se chegar resultado real parecido.
             if (palpites(crua, emptyList()).isNotEmpty()) mandar()
-            supervisorScope {
+            // coroutineScope (e não supervisorScope): cada site já trata os próprios erros; o que escapar é defeito
+            // nosso e precisa chegar a quem coleta (a tela mostra o aviso). No supervisorScope, sem tratador, ia
+            // direto para a thread e fechava o app (foi assim que o erro do Texto fechava em toda busca).
+            coroutineScope {
                 fontes.forEach { f ->
                     launch {
                         try {
@@ -573,9 +576,9 @@ object FonteUltimateGuitar : Fonte {
         val out = mutableListOf<Achado>()
         for (i in 0 until res.length()) {
             val o = res.optJSONObject(i) ?: continue
-            val tipo = o.optString("type")
+            val tipo = o.campoTexto("type")
             if (!tipo.equals("Chords", true)) continue
-            val url = o.optString("tab_url")
+            val url = o.campoTexto("tab_url")
             if (url.isEmpty()) continue
             val versao = o.optInt("version", 1)
             val nota = o.optDouble("rating", 0.0)
@@ -583,10 +586,10 @@ object FonteUltimateGuitar : Fonte {
             val detalhe = buildList {
                 if (nota > 0) add("★ " + String.format(java.util.Locale("pt", "BR"), "%.1f", nota))
                 if (votos > 0) add("$votos votos")
-                o.optString("tonality_name").takeIf { it.isNotBlank() }?.let { add("tom $it") }
+                o.campoTexto("tonality_name").takeIf { it.isNotBlank() }?.let { add("tom $it") }
             }.joinToString(" · ")
             out += Achado(
-                o.optString("song_name").trim(), o.optString("artist_name").trim(),
+                o.campoTexto("song_name").trim(), o.campoTexto("artist_name").trim(),
                 listOf(Versao(id, url, if (versao <= 1) "Versão 1" else "Versão $versao", detalhe)),
             )
             if (out.size >= 25) break
@@ -599,15 +602,15 @@ object FonteUltimateGuitar : Fonte {
             ?: throw ErroCifra("O Ultimate Guitar não mostrou a cifra agora. Escolha outra versão.")
         val tab = d.optJSONObject("tab")
         val vista = d.optJSONObject("tab_view")
-        val bruto = vista?.optJSONObject("wiki_tab")?.optString("content").orEmpty()
+        val bruto = vista?.optJSONObject("wiki_tab")?.campoTexto("content").orEmpty()
         if (bruto.isBlank()) throw ErroCifra("Esta versão do Ultimate Guitar não tem a cifra escrita. Escolha outra.")
         val texto = converter(bruto)
         val capo = vista?.optJSONObject("meta")?.optInt("capo", 0) ?: 0
-        val tom = tab?.optString("tonality_name").orEmpty().ifBlank { vista?.optJSONObject("meta")?.optString("tonality").orEmpty() }
+        val tom = tab?.campoTexto("tonality_name").orEmpty().ifBlank { vista?.optJSONObject("meta")?.campoTexto("tonality").orEmpty() }
         val corpo = CifraClub.limparTexto(texto)
         val final = if (capo > 0) "Capotraste na ${capo}ª casa\n\n$corpo" else corpo
         return CifraBaixada(
-            tab?.optString("song_name").orEmpty().ifBlank { "Cifra" }, tab?.optString("artist_name").orEmpty(),
+            tab?.campoTexto("song_name").orEmpty().ifBlank { "Cifra" }, tab?.campoTexto("artist_name").orEmpty(),
             tom, final, url, id,
         )
     }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 data class Ajustes(
     /** tamanho da letra da cifra (índice em [Tamanhos.cifraSp]) */
@@ -123,12 +124,23 @@ class AjustesRepo(private val ctx: Context) {
         .distinctUntilChanged()
 
     suspend fun salvar(a: Ajustes) {
-        ctx.dataStore.edit { p -> escrever(p, a) }
+        gravando { ctx.dataStore.edit { p -> escrever(p, a) } }
     }
 
     /** Muda a partir do valor gravado agora (dois toques rápidos não se perdem). */
     suspend fun mudar(f: (Ajustes) -> Ajustes) {
-        ctx.dataStore.edit { p -> escrever(p, f(ler(p))) }
+        gravando { ctx.dataStore.edit { p -> escrever(p, f(ler(p))) } }
+    }
+
+    /**
+     * Celular sem espaço ou arquivo de ajustes estragado: o edit do DataStore lança IOException, e a tela chama
+     * mudar() num launch sem tratamento (o app fechava ao tocar num ajuste). Fica o ajuste de antes.
+     */
+    private suspend fun gravando(bloco: suspend () -> Unit) {
+        try {
+            bloco()
+        } catch (e: IOException) {
+        }
     }
 
     private fun ler(p: Preferences) = Ajustes(

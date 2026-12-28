@@ -69,17 +69,17 @@ object CopiasDeCifra {
         )
 
     fun deJson(o: JSONObject): CifraBaixada? {
-        val texto = o.optString("texto")
+        val texto = o.campoTexto("texto")
         if (texto.isBlank()) return null
         val vs = o.optJSONArray("versoes")
         val versoes = if (vs == null) emptyList() else (0 until vs.length()).mapNotNull { i ->
             val v = vs.optJSONObject(i) ?: return@mapNotNull null
-            val u = v.optString("url")
-            if (u.isBlank()) null else Versao(v.optString("fonte"), u, v.optString("rotulo"), v.optString("detalhe"))
+            val u = v.campoTexto("url")
+            if (u.isBlank()) null else Versao(v.campoTexto("fonte"), u, v.campoTexto("rotulo"), v.campoTexto("detalhe"))
         }
         return CifraBaixada(
-            o.optString("titulo").ifBlank { "Cifra" }, o.optString("artista"), o.optString("tom"), texto,
-            o.optString("url"), o.optString("fonte").ifBlank { "web" }, versoes, o.optString("composicao"), o.optString("youtubeId"),
+            o.campoTexto("titulo").ifBlank { "Cifra" }, o.campoTexto("artista"), o.campoTexto("tom"), texto,
+            o.campoTexto("url"), o.campoTexto("fonte").ifBlank { "web" }, versoes, o.campoTexto("composicao"), o.campoTexto("youtubeId"),
         )
     }
 }
