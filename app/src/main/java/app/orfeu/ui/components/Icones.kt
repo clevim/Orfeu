@@ -142,4 +142,30 @@ object Icones {
     /** Setas do afinador: aperte (↑, nota baixa) e afrouxe (↓, nota alta). */
     val Aperte = icone("aperte", "M12 19V5", "M6 11l6-6 6 6")
     val Afrouxe = icone("afrouxe", "M12 5v14", "M6 13l6 6 6-6")
+
+    /** Palheta com uma nota riscada: Aprender (exercícios). */
+    val Aprender = icone(
+        "aprender",
+        "M12 21c-4.2-3.6-7.5-8.3-7.5-12 0-3.4 3.4-5.5 7.5-5.5s7.5 2.1 7.5 5.5c0 3.7-3.3 8.4-7.5 12z",
+        fino("M13.5 7.5v6"), cheio(circulo(11.6f, 13.6f, 1.9f)), fino("M13.5 7.5l2 .8"),
+    )
+
+    /** Metrônomo (pirâmide com o pêndulo): Batidas. */
+    val Metronomo = icone("metronomo", "M9 3.5h6l4 17H5z", "M5.8 17h12.4", "M12 14.5L16.5 6", fino("M10 8h1.5M9.5 11h1.5"))
+
+    /** Duas setas trocando de lugar: Trocar acordes. */
+    val Trocar = icone("trocar", "M4.5 8.5h14", "M15 5l3.5 3.5L15 12", "M19.5 15.5h-14", "M9 12l-3.5 3.5L9 19")
+
+    /** Grade do braço com duas bolinhas: Conhecer acordes. */
+    val Acorde = icone(
+        "acorde",
+        "M5.5 4h13", "M5.5 4v16.5M10 4v16.5M14.5 4v16.5M18.5 4v16.5",
+        fino("M5.5 9h13M5.5 14h13"), cheio(circulo(10f, 11.5f, 2f)), cheio(circulo(14.5f, 16.5f, 2f)),
+    )
+
+    /** Orelha: Treinar o ouvido. */
+    val Ouvido = icone("ouvido", "M7 9.5a5 5 0 0 1 10 0c0 3.2-3.5 4.3-3.5 7.5a3 3 0 0 1-5.5 1.6", "M10 9.5a2 2 0 0 1 4 0c0 1.3-1.5 1.7-1.5 3")
+
+    /** "✗" desenhado: resposta errada (sempre com a palavra ao lado). */
+    val Xis = icone("xis", "M6.5 6.5l11 11M17.5 6.5l-11 11")
 }

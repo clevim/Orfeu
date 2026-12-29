@@ -1,0 +1,109 @@
+package app.orfeu.learn
+
+import app.orfeu.music.Acordes
+import app.orfeu.music.Forma
+import app.orfeu.music.Formas
+import app.orfeu.tuner.Corda
+import app.orfeu.tuner.INSTRUMENTOS
+import kotlin.random.Random
+
+/** Uma pergunta de múltipla escolha: [opcoes] (embaralhadas) e o índice da [certa] nelas. */
+data class Pergunta<T>(val opcoes: List<T>, val certa: Int) {
+    val resposta: T get() = opcoes[certa]
+}
+
+object Quiz {
+    /** Acordes para conhecer, do mais usado para o menos, em cada instrumento. */
+    fun acordes(instrumento: Int, afinacao: Int): List<String> = when (INSTRUMENTOS.getOrNull(instrumento)?.id) {
+        "viola" -> {
+            val t = Trocas.tomViola(afinacao)
+            fun g(s: Int, tipo: String) = Acordes.NOTAS[(Acordes.indice(t) + s) % 12] + tipo
+            listOf(t, g(5, ""), g(7, ""), g(7, "7"), g(9, "m"), g(2, "m"), g(0, "7"), g(4, "m"))
+        }
+        "cavaco" -> listOf("D", "G", "C", "A", "E", "Am", "Em", "Dm", "D7", "G7", "A7", "E7")
+        else -> listOf("C", "D", "E", "G", "A", "Am", "Em", "Dm", "D7", "G7", "A7", "E7", "B7", "F")
+    }
+
+    /**
+     * Sorteia "qual destes é o X?": [n] opções de [pool], com desenhos diferentes entre si (dois nomes com o mesmo
+     * desenho confundiriam), e a resposta nunca igual à [anterior] (a mesma pergunta duas vezes seguidas cansa).
+     * [desenho] devolve o desenho de um acorde (null = sem desenho: fica de fora).
+     */
+    fun sortear(pool: List<String>, anterior: String?, rnd: Random, n: Int = 3, desenho: (String) -> Forma?): Pergunta<String>? {
+        val comDesenho = pool.distinct().filter { desenho(it) != null }
+        if (comDesenho.size < 2) return null
+        val candidatas = comDesenho.filter { it != anterior }.ifEmpty { comDesenho }
+        val certo = candidatas[rnd.nextInt(candidatas.size)]
+        val formaCerta = desenho(certo)?.casas
+        val vistas = mutableSetOf(formaCerta)
+        val outras = mutableListOf<String>()
+        for (a in comDesenho.shuffled(rnd)) {
+            if (outras.size >= n - 1) break
+            if (a == certo) continue
+            val casas = desenho(a)?.casas
+            if (casas in vistas) continue
+            vistas += casas
+            outras += a
+        }
+        val opcoes = (outras + certo).shuffled(rnd)
+        return Pergunta(opcoes, opcoes.indexOf(certo))
+    }
+
+    /** Desenho de [acorde] no instrumento [instrumento] com as cordas [notas] (o mesmo da cifra). */
+    fun desenho(acorde: String, instrumento: Int, notas: List<Int>): Forma? =
+        Formas.forma(acorde, INSTRUMENTOS.getOrNull(instrumento)?.id ?: "violao", notas)
+
+    /** Notas (MIDI) que soam num desenho: cada corda tocada mais a casa; da mais grave para a mais aguda. */
+    fun notasDoDesenho(forma: Forma, cordas: List<Int>): List<Int> =
+        forma.casas.take(cordas.size).mapIndexedNotNull { i, casa -> if (casa < 0) null else cordas[i] + casa }
+
+    /**
+     * Nome falado do acorde: "Sol maior", "Mi menor", "Ré com sétima", "Dó sustenido menor", "Si bemol maior".
+     * Sem nome conhecido, o próprio texto.
+     */
+    fun nomeFalado(acorde: String): String {
+        val a = Acordes.analisar(acorde) ?: return acorde
+        val m = Regex("^([A-G])([#b]?)").find(acorde.trim()) ?: return acorde
+        val nomes = mapOf("C" to "Dó", "D" to "Ré", "E" to "Mi", "F" to "Fá", "G" to "Sol", "A" to "Lá", "B" to "Si")
+        val acid = when (m.groupValues[2]) { "#" -> " sustenido"; "b" -> " bemol"; else -> "" }
+        val raiz = (nomes[m.groupValues[1]] ?: return acorde) + acid
+        val tipo = a.tipo
+        return when {
+            tipo == "" -> "$raiz maior"
+            tipo == "m" -> "$raiz menor"
+            tipo == "7" -> "$raiz com sétima"
+            tipo == "m7" -> "$raiz menor com sétima"
+            tipo == "7M" -> "$raiz com sétima maior"
+            else -> "$raiz $tipo"
+        }
+    }
+
+    /** "Qual corda?": sorteia uma corda (índice) diferente da [anterior]. */
+    fun sortearCorda(n: Int, anterior: Int, rnd: Random): Int {
+        if (n <= 1) return 0
+        var i: Int
+        do { i = rnd.nextInt(n) } while (i == anterior)
+        return i
+    }
+
+    /** A pessoa acertou a corda? Cordas (ou pares) que soam igual contam como certas. */
+    fun mesmaCorda(escolha: Int, certa: Int, cordas: List<Corda>): Boolean {
+        val a = cordas.getOrNull(escolha) ?: return false
+        val b = cordas.getOrNull(certa) ?: return false
+        return escolha == certa || a.alvos.toSet() == b.alvos.toSet()
+    }
+
+    /**
+     * "Subiu ou desceu?": duas notas diferentes perto da faixa do instrumento ([grave]..[agudo] em MIDI),
+     * de 2 a 7 semitons de distância (perto demais é difícil para quem começa). Devolve (primeira, segunda).
+     */
+    fun sortearSubida(grave: Int, agudo: Int, rnd: Random): Pair<Int, Int> {
+        val lo = minOf(grave, agudo)
+        val hi = maxOf(grave, agudo).coerceAtLeast(lo + 8)
+        val salto = 2 + rnd.nextInt(6)
+        val sobe = rnd.nextBoolean()
+        val primeira = lo + rnd.nextInt((hi - lo - salto).coerceAtLeast(1))
+        val segunda = primeira + salto
+        return if (sobe) primeira to segunda else segunda to primeira
+    }
+}

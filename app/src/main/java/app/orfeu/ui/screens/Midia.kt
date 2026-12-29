@@ -180,7 +180,7 @@ fun ManterTelaAcesa() {
 // ---------------------------------------------------------------------------------------------
 
 private const val VEL_MIN = 1
-private const val VEL_MAX = 6
+private val VEL_MAX = Tamanhos.VEL_MAX
 /** Zoom do PDF: de 1× (a página na largura da tela) a 3×; "Ampliar" e "Reduzir" andam de 0,5 em 0,5. */
 private const val ZOOM_MIN = 1f
 private const val ZOOM_MAX = 3f

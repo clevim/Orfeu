@@ -1,5 +1,8 @@
 package app.orfeu.ui.screens
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -994,19 +997,26 @@ fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () ->
 }
 
 /** As quatro abas da barra de baixo (rota, nome e ícone): casa, lupa do luthier, diapasão e caderno de cifras. */
-class AbaApp(val rota: String, val nome: String, val icone: ImageVector)
+/** Uma aba da barra de baixo. [curto] é o nome mostrado só quando o inteiro não cabe (o leitor de tela lê o [nome]). */
+class AbaApp(val rota: String, val nome: String, val icone: ImageVector, val curto: String? = null)
 
 val ABAS_APP = listOf(
     AbaApp("inicio", "Início", Icones.Casa),
     AbaApp("cifras", "Cifras", Icones.Lupa),
     AbaApp("afinar", "Afinar", Icones.Afinar),
+    AbaApp("aprender", "Aprender", Icones.Aprender),
     AbaApp("repertorio", "Repertório", Icones.Repertorio),
 )
+
+/** Menor tamanho (sp de verdade) do nome da aba antes de trocar pelo nome curto. */
+private const val ROTULO_MIN = 13f
 
 /**
  * Barra de baixo (Jacarandá, com filete em cima): a aba escolhida ganha um traste de bronze em cima,
  * o ícone em bronze e o nome em negrito (não depende só da cor). As outras ficam em apoio.
- * O nome cresce com a letra do celular até 18 sp, diminuindo só o necessário para "Repertório" caber.
+ * Cinco abas: sem o vão de 8 dp do NavigationBar entre elas (cada aba ganha 64 dp em 320 dp).
+ * O nome cresce com a letra do celular até 18 sp; todos usam o mesmo tamanho, o que faz o mais comprido caber.
+ * Se ainda assim ficar abaixo de [ROTULO_MIN], usa o nome curto da aba (quando houver).
  */
 @Composable
 fun BarraAbas(atual: Int, escolher: (Int) -> Unit) {
@@ -1014,35 +1024,49 @@ fun BarraAbas(atual: Int, escolher: (Int) -> Unit) {
     val e = LocalDensity.current.fontScale
     val medidor = rememberTextMeasurer()
     val filete = c.filete
-    NavigationBar(
-        containerColor = c.sup, contentColor = c.texto, tonalElevation = 0.dp,
-        modifier = Modifier.drawBehind { drawLine(filete, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = FILETE.toPx()) },
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().background(c.sup)
+            .drawBehind { drawLine(filete, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = FILETE.toPx()) }
+            .windowInsetsPadding(NavigationBarDefaults.windowInsets),
     ) {
-        ABAS_APP.forEachIndexed { i, a ->
-            val ativo = i == atual
-            BoxWithConstraints(
-                Modifier.weight(1f).height(80.dp)
-                    .selectable(selected = ativo, role = Role.Tab) { if (!ativo) escolher(i) },
-                contentAlignment = Alignment.Center,
-            ) {
-                // tamanho "de verdade" (em sp com a letra 1,0): 14,5 normal, crescendo até 18 com a letra grande
-                // (diminui só o necessário para "Repertório" caber inteiro na largura da aba)
-                val alvo = minOf(14.5f * e, 18f)
-                val larguraMax = constraints.maxWidth - with(LocalDensity.current) { 2.dp.toPx() }
-                val medida = remember(alvo, e) {
-                    medidor.measure("Repertório", TextStyle(fontFamily = Atkinson, fontWeight = FontWeight.Bold, fontSize = (alvo / e).sp)).size.width
-                }
-                val real = if (medida > larguraMax) alvo * larguraMax / medida else alvo
-                // O traste: barra de bronze reta de 4 dp no alto da barra, sobre a aba escolhida.
-                if (ativo) Box(Modifier.align(Alignment.TopCenter).width(46.dp).height(4.dp).background(c.bronze))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(a.icone, contentDescription = null, tint = if (ativo) c.bronze else c.apoio, modifier = Modifier.size(26.dp * e.coerceIn(1f, 1.3f)))
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        a.nome, fontFamily = Atkinson, fontSize = (real / e).sp, lineHeight = (real * 1.2f / e).sp,
-                        fontWeight = if (ativo) FontWeight.Bold else FontWeight.Normal, color = if (ativo) c.texto else c.apoio,
-                        maxLines = 1, softWrap = false,
-                    )
+        val dens = LocalDensity.current
+        val larguraAba = constraints.maxWidth / ABAS_APP.size - with(dens) { 4.dp.toPx() }
+        // tamanho "de verdade" (em sp com a letra 1,0): 14,5 normal, crescendo até 18 com a letra grande
+        val alvo = minOf(14.5f * e, 18f)
+        fun maiorLargura(nomes: List<String>) = nomes.maxOf { n ->
+            medidor.measure(n, TextStyle(fontFamily = Atkinson, fontWeight = FontWeight.Bold, fontSize = (alvo / e).sp)).size.width
+        }
+        val (nomes, real) = remember(alvo, e, larguraAba) {
+            val inteiros = ABAS_APP.map { it.nome }
+            val m = maiorLargura(inteiros)
+            val r = if (m > larguraAba) alvo * larguraAba / m else alvo
+            if (r >= ROTULO_MIN || ABAS_APP.none { it.curto != null }) inteiros to r
+            else {
+                val curtos = ABAS_APP.map { it.curto ?: it.nome }
+                val mc = maiorLargura(curtos)
+                curtos to (if (mc > larguraAba) alvo * larguraAba / mc else alvo)
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(80.dp).selectableGroup()) {
+            ABAS_APP.forEachIndexed { i, a ->
+                val ativo = i == atual
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .selectable(selected = ativo, role = Role.Tab) { if (!ativo) escolher(i) }
+                        .semantics { contentDescription = a.nome },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // O traste: barra de bronze reta de 4 dp no alto da barra, sobre a aba escolhida.
+                    if (ativo) Box(Modifier.align(Alignment.TopCenter).width(46.dp).height(4.dp).background(c.bronze))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clearAndSetSemantics { }) {
+                        Icon(a.icone, contentDescription = null, tint = if (ativo) c.bronze else c.apoio, modifier = Modifier.size(26.dp * e.coerceIn(1f, 1.3f)))
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            nomes[i], fontFamily = Atkinson, fontSize = (real / e).sp, lineHeight = (real * 1.2f / e).sp,
+                            fontWeight = if (ativo) FontWeight.Bold else FontWeight.Normal, color = if (ativo) c.texto else c.apoio,
+                            maxLines = 1, softWrap = false,
+                        )
+                    }
                 }
             }
         }

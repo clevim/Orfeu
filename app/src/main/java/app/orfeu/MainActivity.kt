@@ -59,6 +59,8 @@ import app.orfeu.ui.components.SimboloOrfeu
 import app.orfeu.ui.screens.AfinadorTela
 import app.orfeu.ui.screens.ABAS_APP
 import app.orfeu.ui.screens.AjustesTela
+import app.orfeu.ui.screens.AprenderTela
+import app.orfeu.ui.screens.ExercicioTela
 import app.orfeu.ui.screens.BarraAbas
 import app.orfeu.ui.screens.BuscaTela
 import app.orfeu.ui.screens.CifraTela
@@ -163,7 +165,7 @@ private fun pdfDoIntent(i: Intent?): Uri? {
 private val ROTAS_ABAS = ABAS_APP.map { it.rota }.toSet()
 
 /** Telas cheias (abrem por cima das abas, deslizando de leve da direita). */
-private val TELAS_CHEIAS = setOf("musica", "cifra", "youtube", "pdf", "ajustes")
+private val TELAS_CHEIAS = setOf("musica", "cifra", "youtube", "pdf", "ajustes", "exercicio")
 
 private fun cheia(e: NavBackStackEntry): Boolean = e.destination.route?.substringBefore('?') in TELAS_CHEIAS
 
@@ -312,6 +314,10 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
                         e.arguments?.getString("url").orEmpty(), e.arguments?.getString("t").orEmpty(),
                         e.arguments?.getString("a").orEmpty(), ajustes, rotas,
                     )
+                }
+                composable("aprender") { AprenderTela(ajustes, mudar) { q -> nav.abrir(trava, "exercicio?q=${enc(q)}") } }
+                composable("exercicio?q={q}", arguments = listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" })) { e ->
+                    ExercicioTela(e.arguments?.getString("q").orEmpty(), ajustes, { nav.voltarUma(trava) }, rotas.inicio)
                 }
                 composable("repertorio") { RepertorioTela(rotas) }
                 composable("ajustes") { AjustesTela(ajustes, mudar, { nav.voltarUma(trava) }, inicio = rotas.inicio) }

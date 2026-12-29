@@ -1164,10 +1164,10 @@ private fun EscadaDeTrastes(vel: Int, anima: Boolean) {
     val cores = (1..total).map { k ->
         animateColorAsState(if (k <= vel) c.bronze else c.filete, if (anima) tween(120) else snap(), label = "traste$k").value
     }
-    Canvas(Modifier.padding(top = 3.dp).width(44.dp).height(10.dp).clearAndSetSemantics { }) {
+    Canvas(Modifier.padding(top = 3.dp).width(60.dp).height(10.dp).clearAndSetSemantics { }) {
         val px = 1.dp.toPx()
         // espaços como numa escala de verdade: cada um ~0,84 do anterior
-        val razao = 0.84f
+        val razao = 0.9f
         var soma = 0f
         var e = 1f
         repeat(total - 1) { soma += e; e *= razao }
@@ -1278,7 +1278,7 @@ private fun AjustadorCifra(
  * os três ficam um embaixo do outro.
  */
 @Composable
-private fun SeletorInstrumentoCifra(atual: Int, escolher: (Int) -> Unit) {
+internal fun SeletorInstrumentoCifra(atual: Int, escolher: (Int) -> Unit) {
     val c = LocalCores.current
     val medidor = rememberTextMeasurer()
     val estilo = Tipo.botao.copy(fontSize = spAte(16f, 1.3f), lineHeight = spAte(20f, 1.3f))

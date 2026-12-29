@@ -133,9 +133,9 @@ fun DockEscada(vel: Int) {
     val cores = (1..total).map { k ->
         animateColorAsState(if (k <= vel) c.bronze else c.filete, if (anima) tween(120) else snap(), label = "trasteDock$k").value
     }
-    Canvas(Modifier.padding(top = 3.dp).width(44.dp).height(10.dp).clearAndSetSemantics { }) {
+    Canvas(Modifier.padding(top = 3.dp).width(60.dp).height(10.dp).clearAndSetSemantics { }) {
         val px = 1.dp.toPx()
-        val razao = 0.84f
+        val razao = 0.9f
         var soma = 0f
         var e = 1f
         repeat(total - 1) { soma += e; e *= razao }

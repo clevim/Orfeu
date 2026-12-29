@@ -209,7 +209,7 @@ object Tamanhos {
     const val LA_MIN = 430
     const val LA_MAX = 450
     const val VEL_MIN = 1
-    const val VEL_MAX = 6
+    const val VEL_MAX = 10
     const val VEL_PADRAO = 3
 }
 

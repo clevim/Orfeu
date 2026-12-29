@@ -480,17 +480,18 @@ fun Louro(largura: Dp = 160.dp, cor: Color = LocalCores.current.ouro) {
  * e o número do dedo dentro de cada bolinha. Com a letra grande, fica 1,4× maior.
  */
 @Composable
-fun Diagrama(nome: String, forma: Forma?, cordas: Int) {
+fun Diagrama(nome: String, forma: Forma?, cordas: Int, escala: Float = 1f, mostrarNome: Boolean = true, falado: String? = null) {
     val c = LocalCores.current
-    val falado = remember(nome, forma, cordas) { descreverAcorde(nome, forma, cordas) }
-    val k = if (letraGrande()) 1.4f else 1f
+    val falado = falado ?: remember(nome, forma, cordas) { descreverAcorde(nome, forma, cordas) }
+    // [escala]: maior nos exercícios (Aprender); [mostrarNome] false esconde o nome (quiz "qual é?").
+    val k = (if (letraGrande()) 1.4f else 1f) * escala
     val medidor = rememberTextMeasurer()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.width(96.dp * k).clearAndSetSemantics { contentDescription = falado },
     ) {
         // Numa linha só: "E/G#" quebrava em duas com a letra grande e empurrava o desenho para baixo.
-        Text(nome, color = c.bronze, style = Tipo.acorde, fontSize = spAte(20f, 1.25f), maxLines = 1, softWrap = false)
+        if (mostrarNome) Text(nome, color = c.bronze, style = Tipo.acorde, fontSize = spAte(20f * escala.coerceAtMost(1.3f), 1.25f), maxLines = 1, softWrap = false)
         if (forma == null) {
             Box(Modifier.height(86.dp * k), contentAlignment = Alignment.Center) {
                 Text("sem desenho", fontSize = spAte(15f, 1.3f), lineHeight = spAte(19f, 1.3f), color = c.apoio, textAlign = TextAlign.Center)
@@ -505,7 +506,7 @@ fun Diagrama(nome: String, forma: Forma?, cordas: Int) {
                 val topo = 16.dp.toPx() * k
                 val alt = (size.height - topo) / 4
                 val xs = (0 until cordas).map { esp / 2 + it * esp }
-                val r = 6.dp.toPx() * k.coerceAtMost(1.34f)
+                val r = 6.dp.toPx() * k.coerceAtMost(1.34f * escala)
                 // Planta do luthier: pestana sólida (cor do texto), trastes de níquel, cordas em apoio (mais finas para o agudo).
                 drawLine(if (forma.base == 1) c.texto else c.niquel, Offset(xs.first() - 1.dp.toPx(), topo), Offset(xs.last() + 1.dp.toPx(), topo), strokeWidth = if (forma.base == 1) 4.dp.toPx() else 1.6.dp.toPx())
                 for (n in 1..4) drawLine(c.niquel, Offset(xs.first(), topo + n * alt), Offset(xs.last(), topo + n * alt), strokeWidth = 1.6.dp.toPx())
@@ -533,7 +534,7 @@ fun Diagrama(nome: String, forma: Forma?, cordas: Int) {
                 forma.casas.forEachIndexed { i, casa ->
                     if (i >= cordas) return@forEachIndexed
                     val x = xs[i]
-                    val m = 4.dp.toPx() * k.coerceAtMost(1.2f)
+                    val m = 4.dp.toPx() * k.coerceAtMost(1.2f * escala)
                     val yTopo = topo / 2
                     when {
                         casa < 0 -> {
@@ -842,8 +843,11 @@ fun BotaoIcone(
 // Rolagem automática e os ajustes de tom/velocidade (tela da cifra e "Tocar junto")
 // ---------------------------------------------------------------------------------------------
 
-/** Linhas da cifra por minuto em cada velocidade (1 = bem devagar ... 6 = rápido). */
-private val LINHAS_POR_MINUTO = listOf(8f, 12f, 17f, 23f, 30f, 38f)
+/**
+ * Linhas da cifra por minuto em cada velocidade (1 = bem devagar ... 10 = bem rápido). As 6 primeiras são as
+ * de antes (quem guardou a velocidade numa música continua igual); de 7 a 10 vão até 2,5× a antiga máxima.
+ */
+private val LINHAS_POR_MINUTO = listOf(8f, 12f, 17f, 23f, 30f, 38f, 48f, 60f, 75f, 95f)
 
 fun linhasPorMinuto(vel: Int): Float =
     LINHAS_POR_MINUTO[(vel - Tamanhos.VEL_MIN).coerceIn(0, LINHAS_POR_MINUTO.size - 1)]

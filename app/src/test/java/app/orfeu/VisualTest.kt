@@ -29,7 +29,7 @@ class VisualTest {
 
     @Test
     fun velocidadeIgualEmTodoLugar() {
-        assertEquals("2 de 6", textoVelocidade(2))
+        assertEquals("2 de 10", textoVelocidade(2))
     }
 
     @Test
