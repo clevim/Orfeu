@@ -71,6 +71,15 @@ fun fontesDeAudio(temUnprocessed: Boolean): IntArray =
  */
 fun duracaoDaFala(frase: String): Long = (700 + frase.length * 85L).coerceAtMost(6000)
 
+/**
+ * O que o "Desfazer" do Recomeçar traz de volta. Um segundo toque logo depois (dentro dos 6 s do aviso), sem nada
+ * afinado no meio, não apaga o que o primeiro guardou: antes ele virava o "antes" e o Desfazer não trazia nada.
+ */
+internal fun antesParaDesfazer(atual: Leitura, guardado: Leitura?, agoraMs: Long, recomecouEmMs: Long): Leitura {
+    val nada = atual.afinadas.isEmpty() && atual.estado != Estado.TUDO
+    return if (nada && guardado != null && agoraMs - recomecouEmMs <= 6000) guardado else atual
+}
+
 data class Leitura(
     val estado: Estado = Estado.OUVINDO,
     val cents: Double = 0.0,
@@ -114,6 +123,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     /** Como estava antes do último "Recomeçar" (para o Desfazer). */
     private var antesDeRecomecar: Leitura? = null
+    private var recomecouEm = 0L
     private var voz = true
 
     private var gravando: Job? = null
@@ -199,6 +209,8 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         prefs.edit().putInt("instrumento", i).putInt("afinacao", a).putInt("afinacao_${INSTRUMENTOS[i].id}", a).apply()
         esquecer()
         avanco?.cancel()
+        // a nota de referência que está tocando é do instrumento de antes
+        nota?.cancel()
         _leitura.value = Leitura(instrumento = i, afinacao = a)
     }
 
@@ -226,8 +238,12 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         avanco?.cancel()
         esquecer()
         val l = _leitura.value
-        antesDeRecomecar = l
-        _leitura.value = Leitura(instrumento = l.instrumento, afinacao = l.afinacao, festa = l.festa)
+        // Dois toques seguidos no "Recomeçar" não apagam o que o Desfazer traz de volta: o segundo não tinha
+        // nada afinado e virava o "antes".
+        val agora = SystemClock.elapsedRealtime()
+        antesDeRecomecar = antesParaDesfazer(l, antesDeRecomecar, agora, recomecouEm)
+        recomecouEm = agora
+        _leitura.value = Leitura(instrumento = l.instrumento, afinacao = l.afinacao, festa = l.festa, tocandoNota = l.tocandoNota)
     }
 
     /** Desfaz o último "Recomeçar": as cordas que já estavam afinadas voltam (só no mesmo instrumento). */
@@ -269,6 +285,8 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     fun parar() {
         gravando?.cancel()
         avanco?.cancel()
+        // a nota de referência não continua tocando depois de sair da aba ou de ir para o fundo
+        nota?.cancel()
         calar()
         esquecer()
         val l = _leitura.value

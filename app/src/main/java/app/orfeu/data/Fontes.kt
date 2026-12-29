@@ -183,7 +183,8 @@ object Fontes {
         }
         // Nada real em nenhuma tentativa: ficam os palpites (o teste em segundo plano tira os que não abrem).
         val final = juntar(palpites(crua, emptyList()))
-        if (final.isNotEmpty()) guardarBusca(q, final)
+        // Guarda também o "nada achado": ao voltar para a aba, a tela mostra o aviso em vez de procurar tudo de novo.
+        guardarBusca(q, final)
         send(ParcialBusca(final, 0))
     }.flowOn(Dispatchers.IO)
 
@@ -311,7 +312,10 @@ object Fontes {
             } catch (e: IOException) {
                 // sem internet não quer dizer que a versão é ruim: não marca
                 return@withPermit null
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable, e não só Exception: o teste roda num launch solto da busca e da página da música;
+                // um erro grave ao ler a página (como o ExceptionInInitializerError de uma regex que o Android
+                // não aceita) escapava dali e fechava o app. Aqui só quer dizer "não abre".
                 false
             }
         } ?: return true

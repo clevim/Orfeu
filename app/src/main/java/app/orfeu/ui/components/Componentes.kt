@@ -89,6 +89,8 @@ import app.orfeu.ui.theme.BORDA_SELECAO
 import app.orfeu.ui.theme.RAIO_BOTAO
 import app.orfeu.ui.theme.RAIO_CARTAO
 import app.orfeu.music.Acordes
+import app.orfeu.data.Fontes
+import app.orfeu.data.Musica
 import app.orfeu.music.Formas
 import app.orfeu.tuner.INSTRUMENTOS
 import androidx.compose.foundation.layout.offset
@@ -970,3 +972,17 @@ private fun BotaoComNome(sinal: String, descricao: String, habilitado: Boolean, 
         )
     }
 }
+
+/** O tom em que a pessoa deixou a música (o original já com a transposição guardada); null sem tom. */
+internal fun tomSalvo(m: Musica): String? {
+    if (m.tom.isEmpty()) return null
+    val t = Acordes.normalizarTransposicao(m.transposicao)
+    return if (t == 0) m.tom else Acordes.transpor(m.tom, t, Acordes.bemolPara(m.tom, t))
+}
+
+/**
+ * A ficha de uma música do caderno: "TOM Bm · CIFRA CLUB". Caixa-alta só nas palavras: o tom fica como é escrito.
+ * Antes a ficha inteira ia para caixa-alta e virava "TOM BM" (Si menor lido como Si maior) e "TOM AB" (Lá bemol lido como "A B").
+ */
+internal fun fichaDoRepertorio(m: Musica): String =
+    juntarInfo(listOfNotNull(tomSalvo(m)?.let { "TOM $it" }, Fontes.nome(m.fonte).ifEmpty { if (m.fonte == "pdf") "PDF" else null }?.uppercase()))

@@ -206,7 +206,8 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
             b.versoes.forEach { v -> if (versoes.none { it.url.trimEnd('/') == v.url.trimEnd('/') }) versoes += v }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Throwable: um erro grave ao ler a página (ex.: regex que o Android não aceita) vira aviso, não fecha o app.
             // Sem internet não quer dizer que a versão é ruim: só marca "não abre" quando o site respondeu mal.
             if (e !is IOException) Fontes.marcar(alvo, false)
             if (alvo !in falharam) falharam += alvo
@@ -641,7 +642,7 @@ private fun ConteudoSobre(titulo: String, artista: String, composicao: String, a
             SobreMusica.buscar(titulo, artista)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             null
         }
         carregando = false
@@ -707,7 +708,13 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
         if (v.id !in falhos) falhos += v.id
         // Muita música oficial não toca fora do YouTube: passa para a próxima versão.
         val prox = videos?.firstOrNull { it.id !in falhos }
-        if (prox != null) atual = prox else erro = "Nenhuma versão toca dentro do Orfeu. Use \"Abrir no app do YouTube\"."
+        if (prox != null) {
+            atual = prox
+            // a próxima também ganha os 10 s para começar
+            if (pedidoTocar > 0) pedidoTocar++
+        } else {
+            erro = "Nenhuma versão toca dentro do Orfeu. Use \"Abrir no app do YouTube\"."
+        }
     }
 
     LaunchedEffect(consulta, videoDaCifra, tentativa) {
@@ -719,7 +726,7 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
             YouTube.buscar(consulta)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             null
         }
         // O vídeo que o próprio site da cifra indica vem primeiro: é a gravação certa da música.
@@ -749,10 +756,13 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
         dono.lifecycle.addObserver(obs)
         onDispose { dono.lifecycle.removeObserver(obs) }
     }
-    // Deixa o vídeo pronto, sem tocar sozinho: a pessoa toca quando quiser.
+    // Deixa o vídeo pronto, sem tocar sozinho: a pessoa toca quando quiser. Depois que ela pediu para tocar
+    // (Tocar o vídeo, ou uma gravação da lista), a gravação seguinte já toca: antes ela só ficava pronta e o quadro
+    // mostrava "Preparando o vídeo…" para sempre, esperando um toque que ninguém sabia que faltava.
     LaunchedEffect(atual, player) {
         val v = atual ?: return@LaunchedEffect
-        player?.cueVideo(v.id, 0f)
+        val p = player ?: return@LaunchedEffect
+        if (pedidoTocar > 0) p.loadVideo(v.id, 0f) else p.cueVideo(v.id, 0f)
     }
     // Tocou "Tocar o vídeo" e em 10 s ele não começou (vídeo travado ou bloqueado sem erro): próxima gravação.
     LaunchedEffect(pedidoTocar) {
@@ -801,7 +811,7 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
             }
             if (atual == null) {
                 AvisoPlayer("Procurando a música…", Modifier.fillMaxSize())
-            } else if (player == null || (pedidoTocar > 0 && !tocando)) {
+            } else if (atual?.id !in falhos && (player == null || (pedidoTocar > 0 && !tocando))) {
                 // Dentro do quadro até o player ficar pronto (ou o vídeo pedido começar): antes era um quadro preto.
                 Box(Modifier.fillMaxSize().background(c.ilha().boca), contentAlignment = Alignment.Center) {
                     CarregandoOrfeu("Preparando o vídeo…", compacto = true, corTexto = c.ilha().texto)
@@ -841,7 +851,7 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
                 EntradaSuave(atraso = i * PASSO_CASCATA) {
                     Column(
                         Modifier.fillMaxWidth().heightIn(min = 64.dp).toqueVivo().fileteEmbaixo(c.filete)
-                            .clickable(role = Role.Button, onClickLabel = "Tocar esta gravação") { atual = v }.padding(vertical = 12.dp),
+                            .clickable(role = Role.Button, onClickLabel = "Tocar esta gravação") { atual = v; pedidoTocar++ }.padding(vertical = 12.dp),
                     ) {
                         Text(zeroLimpo(v.titulo), style = Tipo.corpoForte, fontSize = 18.sp, color = c.texto, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val sub = juntarInfo(listOf(v.canal, if (v.aoVivo) "ao vivo" else v.duracao))

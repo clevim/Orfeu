@@ -62,6 +62,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -411,7 +412,7 @@ fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio
             erro = e.message
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             erro = "Não consegui abrir este PDF."
         } finally {
             leitor = null
@@ -643,7 +644,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
     // A última cifra aberta traz a transposição que a pessoa estava usando, mesmo sem salvar.
     val cifra = ultima?.takeIf { musica != null && it.id == musica.id } ?: musica
     val comCifra = cifra != null && cifra.texto.isNotEmpty()
-    var q by remember { mutableStateOf(consulta) }
+    // Saveable: ao girar o celular, o que a pessoa escreveu na busca do YouTube continua no campo.
+    var q by rememberSaveable { mutableStateOf(consulta) }
     var videos by remember { mutableStateOf<List<Video>>(emptyList()) }
     var atual by remember { mutableStateOf<Video?>(null) }
     var carga by remember { mutableIntStateOf(0) }
@@ -698,7 +700,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                 Result.success(YouTube.buscar(termo))
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable: um erro grave ao ler a resposta vira aviso (num launch solto ele fechava o app).
                 Result.failure(e)
             }
             buscando = false
@@ -923,7 +926,9 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                     Modifier.fillMaxSize(),
                 )
                 // Dentro do quadro até o vídeo começar (antes era um quadro preto e o aviso ficava lá embaixo).
-                !comecou -> Box(Modifier.fillMaxSize().background(c.ilha().boca), contentAlignment = Alignment.Center) {
+                // Não fica por cima de um vídeo que já não tocou (sem outra gravação, o aviso diz o que fazer):
+                // antes o "Preparando o vídeo…" girava para sempre.
+                !comecou && atual?.id !in falhos -> Box(Modifier.fillMaxSize().background(c.ilha().boca), contentAlignment = Alignment.Center) {
                     CarregandoOrfeu("Preparando o vídeo…", compacto = true, corTexto = c.ilha().texto)
                 }
             }
@@ -1021,6 +1026,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                             }
                         }
                     },
+                    // Medidos: em 320 e 360 dp com a letra em 130% o segundo virava "Do com…"; sem caber, um embaixo do outro.
+                    rotulos = (if (tocando) "Pausar" else "Tocar") to "Do começo", fonte = 18,
                 )
                 if (buscando) CarregandoOrfeu("Procurando vídeos…", compacto = true)
                 aviso?.let { Text(it, fontSize = 18.sp, lineHeight = 24.sp, color = c.apoio) }

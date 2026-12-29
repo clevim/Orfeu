@@ -313,6 +313,8 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         delay(5000)
         desfazerVez = 0
     }
+    // Trocou o instrumento ou a afinação: o "Desfazer" não traz nada de volta (era de outras cordas), então sai.
+    LaunchedEffect(instIdx, afIdx) { desfazerVez = 0 }
     val grande = LocalDensity.current.fontScale > 1.3f
 
     Column(

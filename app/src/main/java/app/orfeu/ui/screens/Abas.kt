@@ -233,12 +233,18 @@ fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, a
             // Com a letra grande só "Música": "Nome da música" virava "Nome da m…".
             placeholder = {
                 val e = LocalDensity.current.fontScale
-                val texto = when {
-                    letraGrande() -> "Música"
-                    e > 1.1f -> "Nome da música"
-                    else -> ajuda
+                val opcoes = when {
+                    letraGrande() -> listOf("Música")
+                    e > 1.1f -> listOf("Nome da música", "Música")
+                    else -> listOf(ajuda, "Nome da música", "Música")
                 }
-                Text(texto, style = Tipo.corpo, fontSize = tamCampo, color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // O mais longo que couber inteiro: em 320 dp a ajuda inteira virava "Nome da música ou ca…".
+                val medidor = rememberTextMeasurer()
+                val estilo = Tipo.corpo.copy(fontSize = tamCampo)
+                BoxWithConstraints {
+                    val cabe = opcoes.firstOrNull { medidor.measure(it, estilo, maxLines = 1, softWrap = false).size.width <= constraints.maxWidth } ?: opcoes.last()
+                    Text(cabe, style = Tipo.corpo, fontSize = tamCampo, color = c.apoio, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             },
             leadingIcon = { Icon(Icones.Lupa, contentDescription = null, tint = c.apoio) },
             trailingIcon = if (valor.isNotEmpty()) {
@@ -363,13 +369,6 @@ private fun EtiquetaUltima(u: Musica, abrir: () -> Unit) {
     }
 }
 
-/** O tom em que a pessoa deixou a música (o original já com a transposição guardada); null sem tom. */
-private fun tomSalvo(m: Musica): String? {
-    if (m.tom.isEmpty()) return null
-    val t = Acordes.normalizarTransposicao(m.transposicao)
-    return if (t == 0) m.tom else Acordes.transpor(m.tom, t, Acordes.bemolPara(m.tom, t))
-}
-
 /** "você baixou 1 tom" / "você subiu meio tom"; null no tom original. */
 private fun mudancaDeTom(m: Musica): String? {
     val t = Acordes.normalizarTransposicao(m.transposicao)
@@ -396,15 +395,22 @@ fun BuscaTela(inicial: String, r: Rotas) {
     var erro by remember { mutableStateOf<String?>(null) }
     var colar by rememberSaveable { mutableStateOf(false) }
     var tarefa by remember { mutableStateOf<Job?>(null) }
-    var mostrar by remember { mutableStateOf(POR_VEZ) }
+    // Saveable: ao voltar da página da música (aberta depois de um "Ver mais"), a lista continua do mesmo
+    // tamanho e a rolagem volta para a música que estava na tela (antes encolhia para 12 e a rolagem pulava).
+    var mostrar by rememberSaveable { mutableStateOf(POR_VEZ) }
+    /** A busca [feita] chegou ao fim (ou a pessoa tocou em Parar); false enquanto ainda falta algum site. */
+    var completa by rememberSaveable { mutableStateOf(true) }
     val escopo = rememberCoroutineScope()
     val salvas by Repertorio.lista.collectAsState()
     val pdf = lancadorPdf(r.abrirPdf)
-    fun buscar() {
+    /** [manter]: a mesma busca de novo (voltou para a tela antes de ela terminar): a lista que já estava fica à vista. */
+    fun buscar(manter: Boolean = false) {
         val termo = q.trim()
         if (termo.isEmpty()) return
         feita = termo
-        buscando = true; erro = null; aba = 0; resultados = null; faltam = 1; mostrar = POR_VEZ
+        completa = false
+        buscando = true; erro = null; faltam = 1
+        if (!manter) { aba = 0; resultados = null; mostrar = POR_VEZ }
         tarefa?.cancel()
         tarefa = escopo.launch {
             val testados = mutableSetOf<String>()
@@ -424,7 +430,10 @@ fun BuscaTela(inicial: String, r: Rotas) {
                         resultados = null
                         erro = Fontes.mensagemDeErro(java.io.IOException("sem internet"))
                     } else if (p.achados.isNotEmpty() || p.terminou) {
-                        resultados = p.achados
+                        // Refazendo a mesma busca: a lista que estava na tela só é trocada quando a nova chega ao mesmo tamanho.
+                        if (!manter || p.terminou || p.achados.size >= (resultados?.size ?: 0)) resultados = p.achados
+                        // O que já chegou fica guardado: a página da música aberta no meio da busca não perde a lista.
+                        if (!p.terminou && p.achados.isNotEmpty()) Fontes.guardarBusca(termo, p.achados)
                         testar(p.achados)
                         erro = if (p.terminou && p.achados.isEmpty()) "Não achei em nenhum site. Tente só o nome da música, ou toque em Falar." else null
                     }
@@ -440,6 +449,7 @@ fun BuscaTela(inicial: String, r: Rotas) {
             if (isActive) {
                 buscando = false
                 faltam = 0
+                completa = true
             }
         }
     }
@@ -449,6 +459,8 @@ fun BuscaTela(inicial: String, r: Rotas) {
         tarefa = null
         buscando = false
         faltam = 0
+        completa = true
+        resultados?.takeIf { it.isNotEmpty() }?.let { Fontes.guardarBusca(feita, it) }
         if (resultados.isNullOrEmpty()) {
             resultados = null
             erro = "Busca parada. Toque em Procurar para tentar de novo."
@@ -457,10 +469,16 @@ fun BuscaTela(inicial: String, r: Rotas) {
     val estado by Fontes.acessivel.collectAsState()
     val falar = lancadorVoz { q = it; buscar() }
     // Veio uma busca nova da tela de Início (ou o app voltou depois de fechado): busca de novo.
+    // Também refaz a busca que ficou pela metade: a tela girou, ou a pessoa abriu uma música antes de todos os
+    // sites responderem (a busca para quando a tela sai). Antes, aberta pela aba Cifras (sem [inicial]),
+    // a tela voltava vazia com o texto ainda no campo.
     LaunchedEffect(inicial) {
         if (inicial.isNotBlank() && (inicial != feita || resultados == null)) {
             q = inicial
             buscar()
+        } else if (feita.isNotBlank() && (resultados == null || !completa)) {
+            q = feita
+            buscar(manter = resultados != null)
         }
     }
 
@@ -493,7 +511,8 @@ fun BuscaTela(inicial: String, r: Rotas) {
                     // já está na tela fica parada e o que chega depois entra no fim (antes os cartões trocavam
                     // de lugar enquanto ela lia, e o toque caía na música errada).
                     val ordemViva = remember(lista, estado) { Fontes.ordenarAchados(lista, estado) }
-                    var ordemFixa by remember(feita) { mutableStateOf<List<String>?>(null) }
+                    // Saveable: a ordem que a pessoa viu continua igual ao voltar da página da música.
+                    var ordemFixa by rememberSaveable(feita) { mutableStateOf<List<String>?>(null) }
                     val viva by rememberUpdatedState(ordemViva)
                     val temLista = lista.isNotEmpty()
                     LaunchedEffect(feita, temLista) {
@@ -850,10 +869,10 @@ private fun LinhaRepertorio(m: Musica, abrir: () -> Unit, remover: () -> Unit) {
             if (m.artista.isNotEmpty() && m.fonte != "pdf") Text(zeroLimpo(m.artista), style = Tipo.apoio, fontSize = 17.sp, color = c.apoio)
             // O tom em que ela deixou a música (não o original do site).
             val tom = tomSalvo(m)
-            val ficha = juntarInfo(listOfNotNull(tom?.let { "Tom $it" }, Fontes.nome(m.fonte).ifEmpty { if (m.fonte == "pdf") "PDF" else null }))
+            val ficha = fichaDoRepertorio(m)
             if (ficha.isNotEmpty()) {
                 Spacer(Modifier.height(2.dp))
-                Text(zeroLimpo(ficha.uppercase()), style = Tipo.ficha, fontSize = spAte(14f, 1.5f), lineHeight = spAte(18f, 1.5f), color = c.apoio)
+                Text(zeroLimpo(ficha), style = Tipo.ficha, fontSize = spAte(14f, 1.5f), lineHeight = spAte(18f, 1.5f), color = c.apoio)
             }
             val mudou = mudancaDeTom(m)
             if (tom != null && mudou != null) Text(zeroLimpo("${rotuloTom(tom)}, $mudou"), style = Tipo.apoio, color = c.apoio)

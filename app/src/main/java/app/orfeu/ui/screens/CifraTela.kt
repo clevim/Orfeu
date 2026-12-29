@@ -236,6 +236,14 @@ internal fun juntarPares(blocos: List<List<LinhaCifra>>): List<ItemCifra> {
     return out
 }
 
+/**
+ * "Rolar" parado no fim da música recomeça lá de cima? [fimEm] é onde a rolagem sozinha chegou ao fim (-1: não
+ * chegou). Ao parar no fim a barra de cima volta e a cifra encolhe: o fim "anda" para baixo, e só comparar com o
+ * máximo fazia o "Rolar" rolar o tamanho da barra e parar de novo.
+ */
+internal fun rolarDoComeco(valor: Int, maximo: Int, fimEm: Int): Boolean =
+    maximo > 0 && (valor >= maximo || (fimEm >= 0 && valor >= fimEm))
+
 /** Aviso curto em cima da barra de baixo ("Tom mudou para A. Desfazer"). [tipo] junta toques seguidos do mesmo assunto. */
 internal class AvisoCifra(
     val texto: String,
@@ -294,6 +302,13 @@ fun CifraTela(
     /** a rolagem parou por um toque longo na cifra (outro toque longo volta a rolar) */
     /** barra de cima aberta por um toque enquanto rola */
     var topoAberto by remember { mutableStateOf(false) }
+    /** cada toque curto na cifra rolando conta de novo os 4 s da barra de cima */
+    var toqueVez by remember { mutableIntStateOf(0) }
+    /**
+     * Onde a rolagem sozinha chegou ao fim (-1: não chegou). Ao parar, a barra de cima volta e o fim "anda" para
+     * baixo (a cifra fica mais baixa); sem isto, "Rolar" no fim rolava só o tamanho da barra e parava de novo.
+     */
+    var fimEm by remember { mutableIntStateOf(-1) }
     var pausadoPorToque by remember { mutableStateOf(false) }
     var dicaVista by remember { mutableStateOf(ajustes.dicaVirarVista) }
     /** transposição de antes da série de toques no tom (o "Desfazer" volta para ela) */
@@ -327,7 +342,7 @@ fun CifraTela(
                     ?: Musica(titulo = b.titulo, artista = b.artista, fonte = b.fonte, url = endereco, tom = b.tom, texto = b.texto)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 erro = Fontes.mensagemDeErro(e)
                 podeTentar = true
                 null
@@ -407,7 +422,9 @@ fun CifraTela(
     fun alternarRolagem() {
         pausadoPorToque = false
         if (aviso?.tipo == "rolagem") aviso = null
-        if (!rolar && rolagem.maxValue > 0 && rolagem.value >= rolagem.maxValue) {
+        val noFim = rolarDoComeco(rolagem.value, rolagem.maxValue, fimEm)
+        fimEm = -1
+        if (!rolar && noFim) {
             // Chegou no fim: começa de novo lá de cima.
             escopo.launch {
                 rolagem.scrollTo(0)
@@ -421,7 +438,10 @@ fun CifraTela(
     /** Toque longo na cifra: para a rolagem (com aviso e vibração curta); outro toque longo volta a rolar. */
     /** Toque curto na cifra rolando: mostra a barra de cima por 4 s (a rolagem continua). */
     fun tocouNaCifra() {
-        if (rolar) topoAberto = true
+        if (rolar) {
+            topoAberto = true
+            toqueVez++
+        }
     }
 
     fun segurouNaCifra() {
@@ -442,7 +462,10 @@ fun CifraTela(
     // Tamanho de verdade na tela: o dos Ajustes, com o aumento do celular só até 130% (ver spCifra).
     val tam = spCifra(tamSp)
     val pxPorSegundo = with(densidade) { (tam * 1.3f).toPx() } * linhasPorMinuto(vel) / 60f
-    RolarCifra(rolar, rolagem, pxPorSegundo, rampa = anima, esperar = arrastandoRegua) { rolar = false }
+    RolarCifra(rolar, rolagem, pxPorSegundo, rampa = anima, esperar = arrastandoRegua) {
+        fimEm = rolagem.value
+        rolar = false
+    }
 
     val tomAtual = tomDe(transp)
     // null no tom original: o resto da tela já trata assim.
@@ -465,7 +488,7 @@ fun CifraTela(
         val m = musica
         // Rolando, a barra de cima some inteira (a cifra ganha a tela); volta ao pausar ou num toque na cifra
         // (por 4 s, sem parar a rolagem).
-        LaunchedEffect(topoAberto, rolar) {
+        LaunchedEffect(topoAberto, rolar, toqueVez) {
             if (topoAberto && rolar) { delay(4000); topoAberto = false }
             if (!rolar) topoAberto = false
         }
@@ -545,7 +568,9 @@ fun CifraTela(
                                     achou
                                 }
                             }
-                            val primeiroVisivel by remember(itens) {
+                            // Lido só na hora de animar a troca de tom (no transitionSpec), nunca ao compor: lido aqui,
+                            // cada peça que saía do topo recompunha a cifra inteira enquanto rolava (tranco na 10).
+                            val primeiroVisivel = remember(itens) {
                                 derivedStateOf {
                                     versaoPosicoes
                                     val v = rolagem.value.toFloat()
@@ -627,13 +652,13 @@ fun CifraTela(
                                                 // uma depois da outra (12 ms por linha visível, até 120 ms).
                                                 TipoLinha.ACORDES -> {
                                                     val sozinha = item.linhas.getOrNull(k + 1)?.tipo != TipoLinha.LETRA
-                                                    val atraso = ((ii - primeiroVisivel).coerceIn(0, 10) * 12)
                                                     AnimatedContent(
                                                         linha.texto, Modifier.clipToBounds(), label = "acordes",
                                                         transitionSpec = {
                                                             if (!anima) {
                                                                 EnterTransition.None togetherWith ExitTransition.None
                                                             } else {
+                                                                val atraso = ((ii - primeiroVisivel.value).coerceIn(0, 10) * 12)
                                                                 val d = if (tomSubiu) 1 else -1
                                                                 (slideInVertically(tween(160, atraso)) { it * d } + fadeIn(tween(160, atraso))) togetherWith
                                                                     (slideOutVertically(tween(160, atraso)) { -it * d } + fadeOut(tween(120, atraso)))
@@ -651,7 +676,10 @@ fun CifraTela(
                                         }
                                     }
                                 }
-                                FimDaMusica { escopo.launch { if (anima) rolagem.animateScrollTo(0) else rolagem.scrollTo(0) } }
+                                FimDaMusica {
+                                    fimEm = -1
+                                    escopo.launch { if (anima) rolagem.animateScrollTo(0) else rolagem.scrollTo(0) }
+                                }
                             }
                             // Régua do luthier à direita: mostra onde você está na música; arrastar nela rola a cifra.
                             Regua(
@@ -892,6 +920,9 @@ fun CifraTela(
                             capo = 0
                             alvoId = null
                             alvoUrl = v.url
+                            // a outra versão abre do começo (antes abria na altura em que esta estava)
+                            fimEm = -1
+                            escopo.launch { rolagem.scrollTo(0) }
                         }
                     }
                 }

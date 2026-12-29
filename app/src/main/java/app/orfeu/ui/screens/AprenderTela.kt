@@ -344,6 +344,8 @@ private fun BatidasTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit
             }
         } finally {
             tocador.parar()
+            // a contagem em voz alta não fala mais um número depois do Parar
+            voz.calar()
         }
     }
     Folha("Batidas", "Toque junto com o clique, sem pressa.", voltar, inicio) {
@@ -474,7 +476,8 @@ private fun GolpeDesenho(g: Golpe, cor: Color, lado: Dp) {
 private fun DesenhoLevada(l: Levada, atual: Int) {
     val c = LocalCores.current
     Etiqueta(Modifier.semantics(mergeDescendants = true) { contentDescription = "Levada ${l.nome}. ${l.falado}" }) {
-        Text(l.nome, style = Tipo.tituloLinha, color = c.texto, modifier = Modifier.clearAndSetSemantics { })
+        // até 130%: com a letra no dobro em 320 dp "Samba (cavaquinho)" quebrava no meio da palavra ("ca / vaquinho")
+        Text(l.nome, style = Tipo.tituloLinha.copy(fontSize = spAte(22f, 1.3f), lineHeight = spAte(28f, 1.3f)), color = c.texto, modifier = Modifier.clearAndSetSemantics { })
         Spacer(Modifier.height(10.dp))
         BoxWithConstraints(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
             val cada = maxWidth / l.fatias
@@ -724,7 +727,9 @@ private fun ConhecerTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Uni
     val voz = lembrarVoz()
     Folha("Conhecer acordes", ajustes.tituloDosAcordes, voltar, inicio) {
         Modos(listOf("Ver os acordes", "Jogo: qual é?"), modo) { modo = it; tocador.parar(); voz.calar() }
-        if (modo == 0) CartoesAcordes(lista, instIdx, cordas, tocador, voz) else JogoAcordes(lista, instIdx, cordas, tocador, voz)
+        // sem nenhum desenho (não acontece com as afinações de hoje): um aviso em vez de fechar o app
+        if (lista.isEmpty()) Text("Faltam desenhos para este instrumento.", style = Tipo.corpo, color = LocalCores.current.apoio)
+        else if (modo == 0) CartoesAcordes(lista, instIdx, cordas, tocador, voz) else JogoAcordes(lista, instIdx, cordas, tocador, voz)
     }
 }
 
@@ -806,7 +811,7 @@ private fun JogoAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>, to
         return
     }
     val certo = Quiz.nomeFalado(p.resposta)
-    Text("Qual destes é o $certo?", style = Tipo.tituloLinha, color = c.texto)
+    Text("Qual destes é o $certo?", style = Tipo.tituloLinha.copy(fontSize = spAte(22f, 1.5f), lineHeight = spAte(28f, 1.5f)), color = c.texto)
     BotaoCartao("Ouvir a pergunta", Modifier.fillMaxWidth(), icone = Icones.Som) { voz.falar("Qual destes é o $certo?") }
     val base = if (letraGrande()) 1.4f else 1f
     p.opcoes.forEachIndexed { k, a ->
@@ -880,7 +885,7 @@ private fun OuvidoTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit)
     val inst = ajustes.instrumentoDosAcordes
     val af = ajustes.afinacaoDosAcordes
     Folha("Treinar o ouvido", inst.nome + if (inst.afinacoes.size > 1) " · ${af.nome}" else "", voltar, inicio) {
-        Modos(listOf("Qual corda?", "Subiu ou desceu?"), modo) { modo = it; tocador.parar() }
+        Modos(listOf("Qual corda?", "Subiu ou desceu?"), modo) { modo = it; tocador.parar(); voz.calar() }
         if (modo == 0) QualCorda(ajustes, tocador, voz) else SubiuDesceu(ajustes, tocador, voz)
     }
 }
@@ -895,7 +900,8 @@ private fun QualCorda(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
     var escolha by rememberSaveable(cordas) { mutableIntStateOf(-1) }
     var acertos by rememberSaveable { mutableIntStateOf(0) }
     var total by rememberSaveable { mutableIntStateOf(0) }
-    fun tocar() { tocador.tocar(Som.notas(cordas[certa].alvos)) }
+    // a voz da resposta anterior ("Não foi. Era a quinta corda...") não fala por cima da nota que é a pergunta
+    fun tocar() { voz.calar(); tocador.tocar(Som.notas(cordas[certa].alvos)) }
     /** "a 1ª corda, Mi" / "o 5º par, Si" (resposta na tela e na voz). */
     fun frase(i: Int): String {
         val cd = cordas[i]
@@ -955,19 +961,16 @@ private fun SubiuDesceu(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
     val rnd = remember { Random(System.nanoTime()) }
     val grave = midis.min()
     val agudo = midis.max() + 5
-    var primeira by rememberSaveable { mutableIntStateOf(-1) }
-    var segunda by rememberSaveable { mutableIntStateOf(-1) }
-    if (primeira < 0) {
-        val (a, b) = Quiz.sortearSubida(grave, agudo, rnd)
-        primeira = a
-        segunda = b
-    }
+    // o primeiro sorteio sai junto com o estado (antes era escrito no meio da composição)
+    val inicial = remember { Quiz.sortearSubida(grave, agudo, rnd) }
+    var primeira by rememberSaveable { mutableIntStateOf(inicial.first) }
+    var segunda by rememberSaveable { mutableIntStateOf(inicial.second) }
     var escolha by rememberSaveable { mutableIntStateOf(-1) }
     var acertos by rememberSaveable { mutableIntStateOf(0) }
     var total by rememberSaveable { mutableIntStateOf(0) }
     val subiu = segunda > primeira
     Text("Ouça duas notas. A segunda ficou mais fina (subiu) ou mais grossa (desceu)?", style = Tipo.corpo, color = c.apoio)
-    BotaoOuro("Ouvir as duas notas", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Som) { tocador.tocar(Som.duasNotas(primeira, segunda)) }
+    BotaoOuro("Ouvir as duas notas", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Som) { voz.calar(); tocador.tocar(Som.duasNotas(primeira, segunda)) }
     @Composable
     fun Opcao(k: Int, mod: Modifier) {
         val sobe = k == 0
@@ -997,6 +1000,7 @@ private fun SubiuDesceu(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
             primeira = a
             segunda = b
             escolha = -1
+            voz.calar()
             tocador.tocar(Som.duasNotas(a, b))
         }
     } else {
