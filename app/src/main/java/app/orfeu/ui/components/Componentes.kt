@@ -846,10 +846,11 @@ fun BotaoIcone(
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Linhas da cifra por minuto em cada velocidade (1 = bem devagar ... 10 = bem rápido). As 6 primeiras são as
- * de antes (quem guardou a velocidade numa música continua igual); de 7 a 10 vão até 2,5× a antiga máxima.
+ * Linhas da cifra por minuto em cada velocidade (1 = bem devagar ... 16 = bem rápido). Cada degrau é ~1,25×
+ * o anterior. As 1 e 2 são mais devagar que a antiga mínima (8); da 3 à 12 são as 10 de antes (a velocidade
+ * guardada anda 2 casas, ver [Tamanhos.velocidadeGravada]); de 13 a 16 vão até ~2,4× a antiga máxima (95).
  */
-private val LINHAS_POR_MINUTO = listOf(8f, 12f, 17f, 23f, 30f, 38f, 48f, 60f, 75f, 95f)
+private val LINHAS_POR_MINUTO = listOf(3f, 5f, 8f, 12f, 17f, 23f, 30f, 38f, 48f, 60f, 75f, 95f, 120f, 150f, 185f, 230f)
 
 fun linhasPorMinuto(vel: Int): Float =
     LINHAS_POR_MINUTO[(vel - Tamanhos.VEL_MIN).coerceIn(0, LINHAS_POR_MINUTO.size - 1)]

@@ -168,4 +168,11 @@ object Icones {
 
     /** "✗" desenhado: resposta errada (sempre com a palavra ao lado). */
     val Xis = icone("xis", "M6.5 6.5l11 11M17.5 6.5l-11 11")
+
+    /** Três fichas de acorde em fila com a seta embaixo: Tocar uma sequência. */
+    val Sequencia = icone(
+        "sequencia",
+        "M3.5 4.5H8v6H3.5z", "M9.75 4.5h4.5v6h-4.5z", "M16 4.5h4.5v6H16z",
+        "M4 16.5h15", "M16 13.5l3 3-3 3",
+    )
 }

@@ -47,8 +47,8 @@ class CifraAfinadorTest {
         assertEquals(Tamanhos.cifraSp.size - 1, Tamanhos.fonteGravada(9, null))
     }
 
-    @Test fun velocidadePadraoTres() {
-        assertEquals(3, app.orfeu.data.Ajustes().velocidade)
+    @Test fun velocidadePadraoCinco() {
+        assertEquals(5, app.orfeu.data.Ajustes().velocidade)
         assertEquals(Tamanhos.FONTE_NORMAL, app.orfeu.data.Ajustes().fonte)
         assertFalse(app.orfeu.data.Ajustes().verAcordes)
     }

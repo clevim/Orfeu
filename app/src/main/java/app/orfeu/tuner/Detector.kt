@@ -1,7 +1,9 @@
 package app.orfeu.tuner
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -79,44 +81,59 @@ class Detector(private val taxa: Int = 44100, private val minHz: Double = 60.0, 
     }
 }
 
-/**
- * Filtro contínuo para o som do microfone, antes do detector: tira o deslocamento (DC) e o
- * chiado agudo (passa-baixa Butterworth de 2ª ordem). Com ruído, o erro médio do detector
- * cai de ~9 para ~2 cents nos testes. Guarda estado entre blocos: use um por gravação.
- */
-class Filtro(taxa: Int = 44100, corte: Double = 1100.0) {
-    private val b0: Double
-    private val b1: Double
-    private val b2: Double
-    private val a1: Double
-    private val a2: Double
+/** Um biquad com estado (forma direta I), para os filtros contínuos. */
+private class Biquad(val b0: Double, val b1: Double, val b2: Double, val a1: Double, val a2: Double) {
     private var x1 = 0.0
     private var x2 = 0.0
     private var y1 = 0.0
     private var y2 = 0.0
+
+    fun aplicar(x: Double): Double {
+        val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2 = x1; x1 = x
+        y2 = y1; y1 = y
+        return y
+    }
+
+    companion object {
+        fun passaBaixa(taxa: Int, corte: Double): Biquad {
+            val w = 2 * PI * corte / taxa
+            val alfa = sin(w) / (2 * 0.7071)
+            val cw = cos(w)
+            val a0 = 1 + alfa
+            return Biquad((1 - cw) / 2 / a0, (1 - cw) / a0, (1 - cw) / 2 / a0, -2 * cw / a0, (1 - alfa) / a0)
+        }
+
+        /** Rejeita-faixa estreito em [centro] Hz (largura ≈ centro / [q]). */
+        fun rejeita(taxa: Int, centro: Double, q: Double): Biquad {
+            val w = 2 * PI * centro / taxa
+            val alfa = sin(w) / (2 * q)
+            val cw = cos(w)
+            val a0 = 1 + alfa
+            return Biquad(1 / a0, -2 * cw / a0, 1 / a0, -2 * cw / a0, (1 - alfa) / a0)
+        }
+    }
+}
+
+/**
+ * Filtro contínuo para o som do microfone, antes do detector: tira o deslocamento (DC), o ronco da rede elétrica
+ * (60 Hz, e 50 Hz de reserva) e o chiado agudo (passa-baixa Butterworth de 2ª ordem). O ronco de 60 Hz somado à
+ * corda fazia o detector achar um período múltiplo do certo (o Ré lido uma oitava abaixo, o Mi agudo lido como
+ * 67 Hz no fim do som); os rejeita-faixa são estreitos (Q 8) e quase não mexem no Mi grave.
+ * Guarda estado entre blocos: use um por gravação.
+ */
+class Filtro(taxa: Int = 44100, corte: Double = 1100.0) {
+    private val baixa = Biquad.passaBaixa(taxa, corte)
+    private val rede60 = Biquad.rejeita(taxa, 60.0, 8.0)
+    private val rede50 = Biquad.rejeita(taxa, 50.0, 8.0)
     private var dcX = 0.0
     private var dcY = 0.0
-
-    init {
-        val w = 2 * PI * corte / taxa
-        val alfa = sin(w) / (2 * 0.7071)
-        val cw = cos(w)
-        val a0 = 1 + alfa
-        b0 = (1 - cw) / 2 / a0
-        b1 = (1 - cw) / a0
-        b2 = b0
-        a1 = -2 * cw / a0
-        a2 = (1 - alfa) / a0
-    }
 
     fun aplicar(v: Float): Float {
         // bloqueio de DC: passa-alta de 1ª ordem por volta de 35 Hz
         val semDc = v - dcX + 0.995 * dcY
         dcX = v.toDouble(); dcY = semDc
-        val y = b0 * semDc + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
-        x2 = x1; x1 = semDc
-        y2 = y1; y1 = y
-        return y.toFloat()
+        return baixa.aplicar(rede50.aplicar(rede60.aplicar(semDc))).toFloat()
     }
 
     /** Filtra um bloco inteiro, no lugar. */
@@ -231,8 +248,17 @@ class Mpm(private val taxa: Int, val janela: Int = 4096) {
     var clareza = 0f
         private set
 
-    /** Lê as [janela] amostras de [buf] a partir de [de], procurando nota entre [minHz] e [maxHz]. */
-    fun detectar(buf: FloatArray, de: Int = 0, minHz: Double = 60.0, maxHz: Double = 1100.0, minClareza: Float = CLAREZA_MINIMA): Double {
+    /**
+     * Lê as [janela] amostras de [buf] a partir de [de], procurando nota entre [minHz] e [maxHz].
+     * [esperadoHz] (> 0): a nota que está soando (memória do [Acompanhador]). Com ela, um pico perto do período
+     * esperado vence o pico escolhido quando este é um múltiplo dele (sub-harmônico: ronco ou ruído somando nos
+     * períodos maiores, comum no fim do som) ou quando é tão bom quanto ele (oitava acima com a fundamental fraca);
+     * e a clareza mínima perto da nota esperada baixa para [CLAREZA_TRILHA], para o afinador seguir a corda até o fim.
+     */
+    fun detectar(
+        buf: FloatArray, de: Int = 0, minHz: Double = 60.0, maxHz: Double = 1100.0, minClareza: Float = CLAREZA_MINIMA,
+        esperadoHz: Double = -1.0,
+    ): Double {
         clareza = 0f
         val minLag = (taxa / maxHz).toInt().coerceAtLeast(2)
         val maxLag = (taxa / minHz).toInt().coerceAtMost(janela / 2)
@@ -283,6 +309,23 @@ class Mpm(private val taxa: Int, val janela: Int = 4096) {
         var escolhido = -1
         for (i in 0 until qtd) if (nsdf[picos[i]] >= LIMIAR_PICO * maior) { escolhido = picos[i]; break }
         if (escolhido <= 0) return -1.0
+        var naTrilha = false
+        if (esperadoHz > 0) {
+            val lagEsperado = taxa / esperadoHz
+            var perto = -1
+            for (i in 0 until qtd) {
+                val p = picos[i]
+                if (abs(p - lagEsperado) <= lagEsperado * TOLERANCIA_TRILHA + 1 && (perto < 0 || nsdf[p] > nsdf[perto])) perto = p
+            }
+            if (perto > 0 && perto != escolhido) {
+                val razao = escolhido / lagEsperado
+                val k = razao.roundToInt()
+                val multiplo = k >= 2 && abs(razao - k) <= k * TOLERANCIA_TRILHA
+                val trocar = (multiplo && nsdf[perto] >= 0.5f * maior) || (razao < 1 && nsdf[perto] >= nsdf[escolhido])
+                if (trocar) escolhido = perto
+            }
+            naTrilha = abs(escolhido - lagEsperado) <= lagEsperado * TOLERANCIA_TRILHA + 1
+        }
         // parábola pelo pico e os vizinhos
         val y0 = nsdf[escolhido - 1]
         val y1 = nsdf[escolhido]
@@ -296,7 +339,7 @@ class Mpm(private val taxa: Int, val janela: Int = 4096) {
             altura = (y1 - 0.25 * (y0 - y2) * d).toFloat().coerceAtMost(1f)
         }
         clareza = altura
-        if (altura < minClareza) return -1.0
+        if (altura < (if (naTrilha) minOf(minClareza, CLAREZA_TRILHA) else minClareza)) return -1.0
         val f = taxa / periodo
         return if (f in minHz..maxHz) f else -1.0
     }
@@ -304,6 +347,10 @@ class Mpm(private val taxa: Int, val janela: Int = 4096) {
     companion object {
         /** Abaixo disso não é nota (um acorde de várias notas fica perto daqui); corda grave longe do celular fica acima. */
         const val CLAREZA_MINIMA = 0.65f
+        /** Clareza mínima de uma leitura perto da nota que já está soando (a corda morrendo no meio do ruído). */
+        const val CLAREZA_TRILHA = 0.55f
+        /** "Perto" da nota esperada: 4% do período (~70 cents). */
+        const val TOLERANCIA_TRILHA = 0.04
         /** O pico escolhido é o primeiro que chega a 90% do maior. */
         const val LIMIAR_PICO = 0.9f
         private const val MAX_PICOS = 256

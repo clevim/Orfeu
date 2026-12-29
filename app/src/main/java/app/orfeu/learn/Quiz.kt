@@ -24,6 +24,62 @@ object Quiz {
         else -> listOf("C", "D", "E", "G", "A", "Am", "Em", "Dm", "D7", "G7", "A7", "E7", "B7", "F")
     }
 
+    /** Casa mais alta que um desenho pode pedir para entrar na lista de quem começa (pestana lá no meio do braço fica de fora). */
+    const val CASA_MAX_INICIANTE = 5
+
+    /**
+     * Os acordes para conhecer, já do mais fácil para o mais difícil (menos dedos primeiro, pestana por último),
+     * só os que têm desenho perto da cabeça do braço. Empate: fica a ordem de [acordes] (o mais usado antes).
+     */
+    fun paraConhecer(instrumento: Int, afinacao: Int, notas: List<Int>): List<String> =
+        acordes(instrumento, afinacao).mapNotNull { a -> desenho(a, instrumento, notas)?.let { a to it } }
+            .filter { (_, f) -> (f.casas.maxOrNull() ?: 0) <= CASA_MAX_INICIANTE }
+            .withIndex().sortedWith(compareBy<IndexedValue<Pair<String, Forma>>> { dificuldade(it.value.second).pontos }.thenBy { it.index })
+            .map { it.value.first }
+
+    /** O acorde que soa nas batidas: o tom mais comum de cada instrumento (Sol no violão, o das cordas soltas na viola, Ré no cavaco). */
+    fun tonica(instrumento: Int, afinacao: Int): String = when (INSTRUMENTOS.getOrNull(instrumento)?.id) {
+        "viola" -> Trocas.tomViola(afinacao)
+        "cavaco" -> "D"
+        else -> "G"
+    }
+
+    /**
+     * Quão difícil é o desenho para quem começa: quantos dedos, se precisa de pestana (um dedo deitado em várias
+     * cordas) e a casa mais alta. Pestana só quando não dá para fazer com um dedo por corda (mais de quatro cordas
+     * presas) ou quando todas as cordas presas estão na mesma casa (o Lá do cavaquinho, o Fá da viola).
+     */
+    data class Dificuldade(val dedos: Int, val pestana: Boolean, val casaMax: Int) {
+        val pontos: Int get() = dedos * 2 + (if (pestana) 5 else 0) + (if (casaMax >= 4) 1 else 0)
+        val nivel: Int get() = when {
+            pestana || dedos >= 4 -> 3
+            dedos == 3 -> 2
+            else -> 1
+        }
+        /** "Fácil · 2 dedos", "Médio · 3 dedos", "Difícil · com pestana", "Fácil · cordas soltas". */
+        val texto: String get() = Levadas.nomeNivel(nivel) + " · " + when {
+            pestana -> "com pestana"
+            dedos == 0 -> "cordas soltas"
+            dedos == 1 -> "1 dedo"
+            else -> "$dedos dedos"
+        }
+    }
+
+    fun dificuldade(forma: Forma): Dificuldade {
+        val presas = forma.casas.filter { it > 0 }
+        val casaMax = presas.maxOrNull() ?: 0
+        if (presas.isEmpty()) return Dificuldade(0, false, 0)
+        val mesmaCasa = presas.size >= 3 && presas.toSet().size == 1
+        val (comPestana, pode) = app.orfeu.music.Formas.dedos(forma.casas)
+        val pestana = mesmaCasa || (presas.size > 4 && pode)
+        val dedos = when {
+            mesmaCasa -> 1
+            pestana -> comPestana
+            else -> presas.size
+        }
+        return Dificuldade(dedos, pestana, casaMax)
+    }
+
     /**
      * Sorteia "qual destes é o X?": [n] opções de [pool], com desenhos diferentes entre si (dois nomes com o mesmo
      * desenho confundiriam), e a resposta nunca igual à [anterior] (a mesma pergunta duas vezes seguidas cansa).
@@ -78,6 +134,15 @@ object Quiz {
         }
     }
 
+    /** Nome curto para listas: "Sol", "Mi menor", "Ré com sétima" (sem o "maior"). */
+    fun nomeCurto(acorde: String): String = nomeFalado(acorde).removeSuffix(" maior")
+
+    /** "Sol, Dó e Ré com sétima" (sem repetir). */
+    fun listaFalada(acordes: List<String>): String {
+        val n = acordes.distinct().map { nomeCurto(it) }
+        return if (n.size <= 1) n.joinToString() else n.dropLast(1).joinToString(", ") + " e " + n.last()
+    }
+
     /** "Qual corda?": sorteia uma corda (índice) diferente da [anterior]. */
     fun sortearCorda(n: Int, anterior: Int, rnd: Random): Int {
         if (n <= 1) return 0
@@ -93,14 +158,34 @@ object Quiz {
         return escolha == certa || a.alvos.toSet() == b.alvos.toSet()
     }
 
+    /** Distância (em semitons) das duas notas em cada nível do "subiu ou desceu": longe é fácil, perto é difícil. */
+    fun saltos(nivel: Int): IntRange = when (nivel.coerceIn(0, NIVEIS_OUVIDO - 1)) {
+        0 -> 5..9
+        1 -> 2..7
+        else -> 1..3
+    }
+
+    const val NIVEIS_OUVIDO = 3
+
+    /** Acertos seguidos para passar ao nível seguinte do ouvido. */
+    const val SEGUIDOS_PARA_SUBIR = 5
+
+    /** "Notas longe", "Notas mais perto", "Notas bem perto". */
+    fun nomeNivelOuvido(nivel: Int): String = when (nivel.coerceIn(0, NIVEIS_OUVIDO - 1)) {
+        0 -> "notas longe uma da outra"
+        1 -> "notas mais perto"
+        else -> "notas bem perto"
+    }
+
     /**
      * "Subiu ou desceu?": duas notas diferentes perto da faixa do instrumento ([grave]..[agudo] em MIDI),
-     * de 2 a 7 semitons de distância (perto demais é difícil para quem começa). Devolve (primeira, segunda).
+     * à distância do [nivel] (no nível 1, de 2 a 7 semitons). Devolve (primeira, segunda).
      */
-    fun sortearSubida(grave: Int, agudo: Int, rnd: Random): Pair<Int, Int> {
+    fun sortearSubida(grave: Int, agudo: Int, rnd: Random, nivel: Int = 1): Pair<Int, Int> {
+        val faixa = saltos(nivel)
         val lo = minOf(grave, agudo)
-        val hi = maxOf(grave, agudo).coerceAtLeast(lo + 8)
-        val salto = 2 + rnd.nextInt(6)
+        val hi = maxOf(grave, agudo).coerceAtLeast(lo + faixa.last + 1)
+        val salto = faixa.first + rnd.nextInt(faixa.last - faixa.first + 1)
         val sobe = rnd.nextBoolean()
         val primeira = lo + rnd.nextInt((hi - lo - salto).coerceAtLeast(1))
         val segunda = primeira + salto

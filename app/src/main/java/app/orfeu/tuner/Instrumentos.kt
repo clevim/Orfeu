@@ -87,15 +87,73 @@ const val VANTAGEM_ATUAL = 60.0
  * detector ter lido uma oitava acima. Devolve (cents, custo); o custo serve para comparar cordas.
  */
 fun medir(freq: Double, corda: Corda, la: Int): Pair<Double, Double> {
+    val m = medirAlvo(freq, corda, la)
+    return m.cents to m.custo
+}
+
+/** O mesmo que [medir], dizendo também qual nota do par ([midi]) ganhou: é a frequência "alvo" que a tela mostra. */
+data class Medida(val cents: Double, val custo: Double, val midi: Int)
+
+fun medirAlvo(freq: Double, corda: Corda, la: Int): Medida {
     var cents = 0.0
     var custo = Double.MAX_VALUE
+    var midi = corda.midi
     for (m in corda.alvos) {
         val direto = centsAte(freq, m, la)
-        if (abs(direto) < custo) { custo = abs(direto); cents = direto }
+        if (abs(direto) < custo) { custo = abs(direto); cents = direto; midi = m }
         val meio = centsAte(freq / 2, m, la)
-        if (abs(meio) + CUSTO_OITAVA < custo) { custo = abs(meio) + CUSTO_OITAVA; cents = meio }
+        if (abs(meio) + CUSTO_OITAVA < custo) { custo = abs(meio) + CUSTO_OITAVA; cents = meio; midi = m }
     }
-    return cents to custo
+    return Medida(cents, custo, midi)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modo livre (qualquer nota): a nota mais perto na escala de 12 notas iguais, a partir do Lá de referência
+
+/** Nomes das 12 notas, de Dó a Si, como no resto do app ("Sol#" vira "Sol♯" na tela e "Sol sustenido" na voz). */
+val NOTAS = listOf("Dó", "Dó#", "Ré", "Ré#", "Mi", "Fá", "Fá#", "Sol", "Sol#", "Lá", "Lá#", "Si")
+
+/** As mesmas notas em cifra (C, C#, D...), como aparecem nas músicas. */
+val LETRAS = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+fun nomeDaNota(midi: Int): String = NOTAS[Math.floorMod(midi, 12)]
+fun letraDaNota(midi: Int): String = LETRAS[Math.floorMod(midi, 12)]
+
+/** Oitava como nas cifras e afinadores: Lá 440 Hz é A4, a 6ª corda do violão (Mi 82 Hz) é E2. */
+fun oitavaDe(midi: Int): Int = Math.floorDiv(midi, 12) - 1
+
+/** Nota mais perto (MIDI) da frequência e quantos cents ela está fora (de −50 a +50). */
+fun notaMaisPerto(freq: Double, la: Int = 440): Pair<Int, Double> {
+    val exato = 69 + 12 * log2(freq / la)
+    val midi = exato.roundToInt()
+    return midi to (exato - midi) * 100
+}
+
+/**
+ * Faixa do modo livre: de Ré♯1 (39 Hz, abaixo do Mi do baixo) a Dó6 (1047 Hz, onde o filtro de chiado do
+ * microfone começa a cortar). Passa-alta a 32 Hz, só para tirar o ronco.
+ */
+fun faixaLivre(la: Int = 440): Faixa = Faixa(frequencia(27, la), frequencia(84, la) * 1.03, 32.0)
+
+/** "110,2 Hz": uma casa depois da vírgula, como se escreve no Brasil. */
+fun hzTexto(f: Double): String {
+    if (f.isNaN() || f <= 0) return "— Hz"
+    val d = (f * 10).roundToInt()
+    return "${d / 10},${d % 10} Hz"
+}
+
+/** Para o leitor de tela: "110 vírgula 2 hertz". */
+fun hzFalado(f: Double): String {
+    if (f.isNaN() || f <= 0) return "sem frequência"
+    val d = (f * 10).roundToInt()
+    return if (d % 10 == 0) "${d / 10} hertz" else "${d / 10} vírgula ${d % 10} hertz"
+}
+
+/** Nível do som (RMS de 0 a 1 depois do filtro) na escala da tela: −60 dB não mexe a corda, −20 dB mexe tudo. */
+fun nivelNaTela(rms: Float): Float {
+    if (rms <= 0f) return 0f
+    val db = 20 * kotlin.math.log10(rms.toDouble())
+    return ((db + 60) / 40).toFloat().coerceIn(0f, 1f)
 }
 
 /**
@@ -154,8 +212,15 @@ fun cordaFalada(cd: Corda, emPares: Boolean): String =
 
 /** Frases da voz do afinador (sem "#": o motor de voz lia "cerquilha"). */
 object Falas {
-    fun ajustar(grave: Boolean, cd: Corda, emPares: Boolean): String =
-        "${if (grave) "Aperte" else "Solte"} um pouco ${cordaFalada(cd, emPares)}."
+    /** [faixa] é quanto falta ([faixaDoDesvio]): 0 só um pouquinho, 1 um pouco, 2 bastante. */
+    fun ajustar(grave: Boolean, cd: Corda, emPares: Boolean, faixa: Int = 1): String {
+        val quanto = when (faixa) {
+            0 -> "só um pouquinho"
+            2 -> "mais"
+            else -> "um pouco"
+        }
+        return "${if (grave) "Aperte" else "Solte"} $quanto ${cordaFalada(cd, emPares)}."
+    }
 
     fun afinada(cd: Corda, emPares: Boolean): String =
         if (emPares) "${cordaFalada(cd, true).replaceFirstChar { it.uppercase() }}, afinado." else "Corda ${notaFalada(cd.nome)} afinada."
@@ -164,4 +229,16 @@ object Falas {
         if (emPares) "Agora, ${cordaFalada(cd, true)}." else "Agora, a ${ordinal(cd.numero)} corda, ${notaFalada(cd.nome)}."
 
     const val TUDO = "Tudo afinado. Bom som!"
+
+    /** Modo livre: sem nome de corda (pode ser qualquer instrumento). */
+    fun ajustarLivre(grave: Boolean, nota: String, faixa: Int = 1): String {
+        val quanto = when (faixa) {
+            0 -> "só um pouquinho"
+            2 -> "mais"
+            else -> "um pouco"
+        }
+        return "${notaFalada(nota)}: ${if (grave) "aperte" else "solte"} $quanto."
+    }
+
+    fun afinadaLivre(nota: String): String = "${notaFalada(nota)} afinado."
 }

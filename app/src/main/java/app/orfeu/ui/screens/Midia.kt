@@ -424,7 +424,8 @@ fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio
     // Rolagem automática: anda por tempo (não por quadro), então a velocidade é a mesma em todo celular.
     LaunchedEffect(rolar, vel) {
         if (!rolar) return@LaunchedEffect
-        val pxPorSegundo = with(densidade) { (6.5f * vel).dp.toPx() }
+        // mesma escala da cifra: 0,8 dp/s por linha/min (a velocidade 3 rola o PDF a 6,5 dp/s, como a antiga 1)
+        val pxPorSegundo = with(densidade) { (0.8125f * linhasPorMinuto(vel)).dp.toPx() }
         var antes = withFrameNanos { it }
         while (isActive) {
             val agora = withFrameNanos { it }

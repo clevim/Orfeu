@@ -135,7 +135,8 @@ fun DockEscada(vel: Int) {
     }
     Canvas(Modifier.padding(top = 3.dp).width(60.dp).height(10.dp).clearAndSetSemantics { }) {
         val px = 1.dp.toPx()
-        val razao = 0.9f
+        // com 16 trastes os vãos encolhem menos que num braço de verdade, para o último não colar no vizinho
+        val razao = 0.94f
         var soma = 0f
         var e = 1f
         repeat(total - 1) { soma += e; e *= razao }

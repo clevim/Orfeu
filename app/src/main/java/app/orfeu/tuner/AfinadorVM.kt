@@ -80,6 +80,9 @@ internal fun antesParaDesfazer(atual: Leitura, guardado: Leitura?, agoraMs: Long
     return if (nada && guardado != null && agoraMs - recomecouEmMs <= 6000) guardado else atual
 }
 
+/** O que a thread do microfone manda para a principal: a frequência (ou SEM_NOTA, ATAQUE, NaN) e se ela é firme. */
+internal class Ouvida(val f: Double, val firme: Boolean, val nivel: Float = 0f)
+
 data class Leitura(
     val estado: Estado = Estado.OUVINDO,
     val cents: Double = 0.0,
@@ -93,6 +96,18 @@ data class Leitura(
     val afinacao: Int = 0,
     /** corda cuja nota de referência está tocando agora, ou -1 */
     val tocandoNota: Int = -1,
+    /**
+     * Frequência ouvida, já na oitava do alvo (Hz), e a frequência certa da corda (Hz). As duas batem com [cents]:
+     * hz = alvoHz × 2^(cents/1200). 0 quando não há nota.
+     */
+    val hz: Double = 0.0,
+    val alvoHz: Double = 0.0,
+    /** Nível do som na tela (0 a 1, [nivelNaTela]): quanto a corda desenhada vibra. */
+    val nivel: Float = 0f,
+    /** Modo livre: qualquer nota, de qualquer instrumento (sem cordas, sem "x de 6 afinadas"). */
+    val livre: Boolean = false,
+    /** No modo livre: a nota (MIDI) mais perto do que está soando, ou -1 antes da primeira. */
+    val notaLivre: Int = -1,
 )
 
 /**
@@ -105,6 +120,11 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     private val _leitura = MutableStateFlow(leituraInicial())
     val leitura: StateFlow<Leitura> = _leitura
+
+    /** Rastro do ponteiro (últimos ~3 s de desvio, com cortes), para o gráfico de baixo da roseta. */
+    private val rastro = Rastro()
+    private val _rastro = MutableStateFlow(FloatArray(0))
+    val rastroPontos: StateFlow<FloatArray> = _rastro
 
     private val _mic = MutableStateFlow(Microfone.DESLIGADO)
     val mic: StateFlow<Microfone> = _mic
@@ -144,14 +164,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     private var ultimoFalado: Estado? = null
 
     // Estado da análise (só na thread principal)
-    private val historico = ArrayDeque<Double>()
-    private var semNota = 0
-    private var dentroDesde = 0L
-    private var noPonto = false
-    private var candidata = -1
-    private var candidataVezes = 0
-    private var estadoDesde = 0L
-    private var tudoDesde = 0L
+    private val analisador = Analisador()
 
     init {
         tts = TextToSpeech(app) { st ->
@@ -187,12 +200,12 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     private fun leituraInicial(): Leitura {
         val i = prefs.getInt("instrumento", 0).coerceIn(0, INSTRUMENTOS.size - 1)
         val a = prefs.getInt("afinacao", 0).coerceIn(0, INSTRUMENTOS[i].afinacoes.size - 1)
-        return Leitura(instrumento = i, afinacao = a)
+        return Leitura(instrumento = i, afinacao = a, livre = prefs.getInt("livre", 0) == 1)
     }
 
     /** Ajustes que vêm da tela (lá de referência, voz, escolha automática da corda). */
     fun configurar(la: Int, voz: Boolean, automatico: Boolean) {
-        if (automatico != this.automatico) { candidata = -1; candidataVezes = 0 }
+        if (automatico != this.automatico) analisador.esquecerCandidata()
         this.la = la
         this.automatico = automatico
         if (!voz && this.voz) calar()
@@ -203,15 +216,29 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         val i = instIdx.coerceIn(0, INSTRUMENTOS.size - 1)
         val a = afIdx.coerceIn(0, INSTRUMENTOS[i].afinacoes.size - 1)
         val l = _leitura.value
-        if (l.instrumento == i && l.afinacao == a) return
+        if (l.instrumento == i && l.afinacao == a && !l.livre) return
         // Cada instrumento guarda a sua afinação ("afinacao_viola", "afinacao_cavaco"): trocar para o violão
         // e voltar não perde o Cebolão nem a Natural. "afinacao" fica por compatibilidade.
-        prefs.edit().putInt("instrumento", i).putInt("afinacao", a).putInt("afinacao_${INSTRUMENTOS[i].id}", a).apply()
+        prefs.edit().putInt("instrumento", i).putInt("afinacao", a).putInt("afinacao_${INSTRUMENTOS[i].id}", a).putInt("livre", 0).apply()
         esquecer()
         avanco?.cancel()
         // a nota de referência que está tocando é do instrumento de antes
         nota?.cancel()
         _leitura.value = Leitura(instrumento = i, afinacao = a)
+    }
+
+    /**
+     * Liga ou desliga o modo livre (qualquer nota). O instrumento e a afinação continuam guardados: ao desligar,
+     * a tela volta para as mesmas cordas, sem as afinadas (podem ter sido mexidas no meio).
+     */
+    fun modoLivre(ligar: Boolean) {
+        val l = _leitura.value
+        if (l.livre == ligar) return
+        prefs.edit().putInt("livre", if (ligar) 1 else 0).apply()
+        esquecer()
+        avanco?.cancel()
+        nota?.cancel()
+        _leitura.value = Leitura(instrumento = l.instrumento, afinacao = l.afinacao, livre = ligar)
     }
 
     /** Afinação guardada para o instrumento [instIdx] (a última escolhida nele), para trocar de instrumento sem perdê-la. */
@@ -243,7 +270,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         val agora = SystemClock.elapsedRealtime()
         antesDeRecomecar = antesParaDesfazer(l, antesDeRecomecar, agora, recomecouEm)
         recomecouEm = agora
-        _leitura.value = Leitura(instrumento = l.instrumento, afinacao = l.afinacao, festa = l.festa, tocandoNota = l.tocandoNota)
+        _leitura.value = Leitura(instrumento = l.instrumento, afinacao = l.afinacao, festa = l.festa, tocandoNota = l.tocandoNota, livre = l.livre)
     }
 
     /** Desfaz o último "Recomeçar": as cordas que já estavam afinadas voltam (só no mesmo instrumento). */
@@ -260,12 +287,9 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     }
 
     private fun esquecer() {
-        historico.clear()
-        semNota = 0
-        dentroDesde = 0L
-        noPonto = false
-        candidata = -1
-        candidataVezes = 0
+        analisador.esquecer()
+        rastro.limpar()
+        _rastro.value = FloatArray(0)
     }
 
     // ---------------- Microfone ----------------
@@ -276,9 +300,9 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         gravando = viewModelScope.launch {
             // espera a gravação anterior soltar o microfone antes de abrir outra
             anterior?.cancelAndJoin()
-            val canal = Channel<Double>(capacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+            val canal = Channel<Ouvida>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
             launch(Dispatchers.IO) { ouvir(canal) }
-            for (f in canal) processar(f)
+            for (o in canal) processar(o.f, o.firme, o.nivel)
         }
     }
 
@@ -310,7 +334,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     }
 
     /** Roda na thread de fundo: lê o microfone, filtra, detecta e manda a frequência (-1 sem nota, -2 ataque, NaN pausado). */
-    private fun CoroutineScope.ouvir(saida: SendChannel<Double>) {
+    private fun CoroutineScope.ouvir(saida: SendChannel<Ouvida>) {
         var fontes = fontesDeAudio(getApplication<Application>())
         while (isActive) {
             val trocar = ouvirCom(saida, fontes)
@@ -321,8 +345,10 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     }
 
     /** Devolve true quando a fonte só deu silêncio e vale tentar a próxima. */
-    private fun CoroutineScope.ouvirCom(saida: SendChannel<Double>, fontes: IntArray): Boolean {
-        val passo = 2048
+    private fun CoroutineScope.ouvirCom(saida: SendChannel<Ouvida>, fontes: IntArray): Boolean {
+        // Uma leitura a cada 1024 amostras (~21 ms): a janela continua de ~85 ms, mas a primeira leitura chega
+        // ~0,15 s depois do toque (com 2048 eram ~0,3 s) e o alisamento tem o dobro de leituras para trabalhar.
+        val passo = 1024
         // 48 kHz é a taxa nativa da maioria dos celulares (sem reamostragem no caminho); 44,1 kHz de reserva
         var taxa = 0
         var rec: AudioRecord? = null
@@ -351,7 +377,9 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
             _mic.value = Microfone.LIGADO
             var inst = instrumento
             var laUsado = la
+            var livreUsado = _leitura.value.livre
             val ouvido = Ouvido(taxa, inst, laUsado)
+            if (livreUsado) ouvido.configurar(faixaLivre(laUsado))
             val curta = ShortArray(passo)
             val bloco = FloatArray(passo)
             var erros = 0
@@ -372,22 +400,24 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
                 }
                 // 2 s de silêncio absoluto (zeros) = a fonte não entrega áudio neste celular
                 if (podeTrocar && pico < 0.0005f && SystemClock.elapsedRealtime() - inicio > 2000) { trocar = true; break }
-                if (instrumento !== inst || la != laUsado) {
+                val livre = _leitura.value.livre
+                if (instrumento !== inst || la != laUsado || livre != livreUsado) {
                     inst = instrumento
                     laUsado = la
-                    ouvido.configurar(inst, laUsado)
+                    livreUsado = livre
+                    if (livre) ouvido.configurar(faixaLivre(laUsado)) else ouvido.configurar(inst, laUsado)
                 }
                 val agora = SystemClock.elapsedRealtime()
                 if (agora < ignorarAte || (falando && agora < falaAte)) {
                     // o que chega agora é o alto-falante; a janela guardada também tem esse som: começa de novo depois
                     if (!pausado) ouvido.esvaziar()
                     pausado = true
-                    saida.trySend(Double.NaN)
+                    saida.trySend(Ouvida(Double.NaN, false))
                     continue
                 }
                 pausado = false
                 val f = ouvido.ouvir(bloco, n, agora) ?: continue
-                saida.trySend(f)
+                saida.trySend(Ouvida(f, ouvido.firme, nivelNaTela(ouvido.ultima.nivel)))
             }
         } catch (e: Exception) {
             falhou = true
@@ -404,86 +434,29 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Análise (thread principal) ----------------
 
-    private fun processar(f: Double) {
-        val agora = SystemClock.elapsedRealtime()
+    private fun processar(f: Double, firme: Boolean, nivel: Float) {
         val atual = _leitura.value
-        if (f.isNaN()) {
-            esquecer()
-            if (atual.soando) _leitura.value = atual.copy(soando = false)
-            return
-        }
-        // deixa a festa de "tudo afinado" na tela um pouco antes de voltar a medir
-        if (atual.estado == Estado.TUDO && agora - tudoDesde < 3500) return
-        if (f == Acompanhador.ATAQUE) {
-            // corda acabou de ser tocada: as leituras de antes não valem para a mediana (não apaga a tela)
-            historico.clear()
-            return
-        }
-        if (f <= 0) {
-            // uma leitura falha no meio da nota não apaga a tela; só depois de ~0,2 s sem nota
-            if (++semNota < 4) return
-            esquecer()
-            val e = if (atual.estado == Estado.AFINADO || atual.estado == Estado.TUDO) atual.estado else Estado.OUVINDO
-            if (e != atual.estado || atual.soando) {
-                if (e != atual.estado) estadoDesde = agora
-                _leitura.value = atual.copy(estado = e, soando = false)
-            }
-            return
-        }
-        semNota = 0
-        historico.addLast(f)
-        while (historico.size > 5) historico.removeFirst()
-        // espera algumas leituras: o ataque da corda engana o detector
-        if (historico.size < 3) return
-        val mediana = historico.sorted()[historico.size / 2]
-        val cordas = afinacao.cordas
         val auto = automaticoAgora
-        val av = avaliar(mediana, cordas, la, atual.corda, auto, atual.afinadas)
-        if (av.corda != atual.corda) {
-            // só troca de corda quando a mesma aparece 3 vezes seguidas
-            if (av.corda == candidata) candidataVezes++ else { candidata = av.corda; candidataVezes = 1 }
-            if (candidataVezes < 3) return
-            dentroDesde = 0L
-            noPonto = false
-        }
-        candidata = -1
-        candidataVezes = 0
-
-        val cents = av.cents
-        var afinadas = atual.afinadas
-        var festa = atual.festa
-        val mesmaCorda = av.corda == atual.corda
-        val estado: Estado
-        if ((noPonto && mesmaCorda && abs(cents) <= 8.0) || (atual.estado == Estado.AFINADO && mesmaCorda && abs(cents) <= 5.0)) {
-            // já confirmado no ponto: uma margem maior evita piscar entre afinado e não afinado
-            noPonto = true
-            estado = Estado.AFINADO
-        } else if (abs(cents) <= 5.0) {
-            noPonto = false
-            if (dentroDesde == 0L) dentroDesde = agora
-            if (agora - dentroDesde >= 450) {
-                noPonto = true
-                estado = Estado.AFINADO
-                if (av.corda !in afinadas) {
-                    afinadas = afinadas + av.corda
-                    festa++
-                }
-            } else {
-                estado = Estado.QUASE
-            }
-        } else {
-            noPonto = false
-            dentroDesde = 0L
-            estado = if (cents < 0) Estado.GRAVE else Estado.AGUDO
-        }
-        val acabou = festa != atual.festa && afinadas.size >= cordas.size
-        val fim = if (acabou) Estado.TUDO else estado
-        if (fim != atual.estado) estadoDesde = agora
-        if (acabou) tudoDesde = agora
-        val nova = atual.copy(estado = fim, cents = cents, corda = av.corda, afinadas = afinadas, festa = festa, soando = true)
+        val nova = analisador.passo(f, SystemClock.elapsedRealtime(), atual, afinacao.cordas, la, auto, firme, nivel) ?: return
         _leitura.value = nova
-        if (festa != atual.festa && !auto && !acabou) agendarAvanco()
-        falarSobre(atual, nova, agora)
+        anotarRastro(atual, nova)
+        // sem nota (ou pausado): só apaga a corda que vibrava, sem voz nem avanço
+        if (!nova.soando) return
+        val acabou = nova.estado == Estado.TUDO && atual.estado != Estado.TUDO
+        if (nova.festa != atual.festa && !auto && !acabou && !nova.livre) agendarAvanco()
+        falarSobre(atual, nova, SystemClock.elapsedRealtime())
+    }
+
+    private fun anotarRastro(antes: Leitura, depois: Leitura) {
+        if (!depois.soando) {
+            if (rastro.quantos == 0) return
+            rastro.cortar()
+        } else {
+            // outra corda (ou outra nota no modo livre): o traço não liga uma na outra
+            if (antes.soando && (antes.corda != depois.corda || antes.notaLivre != depois.notaLivre)) rastro.cortar()
+            rastro.anotar(depois.cents)
+        }
+        _rastro.value = rastro.copia()
     }
 
     /** No modo manual, depois de afinar uma corda, passa sozinho para a próxima que falta. */
@@ -505,6 +478,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     private fun falarSobre(antes: Leitura, depois: Leitura, agora: Long) {
         if (!voz || !ttsPronto) return
+        if (depois.livre) { falarLivre(antes, depois, agora); return }
         val cd = afinacao.cordas[depois.corda]
         val pares = instrumento.emPares
         when {
@@ -518,10 +492,30 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
             }
             depois.estado == Estado.GRAVE || depois.estado == Estado.AGUDO -> {
                 // fala só quando a pessoa está há um tempo do mesmo lado, e sem repetir à toa
-                if (agora - estadoDesde < 1500) return
+                if (agora - analisador.estadoDesde < 1500) return
                 if (agora - falouEm < 3500) return
                 if (depois.estado == ultimoFalado && agora - falouEm < 9000) return
-                dizer(Falas.ajustar(depois.estado == Estado.GRAVE, cd, pares), agora)
+                dizer(Falas.ajustar(depois.estado == Estado.GRAVE, cd, pares, faixaDoDesvio(depois.cents, -1)), agora)
+                ultimoFalado = depois.estado
+            }
+            else -> {}
+        }
+    }
+
+    /** Modo livre: diz a nota e para que lado girar, sem nome de corda. */
+    private fun falarLivre(antes: Leitura, depois: Leitura, agora: Long) {
+        if (depois.notaLivre < 0) return
+        val nome = nomeDaNota(depois.notaLivre)
+        when {
+            depois.festa != antes.festa -> {
+                dizer(Falas.afinadaLivre(nome), agora)
+                ultimoFalado = Estado.AFINADO
+            }
+            depois.estado == Estado.GRAVE || depois.estado == Estado.AGUDO -> {
+                if (agora - analisador.estadoDesde < 1500) return
+                if (agora - falouEm < 3500) return
+                if (depois.estado == ultimoFalado && agora - falouEm < 9000) return
+                dizer(Falas.ajustarLivre(depois.estado == Estado.GRAVE, nome, faixaDoDesvio(depois.cents, -1)), agora)
                 ultimoFalado = depois.estado
             }
             else -> {}
@@ -555,8 +549,11 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     /** Toca a nota da corda por 2 segundos, para afinar de ouvido. O microfone ignora o som enquanto isso. */
     fun tocarNota(i: Int) {
         val cordas = afinacao.cordas
-        if (i !in cordas.indices) return
-        val freq = frequencia(cordas[i].midi, la)
+        val livre = _leitura.value.livre
+        // no modo livre, toca a última nota ouvida (i é ignorado)
+        val midi = if (livre) _leitura.value.notaLivre else cordas.getOrNull(i)?.midi ?: return
+        if (midi < 0) return
+        val freq = frequencia(midi, la)
         val taxa = 44100
         val n = taxa * 2
         nota?.cancel()

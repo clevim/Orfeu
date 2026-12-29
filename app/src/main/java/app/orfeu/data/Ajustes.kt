@@ -58,6 +58,7 @@ private object K {
     val la = intPreferencesKey("la")
     val automatico = booleanPreferencesKey("automatico")
     val velocidade = intPreferencesKey("velocidade")
+    val velocidadeV2 = intPreferencesKey("velocidadeV2")
     val letra = intPreferencesKey("letra")
     val verAcordes = booleanPreferencesKey("verAcordes")
     val instrumentoAcordes = intPreferencesKey("instrumentoAcordes")
@@ -150,7 +151,7 @@ class AjustesRepo(private val ctx: Context) {
         voz = p[K.voz] ?: true,
         la = (p[K.la] ?: 440).coerceIn(Tamanhos.LA_MIN, Tamanhos.LA_MAX),
         automatico = p[K.automatico] ?: true,
-        velocidade = (p[K.velocidade] ?: Tamanhos.VEL_PADRAO).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX),
+        velocidade = Tamanhos.velocidadeGravada(p[K.velocidade], p[K.velocidadeV2]),
         letra = (p[K.letra] ?: 0).coerceIn(0, Tamanhos.letraApp.size - 1),
         verAcordes = p[K.verAcordes] ?: false,
         instrumentoAcordes = (p[K.instrumentoAcordes] ?: doAfinador.first).coerceIn(0, DoAfinador.N_INSTRUMENTOS - 1),
@@ -169,7 +170,8 @@ class AjustesRepo(private val ctx: Context) {
         p[K.voz] = a.voz
         p[K.la] = a.la.coerceIn(Tamanhos.LA_MIN, Tamanhos.LA_MAX)
         p[K.automatico] = a.automatico
-        p[K.velocidade] = a.velocidade.coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX)
+        p[K.velocidadeV2] = a.velocidade.coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX)
+        p.remove(K.velocidade)
         p[K.letra] = a.letra.coerceIn(0, Tamanhos.letraApp.size - 1)
         p[K.verAcordes] = a.verAcordes
         p[K.dicaVirarVista] = a.dicaVirarVista
@@ -209,8 +211,20 @@ object Tamanhos {
     const val LA_MIN = 430
     const val LA_MAX = 450
     const val VEL_MIN = 1
-    const val VEL_MAX = 10
-    const val VEL_PADRAO = 3
+    const val VEL_MAX = 16
+    const val VEL_PADRAO = 5
+    /** Na escala nova entraram 2 velocidades mais devagar no começo: o número antigo anda 2 casas. */
+    const val VEL_DESLOCA_V2 = 2
+
+    /**
+     * Velocidade gravada. [nova] é o número já na escala de 16; [antiga] é o de antes (1 a 10), que anda
+     * [VEL_DESLOCA_V2] casas para continuar rolando igual. Sem nada gravado, a padrão.
+     */
+    fun velocidadeGravada(antiga: Int?, nova: Int?): Int = when {
+        nova != null -> nova
+        antiga != null -> antiga + VEL_DESLOCA_V2
+        else -> VEL_PADRAO
+    }.coerceIn(VEL_MIN, VEL_MAX)
 }
 
 // ---------------------------------------------------------------------------------------------

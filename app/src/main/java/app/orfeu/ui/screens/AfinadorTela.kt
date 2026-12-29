@@ -14,7 +14,15 @@ import android.os.VibratorManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.State
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -106,11 +114,22 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.orfeu.data.Ajustes
 import app.orfeu.tuner.Afinacao
 import app.orfeu.tuner.AfinadorVM
+import app.orfeu.tuner.Analisador
 import app.orfeu.tuner.Estado
 import app.orfeu.tuner.INSTRUMENTOS
 import app.orfeu.tuner.Leitura
 import app.orfeu.tuner.Microfone
+import app.orfeu.tuner.Tendencia
 import app.orfeu.tuner.centsTexto
+import app.orfeu.tuner.frequencia
+import app.orfeu.tuner.hzFalado
+import app.orfeu.tuner.hzTexto
+import app.orfeu.tuner.letraDaNota
+import app.orfeu.tuner.nomeDaNota
+import app.orfeu.tuner.oitavaDe
+import app.orfeu.tuner.tendencia
+import app.orfeu.tuner.texto
+import app.orfeu.tuner.faixaDoDesvio
 import app.orfeu.tuner.notaFalada
 import app.orfeu.tuner.notaVisivel
 import app.orfeu.ui.components.BotaoCartao
@@ -143,6 +162,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -223,6 +243,7 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     ManterTelaAcesa()
     val l by vm.leitura.collectAsState()
     val mic by vm.mic.collectAsState()
+    val pontos by vm.rastroPontos.collectAsState()
     // "Remover animações" do Android: tudo fica parado no estado final.
     val semAnimacao = !animacoesLigadas()
 
@@ -237,6 +258,9 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     val acesas = if (tudo) n else l.afinadas.count { it < n }
     // Na viola o afinador não acha o par sozinho (os pares repetem notas): vai no manual, que avança sozinho.
     val auto = ajustes.automatico && !inst.emPares
+    // Modo livre: qualquer nota, de qualquer instrumento (sem cordas). A nota é a mais perto do que soa.
+    val livre = l.livre
+    val notaLivre = if (livre && l.notaLivre >= 0) nomeDaNota(l.notaLivre) else null
 
     // Corda que acabou de afinar: a faixa verde engrossa um instante, a nota cresce um pouco e o celular vibra
     // (não ao voltar para a tela).
@@ -248,6 +272,8 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     var cordaVibra by remember { mutableIntStateOf(-1) }
     val pulso = remember { Animatable(0f) }
     var cordaPulsa by remember { mutableIntStateOf(-1) }
+    // "Afinou": um anel verde sai da nota até a borda da boca do violão, uma vez (discreto, sem confete)
+    val onda = remember { Animatable(1f) }
     val leituraAgora by rememberUpdatedState(l)
     LaunchedEffect(l.festa) {
         val f = l.festa
@@ -261,7 +287,7 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
                 vibra.snapTo(0f)
                 vibra.animateTo(1f, tween(400, easing = LinearEasing))
             }
-            if (l.estado != Estado.TUDO) {
+            if (l.estado != Estado.TUDO && !l.livre) {
                 launch {
                     delay(1000)
                     val agora = leituraAgora
@@ -274,6 +300,10 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
                     cordaPulsa = -1
                 }
             }
+            launch {
+                onda.snapTo(0f)
+                onda.animateTo(1f, tween(if (l.estado == Estado.TUDO) 1100 else 800, easing = LinearEasing))
+            }
             brilho.snapTo(0f)
             brilho.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
             brilho.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
@@ -283,9 +313,25 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     val cor by animateColorAsState(c.corDoEstado(l.estado), if (semAnimacao) snap() else tween(300), label = "cor")
     val todas = acesas >= n
     val tocando = l.tocandoNota in 0 until n
-    val (frase, sub) = when (l.estado) {
+    val notaTocando = if (livre) notaLivre ?: cd.nome else af.cordas.getOrElse(l.tocandoNota) { cd }.nome
+    // Quanto falta, em palavras ("bem", "um pouco", "só um pouquinho"), com uma folga para a frase não piscar
+    // quando o desvio fica perto de um limite.
+    val faixaAntes = remember { IntArray(1) { -1 } }
+    val faixa = faixaDoDesvio(l.cents, faixaAntes[0]).also { faixaAntes[0] = it }
+    // Ouvindo há muito tempo sem nenhum som claro: talvez o celular esteja longe ou o microfone abafado.
+    var semSom by remember { mutableStateOf(false) }
+    val esperando = permitido && mic == Microfone.LIGADO && l.estado == Estado.OUVINDO && !l.soando && l.tocandoNota !in 0 until n
+    LaunchedEffect(esperando, l.festa, corda, instIdx, livre) {
+        semSom = false
+        if (!esperando) return@LaunchedEffect
+        delay(12_000)
+        semSom = true
+    }
+    val (frase, sub) = if (livre) recadoLivre(l.estado, notaLivre, faixa, tocando, semSom) else when (l.estado) {
         Estado.OUVINDO -> when {
-            tocando -> "Ouça a nota" to "Tocando ${notaEscrita(af.cordas[l.tocandoNota].nome)}. Compare com a sua corda."
+            tocando -> "Ouça a nota" to "Tocando ${notaEscrita(notaTocando)}. Compare com a sua corda."
+            semSom -> (if (auto) "Toque uma corda" else if (inst.emPares) "Toque o ${cd.numero.replace('ª', 'º')} par" else "Toque a ${cd.numero} corda") to
+                "Ainda não ouvi a corda. Chegue o celular mais perto do instrumento e toque com mais força."
             auto -> "Toque uma corda" to "Deixe a corda soar. O Orfeu acha qual é."
             // O Orfeu aceita qualquer uma das duas cordas do par (a fina ou a grossa): a pessoa afina as duas.
             inst.emPares && cd.outra != null -> "Toque o ${cd.numero.replace('ª', 'º')} par" to
@@ -293,9 +339,8 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
             inst.emPares -> "Toque o ${cd.numero.replace('ª', 'º')} par" to "Afine as duas cordas do par, uma de cada vez (as duas têm a mesma nota)."
             else -> "Toque a ${cd.numero} corda" to "Toque o ${notaEscrita(cd.nome)} e deixe soar."
         }
-        Estado.GRAVE -> "Aperte a corda um pouco" to "O ${notaEscrita(cd.nome)} está baixo. Gire a tarraxa devagar."
-        Estado.AGUDO -> "Solte a corda um pouco" to "O ${notaEscrita(cd.nome)} passou do ponto. Volte um pouquinho."
-        Estado.QUASE -> "Quase lá…" to "Segure assim e deixe a corda soar."
+        Estado.GRAVE, Estado.AGUDO -> recadoDeAjuste(l.estado == Estado.GRAVE, faixa, notaEscrita(cd.nome))
+        Estado.QUASE -> "Quase lá…" to "No ponto. Segure assim e deixe a corda soar."
         Estado.AFINADO -> "Afinado!" to when {
             todas -> "Todas as cordas estão afinadas."
             auto -> "Muito bem. Agora toque a próxima corda."
@@ -327,7 +372,12 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
             "Afinar", style = Tipo.titulo28.copy(fontSize = tamTitulo, lineHeight = tamTitulo * 1.2f), color = c.texto,
             modifier = Modifier.semantics { heading() },
         )
-        if (grande) {
+        if (livre) {
+            // Modo livre: no lugar dos instrumentos, uma linha que diz o modo e volta para as cordas.
+            LinhaInstrumento("Qualquer nota (modo livre)", acao = "Voltar", rotuloAcao = "Voltar para as cordas do ${inst.nome.lowercase()}") {
+                vm.modoLivre(false)
+            }
+        } else if (grande) {
             // Letra grande: instrumento e afinação numa linha só, e a escolha abre numa folha (sobra lugar para a roseta).
             LinhaInstrumento(inst.nome + if (inst.afinacoes.size > 1) " · ${af.nome}" else "") { trocarAberto = true }
         } else {
@@ -345,9 +395,14 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         }
 
         // ---- Roseta: a escala de cents é o anel de tesselas e a nota fica dentro da boca do violão
+        val (notaRoseta, rotuloRoseta) = when {
+            !livre -> cd.nome to if (inst.emPares) "${cd.numero.replace('ª', 'º')} par" else "${cd.numero} corda"
+            l.notaLivre >= 0 -> nomeDaNota(l.notaLivre) to "${letraDaNota(l.notaLivre).replace('#', '♯')} · oitava ${oitavaDe(l.notaLivre)}"
+            else -> "—" to "qualquer nota"
+        }
         Roseta(
-            l, cd.nome, if (inst.emPares) "${cd.numero.replace('ª', 'º')} par" else "${cd.numero} corda", cor,
-            ativo = ouvindo && !tocando, brilho = brilho.value, semAnimacao = semAnimacao,
+            l, notaRoseta, rotuloRoseta, cor,
+            ativo = ouvindo && !tocando, brilho = brilho.value, onda = onda.value, semAnimacao = semAnimacao,
         )
 
         // ---- Recado (ou o pedido do microfone)
@@ -360,8 +415,17 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
             else -> Recado(l.estado, frase, sub, cor, ouvindo = ouvindo && !tocando && l.estado == Estado.OUVINDO, tocando = tocando && l.estado == Estado.OUVINDO, semAnimacao)
         }
 
+        // ---- Analisador: a frequência ouvida, a da corda e o rastro do ponteiro nos últimos segundos
+        if (permitido && mic != Microfone.FALHOU) {
+            val alvos = when {
+                livre -> if (l.notaLivre >= 0) listOf(frequencia(l.notaLivre, ajustes.la)) else emptyList()
+                else -> cd.alvos.map { frequencia(it, ajustes.la) }
+            }
+            PainelHz(l, pontos, alvos, ajustes.la, cor, semAnimacao)
+        }
+
         // ---- Cordas: quantas faltam e a cabeça do instrumento com as tarraxas onde elas estão de verdade
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!livre) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Progresso(n, if (tudo) (0 until n).toSet() else l.afinadas, acesas, inst.emPares)
             CabecaInstrumento(
                 af, inst.emPares, l, corda, semAnimacao,
@@ -371,30 +435,41 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         }
 
         // ---- Ações
-        val ouvirTexto = if (l.tocandoNota == corda) "Tocando…" else "Tocar a nota ${notaVisivel(cd.nome)}"
-        val ouvirDesc = "Tocar a nota ${notaFalada(cd.nome)} pelo alto-falante, para afinar de ouvido"
+        val notaOuvir = if (livre) notaLivre else cd.nome
         val recomecar: () -> Unit = { vm.recomecar(); desfazerVez++ }
         // Um embaixo do outro, com 16 dp entre eles: lado a lado o "Recomeçar" quebrava no meio da palavra e
         // ficava fácil tocar no errado.
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Acao(Icones.Som, ouvirTexto, ouvirDesc, Modifier.fillMaxWidth()) { vm.tocarNota(corda) }
-            Acao(Icones.Recomecar, "Recomeçar", "Recomeçar a afinação de todas as cordas", Modifier.fillMaxWidth(), onClick = recomecar)
+            if (notaOuvir != null) {
+                val ouvirTexto = if (tocando && (livre || l.tocandoNota == corda)) "Tocando…" else "Tocar a nota ${notaVisivel(notaOuvir)}"
+                val ouvirDesc = "Tocar a nota ${notaFalada(notaOuvir)} pelo alto-falante, para afinar de ouvido"
+                Acao(Icones.Som, ouvirTexto, ouvirDesc, Modifier.fillMaxWidth()) { vm.tocarNota(if (livre) 0 else corda) }
+            }
+            if (!livre) {
+                Acao(Icones.Recomecar, "Recomeçar", "Recomeçar a afinação de todas as cordas", Modifier.fillMaxWidth(), onClick = recomecar)
+                Acao(
+                    Icones.Nota, "Afinar outro instrumento", "Modo livre: afinar qualquer nota, de qualquer instrumento",
+                    Modifier.fillMaxWidth(),
+                ) { vm.modoLivre(true) }
+            }
         }
         if (desfazerVez > 0) {
             AvisoDesfazer("Afinação recomeçada.") { vm.desfazerRecomecar(); desfazerVez = 0 }
         }
         Text(
             when {
+                livre -> "Bom para bandolim, baixo, ukulele ou violino: toque uma nota de cada vez. O Orfeu mostra a nota mais perto, os hertz e quanto falta."
                 auto -> "O Orfeu reconhece a corda sozinho. Para escolher uma, toque na tarraxa dela."
                 inst.emPares -> "O Orfeu passa sozinho para o próximo par. Para escolher um, toque na tarraxa dele."
                 else -> "Escolha a corda na tarraxa dela e toque só essa corda."
             },
-            style = Tipo.apoio, color = c.apoio,
+            // até 150%: com a letra no dobro a dica ocupava a tela toda
+            style = Tipo.apoio.copy(fontSize = spAte(16f, 1.5f), lineHeight = spAte(22f, 1.5f)), color = c.apoio,
         )
     }
 
     if (trocarAberto) {
-        FolhaInstrumento(instIdx, afIdx, fechar = { trocarAberto = false }) { i, a -> vm.escolher(i, if (a < 0) vm.afinacaoGuardada(i) else a) }
+        FolhaInstrumento(instIdx, afIdx, fechar = { trocarAberto = false }, aoLivre = { vm.modoLivre(true) }) { i, a -> vm.escolher(i, if (a < 0) vm.afinacaoGuardada(i) else a) }
     }
 }
 
@@ -414,7 +489,7 @@ internal fun indiceTessela(cents: Float): Float = (cents.coerceIn(-50f, 50f) / 5
 private fun anguloTessela(i: Float): Float = 180f + (i + 0.5f) * 180f / TESSELAS
 
 @Composable
-private fun Roseta(l: Leitura, nota: String, rotulo: String, cor: Color, ativo: Boolean, brilho: Float, semAnimacao: Boolean) {
+private fun Roseta(l: Leitura, nota: String, rotulo: String, cor: Color, ativo: Boolean, brilho: Float, onda: Float, semAnimacao: Boolean) {
     val c = LocalCores.current
     // No claro a roseta fica num creme escurecido (antes era uma ilha preta no meio da tela clara).
     val k = c.roseta()
@@ -446,6 +521,7 @@ private fun Roseta(l: Leitura, nota: String, rotulo: String, cor: Color, ativo: 
     )
 
     val descricao = when {
+        l.livre && l.notaLivre < 0 -> "Afinador livre: esperando uma nota"
         !medindo -> "Afinador: ${notaFalada(nota)}, $rotulo, esperando o som"
         noPonto -> "Afinador: ${notaFalada(nota)} afinado"
         else -> {
@@ -453,6 +529,7 @@ private fun Roseta(l: Leitura, nota: String, rotulo: String, cor: Color, ativo: 
             "Afinador: ${notaFalada(nota)}, $d ${if (d == 1) "cent" else "cents"} ${if (l.cents < 0) "abaixo" else "acima"} do ponto"
         }
     }
+    val medidor = rememberTextMeasurer()
     val tessela = k.tessela
     val clara = lerp(k.tessela, k.apoio, 0.32f)
     val verde = k.verde
@@ -522,15 +599,31 @@ private fun Roseta(l: Leitura, nota: String, rotulo: String, cor: Color, ativo: 
                     // filete de bronze e boca do violão
                     drawCircle(k.bronze, rDentro - 3 * px, centro, style = Stroke(1f * px))
                     drawCircle(k.boca, rDentro - 6 * px, centro)
+                    // o anel do "afinou", de dentro para a borda da boca, sumindo
+                    if (onda < 1f) {
+                        val e = FastOutSlowInEasing.transform(onda)
+                        val rBoca = rDentro - 6 * px
+                        drawCircle(verde.copy(alpha = 0.55f * (1f - onda)), rBoca * (0.55f + 0.42f * e), centro, style = Stroke((4f - 2.5f * e) * px))
+                    }
                 }
                 // Nota dentro da boca. Tamanho fixo (não cresce com a letra do celular): já é a maior coisa da tela.
                 val raioBoca = diam / 2 * 0.69f - 6.dp
-                val tamNota = (raioBoca.value * (if (nota.length > 3) 0.62f else 0.86f)).coerceIn(40f, 72f)
                 val escala = 1f + 0.05f * brilho
-                Column(
-                    Modifier.align(Alignment.Center).graphicsLayer { scaleX = escala; scaleY = escala },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
+                // Trocou de corda (ou de nota no modo livre): a nota nova sobe um pouco enquanto aparece, e a velha
+                // some. Mostra que a troca aconteceu, sem piscar.
+                AnimatedContent(
+                    targetState = nota to rotulo,
+                    modifier = Modifier.align(Alignment.Center).graphicsLayer { scaleX = escala; scaleY = escala },
+                    transitionSpec = {
+                        if (semAnimacao) EnterTransition.None togetherWith ExitTransition.None
+                        else (fadeIn(tween(220, delayMillis = 60)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 8 }) togetherWith
+                            fadeOut(tween(140))
+                    },
+                    contentAlignment = Alignment.Center,
+                    label = "nota",
+                ) { (nota, rotulo) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val tamNota = (raioBoca.value * (if (nota.length > 3) 0.62f else 0.86f)).coerceIn(40f, 72f)
                     Text(
                         notaVisivel(nota),
                         style = Tipo.notaAfinador.copy(
@@ -538,23 +631,34 @@ private fun Roseta(l: Leitura, nota: String, rotulo: String, cor: Color, ativo: 
                         ),
                         color = if (noPonto) k.verde else k.texto, textAlign = TextAlign.Center, maxLines = 1,
                     )
-                    val tamRotulo = with(dens) { minOf(16.sp.toDp(), 19.dp).toSp() }
+                    // O rótulo cabe na boca: "A♯ · oitava 4" do modo livre diminui um pouco na roseta pequena (320 dp)
+                    val tamRotulo = with(dens) {
+                        val base = minOf(16.sp.toDp(), 19.dp).toSp()
+                        val largura = medidor.measure(rotulo, Tipo.apoio.copy(fontSize = base)).size.width.toDp()
+                        val cabe = raioBoca * 2 * 0.8f
+                        if (largura <= cabe) base else (base.value * (cabe / largura)).coerceAtLeast(13.dp.toSp().value).sp
+                    }
                     Text(
                         rotulo, style = Tipo.apoio.copy(fontSize = tamRotulo, lineHeight = tamRotulo * 1.25f), color = k.apoio,
                         textAlign = TextAlign.Center, maxLines = 1,
                     )
                 }
+                }
             }
         }
-        // "‹ GRAVE · −12 · AGUDO ›" embaixo da roseta: o desvio em número, pequeno, só quando há nota.
+        // "‹ GRAVE · −12 · AGUDO ›" embaixo da roseta: o desvio em número, só quando há nota. O lado em que a corda
+        // está acende na cor do recado (não depende só da cor: o número tem o sinal e o recado diz o que fazer).
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             val estilo = Tipo.cota.copy(fontSize = spAte(14f, 1.3f), lineHeight = spAte(18f, 1.3f))
-            Text("‹ GRAVE", style = estilo, color = c.apoio, maxLines = 1)
+            val estiloNumero = Tipo.cota.copy(fontSize = spAte(20f, 1.3f), lineHeight = spAte(24f, 1.3f), fontWeight = FontWeight.Bold)
+            val lado = if (!medindo || noPonto || l.estado == Estado.QUASE) 0 else if (l.cents < 0) -1 else 1
+            Text("‹ GRAVE", style = estilo, color = if (lado < 0) cor else c.apoio, maxLines = 1)
             Text(
-                zeroLimpo(if (medindo) centsTexto(l.cents).replace('-', '−') else ""), style = estilo, color = c.texto,
+                zeroLimpo(if (medindo) centsTexto(l.cents).replace('-', '−') else ""), style = estiloNumero,
+                color = if (medindo) cor else c.texto,
                 textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
             )
-            Text("AGUDO ›", style = estilo, color = c.apoio, maxLines = 1)
+            Text("AGUDO ›", style = estilo, color = if (lado > 0) cor else c.apoio, maxLines = 1)
         }
     }
 }
@@ -609,9 +713,7 @@ private fun Recado(estado: Estado, frase: String, sub: String, cor: Color, ouvin
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // A seta fica num círculo de contorno (sem fundo nem brilho), à esquerda da frase.
-        Box(Modifier.size(44.dp).border(2.dp, corIcone, CircleShape), contentAlignment = Alignment.Center) {
-            if (icone != null) Icon(icone, contentDescription = null, tint = corIcone, modifier = Modifier.size(24.dp))
-        }
+        SeloDoRecado(estado, icone, corIcone, semAnimacao)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             // A frase cresce só até 130%: a nota da roseta continua sendo a maior coisa da tela.
             val tam = spAte(22f, 1.3f)
@@ -622,6 +724,201 @@ private fun Recado(estado: Estado, frase: String, sub: String, cor: Color, ouvin
         }
     }
 }
+
+/**
+ * O selo redondo do recado.
+ * - Aperte / Solte: a seta empurra de leve para o lado de girar (2 dp, devagar).
+ * - Quase lá: o contorno vai se fechando no tempo que o Orfeu espera para confirmar (o mesmo do AfinadorVM),
+ *   então "segure assim" tem um fim que se vê.
+ * - Afinado: o ✓ se desenha uma vez.
+ * Sem animações do Android: tudo parado no estado final.
+ */
+@Composable
+private fun SeloDoRecado(estado: Estado, icone: ImageVector?, cor: Color, semAnimacao: Boolean) {
+    val c = LocalCores.current
+    val quase = estado == Estado.QUASE
+    val afinado = estado == Estado.AFINADO || estado == Estado.TUDO
+    val segurar = remember { Animatable(if (quase) 1f else 0f) }
+    LaunchedEffect(quase) {
+        if (!quase) { segurar.snapTo(0f); return@LaunchedEffect }
+        if (semAnimacao) { segurar.snapTo(1f); return@LaunchedEffect }
+        segurar.snapTo(0f)
+        segurar.animateTo(1f, tween(ESPERA_AFINADO_MS, easing = LinearEasing))
+    }
+    val traco = remember { Animatable(if (afinado) 1f else 0f) }
+    LaunchedEffect(afinado) {
+        if (!afinado) { traco.snapTo(0f); return@LaunchedEffect }
+        if (semAnimacao || traco.value >= 1f) { traco.snapTo(1f); return@LaunchedEffect }
+        traco.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
+    }
+    var empurra = 0f
+    if (!semAnimacao && (estado == Estado.GRAVE || estado == Estado.AGUDO)) {
+        val inf = rememberInfiniteTransition(label = "empurra")
+        empurra = inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "e").value
+    }
+    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val px = 1.dp.toPx()
+            val r = size.minDimension / 2f - 1.5f * px
+            when {
+                quase -> {
+                    drawCircle(cor.copy(alpha = 0.3f), r, style = Stroke(2f * px))
+                    drawArc(cor, -90f, 360f * segurar.value, false, Offset(center.x - r, center.y - r), Size(2 * r, 2 * r), style = Stroke(3f * px, cap = StrokeCap.Round))
+                }
+                afinado -> {
+                    drawCircle(cor, r, style = Stroke(2f * px))
+                    // ✓ desenhado aos poucos (o mesmo traço do ícone Visto: 20,6 → 9,17 → 4,12 numa caixa de 24)
+                    val k = size.minDimension / 24f
+                    val p = Path().apply { moveTo(6.5f * k, 12.5f * k); lineTo(10f * k, 16f * k); lineTo(17.5f * k, 8f * k) }
+                    val medida = PathMeasure().apply { setPath(p, false) }
+                    val parte = Path()
+                    medida.getSegment(0f, medida.length * traco.value, parte, true)
+                    drawPath(parte, cor, style = Stroke(2.5f * px, cap = StrokeCap.Butt, join = StrokeJoin.Miter))
+                }
+                else -> drawCircle(cor, r, style = Stroke(2f * px))
+            }
+        }
+        if (icone != null && !quase && !afinado) {
+            val lado = if (estado == Estado.GRAVE) -1f else 1f
+            Icon(
+                icone, contentDescription = null, tint = cor,
+                modifier = Modifier.size(24.dp).graphicsLayer { translationY = lado * empurra * 2.dp.toPx() },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Analisador: quantos hertz soam, quantos a corda pede e o rastro do ponteiro
+
+/** Altura do rastro (não cresce com a letra: é desenho). */
+private val ALTURA_RASTRO = 64.dp
+
+/**
+ * Painel da bancada com dois mostradores ("OUVINDO 110,2 Hz" e "ALVO 110,0 Hz") e, embaixo, o rastro do ponteiro:
+ * os últimos ~3 segundos de desvio, na mesma escala da roseta (grave à esquerda, agudo à direita, faixa verde no
+ * meio), o mais novo em cima. Uma linha que desce reta pela faixa verde é nota firme no ponto; torta é nota ainda
+ * andando. Embaixo, em palavras: firme, subindo, descendo ou balançando (o leitor de tela lê o mesmo).
+ * [alvos]: frequências certas da corda (duas nos pares oitavados da viola), usadas enquanto não há som.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PainelHz(l: Leitura, pontos: FloatArray, alvos: List<Double>, la: Int, cor: Color, semAnimacao: Boolean) {
+    val c = LocalCores.current
+    val medindo = l.estado != Estado.OUVINDO && l.hz > 0
+    val ouvidoHz = if (medindo) l.hz else 0.0
+    val alvoTexto = when {
+        medindo && l.alvoHz > 0 -> hzTexto(l.alvoHz)
+        alvos.isEmpty() -> "— Hz"
+        else -> alvos.joinToString(" ou ") { hzTexto(it) }
+    }
+    val alvoFalado = when {
+        medindo && l.alvoHz > 0 -> hzFalado(l.alvoHz)
+        alvos.isEmpty() -> "a nota que você tocar"
+        else -> alvos.joinToString(" ou ") { hzFalado(it) }
+    }
+    val tend = tendencia(pontos)
+    val descricao = buildString {
+        append(if (medindo) "Frequência ouvida: ${hzFalado(ouvidoHz)}${if (!l.soando) ", a última" else ""}. " else "Ainda sem som. ")
+        append("Alvo: $alvoFalado. ")
+        if (tend != Tendencia.POUCO) append("Nos últimos segundos: ${tend.texto()}. ")
+        if (la != 440) append("Lá de referência: $la hertz.")
+    }
+    val forma = RoundedCornerShape(RAIO_CARTAO)
+    Column(
+        Modifier.fillMaxWidth().background(c.sup, forma).border(BORDA, c.filete, forma)
+            .clearAndSetSemantics { contentDescription = descricao }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val estCota = Tipo.cota.copy(fontSize = spAte(13f, 1.4f), lineHeight = spAte(17f, 1.4f))
+        val estValor = Tipo.numero.copy(fontSize = spAte(22f, 1.3f), lineHeight = spAte(28f, 1.3f))
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column {
+                Text("OUVINDO", style = estCota, color = c.apoio, maxLines = 1)
+                // depois que a corda para, o último valor fica (mais apagado) para dar tempo de ler
+                Text(
+                    zeroLimpo(if (medindo) hzTexto(ouvidoHz) else "— Hz"), style = estValor,
+                    color = if (medindo && l.soando) cor else c.apoio, maxLines = 1, softWrap = false,
+                )
+            }
+            Column {
+                Text("ALVO", style = estCota, color = c.apoio, maxLines = 1)
+                Text(zeroLimpo(alvoTexto), style = estValor, color = c.texto)
+            }
+        }
+        RastroDesenho(pontos, cor, l.soando, semAnimacao, Modifier.fillMaxWidth().height(ALTURA_RASTRO))
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                zeroLimpo(tend.texto().uppercase()), style = estCota, maxLines = 1,
+                color = if (tend == Tendencia.FIRME && medindo && abs(l.cents) <= FAIXA) c.verde else c.apoio,
+            )
+            if (la != 440) Text("LÁ = $la HZ", style = estCota, color = c.bronze, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * O rastro do ponteiro: −50 a +50 cents na largura (como a roseta), o tempo descendo (o mais novo em cima). A linha
+ * apaga aos poucos com a idade; o ponto mais novo é um pingo na cor do recado. Só redesenha quando chega leitura nova
+ * (nada roda sozinho).
+ */
+@Composable
+private fun RastroDesenho(pontos: FloatArray, cor: Color, soando: Boolean, semAnimacao: Boolean, modifier: Modifier) {
+    val c = LocalCores.current
+    // a cor da linha muda devagar (grave/agudo/afinado) e o pingo some de leve quando a corda para
+    val pingo by animateFloatAsState(if (soando) 1f else 0f, if (semAnimacao) snap() else tween(300), label = "pingo")
+    Canvas(modifier.clip(RoundedCornerShape(6.dp))) {
+        val px = 1.dp.toPx()
+        val w = size.width
+        val h = size.height
+        fun x(cents: Float) = w / 2f + cents.coerceIn(-50f, 50f) / 50f * (w / 2f - 4 * px)
+        drawRect(c.fundo)
+        // faixa verde do "afinado" (±5 cents) e o meio
+        val x0 = x(-FAIXA)
+        val x1 = x(FAIXA)
+        drawRect(c.verde.copy(alpha = 0.16f), Offset(x0, 0f), Size(x1 - x0, h))
+        drawLine(c.verde.copy(alpha = 0.7f), Offset(w / 2f, 0f), Offset(w / 2f, h), 1.5f * px)
+        // marcas de 25 em 25 cents
+        for (m in listOf(-25f, 25f)) drawLine(c.filete, Offset(x(m), 0f), Offset(x(m), h), 1f * px)
+        val n = pontos.size
+        if (n == 0) return@Canvas
+        val cap = app.orfeu.tuner.Rastro.CAPACIDADE
+        val passo = h / (cap - 1)
+        // de cima (o mais novo, i = n-1) para baixo
+        fun y(i: Int) = 7f * px + (n - 1 - i) * (passo - 7f * px / (cap - 1))
+        for (i in 1 until n) {
+            val a = pontos[i - 1]
+            val b = pontos[i]
+            if (a.isNaN() || b.isNaN()) continue
+            val idade = (n - 1 - i).toFloat() / cap
+            drawLine(cor.copy(alpha = (1f - idade) * 0.9f + 0.1f), Offset(x(a), y(i - 1)), Offset(x(b), y(i)), 2.5f * px, cap = StrokeCap.Round)
+        }
+        val ultimo = pontos[n - 1]
+        if (!ultimo.isNaN() && pingo > 0.01f) {
+            drawCircle(c.fundo, 6f * px * pingo, Offset(x(ultimo), 7f * px))
+            drawCircle(cor, 4.5f * px * pingo, Offset(x(ultimo), 7f * px))
+        }
+    }
+}
+
+/** Recado do modo livre: a mesma ideia do das cordas, mas pela nota (pode ser qualquer instrumento). */
+internal fun recadoLivre(estado: Estado, nota: String?, faixa: Int, tocando: Boolean, semSom: Boolean): Pair<String, String> {
+    val escrita = nota?.let { if (it.contains('#')) "${notaFalada(it)} (${notaVisivel(it)})" else it }
+    return when (estado) {
+        Estado.OUVINDO -> when {
+            tocando && escrita != null -> "Ouça a nota" to "Tocando $escrita. Compare com o seu instrumento."
+            semSom -> "Toque uma nota" to "Ainda não ouvi nada. Chegue o celular mais perto do instrumento e toque com mais força."
+            else -> "Toque uma nota" to "Uma nota de cada vez, e deixe soar. O Orfeu acha a nota mais perto."
+        }
+        Estado.GRAVE, Estado.AGUDO -> recadoDeAjuste(estado == Estado.GRAVE, faixa, escrita ?: "som")
+        Estado.QUASE -> "Quase lá…" to "No ponto. Segure assim e deixe soar."
+        Estado.AFINADO, Estado.TUDO -> "Afinado!" to (if (escrita != null) "O $escrita está no ponto. Toque a próxima nota." else "No ponto. Toque a próxima nota.")
+    }
+}
+
+/** Quanto tempo no ponto até confirmar o "afinado" (o mesmo do [Analisador]). */
+private const val ESPERA_AFINADO_MS = Analisador.ESPERA_MS.toInt()
 
 /** "ouvindo…" discreto, com um pontinho que pulsa. */
 @Composable
@@ -720,7 +1017,7 @@ private fun CabecaInstrumento(
             // desenho da cabeça, no meio, um pouco mais larga que o espaço entre as colunas (os eixos chegam nos botões)
             CabecaDesenho(
                 Modifier.align(Alignment.TopCenter).width(larguraCabeca + vao * 2).fillMaxHeight(),
-                esquerda, direita, linhas, atual, l, topo, altura, vao, pe, cordaVibra, vibra,
+                esquerda, direita, linhas, atual, l, topo, altura, vao, pe, cordaVibra, vibra, semAnimacao,
             )
             Column(Modifier.align(Alignment.TopStart).width(lado).padding(top = topo), verticalArrangement = Arrangement.spacedBy(vao)) {
                 esquerda.forEach { i ->
@@ -760,8 +1057,19 @@ private fun CabecaDesenho(
     pe: Dp,
     cordaVibra: Int,
     vibra: Float,
+    semAnimacao: Boolean,
 ) {
     val c = LocalCores.current
+    // A corda escolhida vibra enquanto o som chega, mais ou menos conforme a força do som (o nível do microfone):
+    // mostra que o Orfeu está ouvindo aquela corda. Só redesenha este desenho (a fase é lida dentro do Canvas).
+    val soando = l.soando && !semAnimacao && l.estado != Estado.TUDO
+    val amplitude by animateFloatAsState(if (soando) 0.25f + 0.75f * l.nivel else 0f, if (semAnimacao) snap() else tween(200), label = "amp")
+    val fase: State<Float>? = if (soando || amplitude > 0.01f) {
+        val inf = rememberInfiniteTransition(label = "corda")
+        inf.animateFloat(0f, 1f, infiniteRepeatable(tween(96, easing = LinearEasing)), label = "fase")
+    } else {
+        null
+    }
     Canvas(modifier.clearAndSetSemantics { }) {
         val px = 1.dp.toPx()
         val v = vao.toPx()
@@ -820,6 +1128,18 @@ private fun CabecaDesenho(
                 val amp = 3.5f * px * kotlin.math.exp(-10f * vibra) * sin(2f * PI.toFloat() * t / 0.11f)
                 val caminho = Path()
                 val passos = 16
+                for (s in 0..passos) {
+                    val f = s / passos.toFloat()
+                    val py = baseY + (eixoY - baseY) * f
+                    val d = amp * sin(PI.toFloat() * f)
+                    if (s == 0) caminho.moveTo(dentroFenda + d, py) else caminho.lineTo(dentroFenda + d, py)
+                }
+                drawPath(caminho, cor, style = Stroke(grosso))
+            } else if (ativo && fase != null && amplitude > 0.01f) {
+                // onda parada: o meio da corda balança, as pontas (pestana e eixo) ficam presas
+                val amp = 2.5f * px * amplitude * sin(2f * PI.toFloat() * fase.value)
+                val caminho = Path()
+                val passos = 12
                 for (s in 0..passos) {
                     val f = s / passos.toFloat()
                     val py = baseY + (eixoY - baseY) * f
@@ -1046,6 +1366,21 @@ private fun Cores.corDoEstado(e: Estado): Color = when (e) {
     Estado.QUASE, Estado.AFINADO, Estado.TUDO -> afinado
 }
 
+/** O que fazer agora, com quanto falta: "Aperte só um pouquinho" / "Falta bem pouco para o Lá." */
+internal fun recadoDeAjuste(grave: Boolean, faixa: Int, nota: String): Pair<String, String> = if (grave) {
+    when (faixa) {
+        0 -> "Aperte só um pouquinho" to "Falta bem pouco para o $nota."
+        1 -> "Aperte um pouco" to "O $nota está um pouco baixo. Gire a tarraxa devagar."
+        else -> "Aperte a corda" to "O $nota está bem baixo. Gire a tarraxa devagar."
+    }
+} else {
+    when (faixa) {
+        0 -> "Solte só um pouquinho" to "Passou só um pouquinho do $nota."
+        1 -> "Solte um pouco" to "O $nota passou do ponto. Volte devagar."
+        else -> "Solte a corda" to "O $nota está bem alto. Volte devagar."
+    }
+}
+
 /** "Sol#" vira "Sol sustenido (Sol♯)" nas frases (o "#" sozinho não dizia nada para quem não lê cifra). */
 private fun notaEscrita(nome: String): String = if (nome.contains('#')) "${notaFalada(nome)} (${notaVisivel(nome)})" else nome
 
@@ -1155,20 +1490,20 @@ private fun SeletorInstrumento(atual: Int, escolher: (Int) -> Unit) {
 
 /** Letra grande: "Viola caipira · Cebolão em Mi" numa linha, com "Trocar" ao lado (abre a folha de escolha). */
 @Composable
-private fun LinhaInstrumento(texto: String, trocar: () -> Unit) {
+private fun LinhaInstrumento(texto: String, acao: String = "Trocar", rotuloAcao: String = "Trocar o instrumento", trocar: () -> Unit) {
     val c = LocalCores.current
     val forma = RoundedCornerShape(RAIO_BOTAO)
     val tam = spAte(17f, 1.3f)
     Row(
         Modifier.fillMaxWidth().heightIn(min = ALVO_MIN).clip(forma).background(c.sup).border(BORDA, c.filete, forma)
-            .clickable(role = Role.Button, onClickLabel = "Trocar o instrumento", onClick = trocar)
-            .semantics(mergeDescendants = true) { contentDescription = "$texto. Trocar o instrumento" }
+            .clickable(role = Role.Button, onClickLabel = rotuloAcao, onClick = trocar)
+            .semantics(mergeDescendants = true) { contentDescription = "$texto. $rotuloAcao" }
             .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(texto, style = Tipo.corpoForte.copy(fontSize = tam, lineHeight = tam * 1.25f), color = c.texto, modifier = Modifier.weight(1f))
         Text(
-            "Trocar", style = Tipo.botao.copy(fontSize = tam), color = c.bronze, maxLines = 1, softWrap = false,
+            acao, style = Tipo.botao.copy(fontSize = tam), color = c.bronze, maxLines = 1, softWrap = false,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
         )
     }
@@ -1177,7 +1512,7 @@ private fun LinhaInstrumento(texto: String, trocar: () -> Unit) {
 /** Folha que sobe por baixo com os instrumentos e, na viola, as afinações (uma opção por linha). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FolhaInstrumento(inst: Int, afin: Int, fechar: () -> Unit, escolher: (Int, Int) -> Unit) {
+private fun FolhaInstrumento(inst: Int, afin: Int, fechar: () -> Unit, aoLivre: () -> Unit, escolher: (Int, Int) -> Unit) {
     val c = LocalCores.current
     val estado = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = fechar, sheetState = estado, containerColor = c.sup, contentColor = c.texto) {
@@ -1197,6 +1532,9 @@ private fun FolhaInstrumento(inst: Int, afin: Int, fechar: () -> Unit, escolher:
                     atual.afinacoes.forEachIndexed { k, a -> OpcaoFolha(a.nome, k == afin) { escolher(inst, k); fechar() } }
                 }
             }
+            Spacer(Modifier.height(4.dp))
+            RotuloGrupo("Outro instrumento")
+            OpcaoFolha("Qualquer nota (modo livre)", false) { aoLivre(); fechar() }
             Spacer(Modifier.height(4.dp))
             BotaoOuro("Pronto", Modifier.fillMaxWidth(), onClick = fechar)
         }

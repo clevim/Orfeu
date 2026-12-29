@@ -31,7 +31,7 @@ data class Musica(
 ) {
     fun json(): JSONObject = JSONObject()
         .put("id", id).put("titulo", titulo).put("artista", artista).put("fonte", fonte)
-        .put("url", url).put("tom", tom).put("texto", texto).put("transposicao", transposicao).put("velocidade", velocidade)
+        .put("url", url).put("tom", tom).put("texto", texto).put("transposicao", transposicao).put("velocidadeV2", velocidade)
         .put("capotraste", capotraste).put("abertoEm", abertoEm)
 
     companion object {
@@ -39,10 +39,20 @@ data class Musica(
             id = o.campoTexto("id").ifEmpty { UUID.randomUUID().toString() },
             titulo = o.campoTexto("titulo").ifEmpty { "Sem nome" }, artista = o.campoTexto("artista"),
             fonte = o.campoTexto("fonte").ifEmpty { "texto" }, url = o.campoTexto("url"), tom = o.campoTexto("tom"),
-            texto = o.campoTexto("texto"), transposicao = o.optInt("transposicao"), velocidade = o.optInt("velocidade"),
+            texto = o.campoTexto("texto"), transposicao = o.optInt("transposicao"), velocidade = velocidadeDaMusica(o),
             capotraste = o.optInt("capotraste").coerceIn(0, 11), abertoEm = o.optLong("abertoEm"),
         )
     }
+}
+
+/**
+ * Velocidade guardada na música: "velocidadeV2" já está na escala de 16; o "velocidade" antigo (1 a 10) anda
+ * as casas da escala nova. 0 continua sendo "usar a dos Ajustes".
+ */
+internal fun velocidadeDaMusica(o: JSONObject): Int = when {
+    o.has("velocidadeV2") -> o.optInt("velocidadeV2")
+    o.optInt("velocidade") > 0 -> Tamanhos.velocidadeGravada(o.optInt("velocidade"), null)
+    else -> 0
 }
 
 /** Repertório salvo num arquivo JSON simples, dentro do próprio celular. */

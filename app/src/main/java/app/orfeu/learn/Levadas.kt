@@ -36,14 +36,35 @@ data class Levada(
     val andamento: Int,
     /** Instrumento em que a levada é mais comum (só para mostrar): "violao", "viola", "cavaco" ou null (qualquer). */
     val instrumento: String? = null,
+    /** 1 fácil, 2 médio, 3 difícil: a lista vai da mais fácil para a mais difícil. */
+    val nivel: Int = 1,
+    /** O que esta levada treina, em uma frase (aparece quando ela está escolhida). */
+    val treino: String = "",
 ) {
     val fatias: Int get() = tempos * subdiv
 
-    /** Fórmula do compasso para mostrar: "2 por 4", "3 por 4". */
+    /** Quantos tempos tem o compasso, para mostrar: "2 tempos", "3 tempos". */
     val compasso: String get() = "$tempos tempos"
 
     /** O desenho em texto ("↓ · ↓ ↑ · ↑ ↓ ↑"): leitor de tela, testes. */
     val desenho: String get() = golpes.joinToString(" ") { it.simbolo }
+
+    /** "Fácil", "Médio", "Difícil". */
+    val nomeNivel: String get() = Levadas.nomeNivel(nivel)
+
+    /**
+     * Como se conta cada fatia, do jeito que o professor fala: "1 e 2 e" (duas por tempo), "1 e 2 e 3 e";
+     * com quatro por tempo, só o meio ganha o "e" ("1 · e · 2 · e ·"); uma por tempo, só o número.
+     */
+    fun contagem(fatia: Int): String {
+        val noTempo = fatia % subdiv
+        return when {
+            noTempo == 0 -> "${fatia / subdiv + 1}"
+            subdiv == 2 -> "e"
+            subdiv == 4 && noTempo == 2 -> "e"
+            else -> ""
+        }
+    }
 
     /** O desenho em palavras, por tempo: "Tempo 1: para baixo. Tempo 2: para baixo, para cima. ..." */
     val falado: String
@@ -61,23 +82,75 @@ private val D = Golpe.DEDOS
 private val o = Golpe.PAUSA
 
 /**
- * Levadas simples, do jeito que se ensina na roda (escritas por nós, sem copiar de método nenhum).
+ * Levadas simples, do jeito que se ensina na roda (escritas por nós, sem copiar de método nenhum),
+ * da mais fácil para a mais difícil: primeiro as de poucos golpes (pum-chá), depois as de sobe e desce,
+ * e por último as que pedem a mão solta (baião, bossa, samba).
  * Regra da mão que balança: nas levadas batidas a mão desce nas fatias pares e sobe nas ímpares,
  * mesmo quando não toca; por isso "↓" e "x" só caem em fatia par e "↑" só em fatia ímpar.
  */
 object Levadas {
     val TODAS = listOf(
-        Levada("pop", "Pop (4 tempos)", "Desce, desce-sobe, sobe-desce-sobe.", 4, 2, listOf(B, o, B, C, o, C, B, C), 70),
-        Levada("marcha", "Marcha / sertanejo", "Baixo e uma batida: pum-chá.", 2, 2, listOf(P, o, B, o), 80),
-        Levada("toada", "Toada / moda de viola", "Polegar no baixo, depois desce e sobe.", 2, 2, listOf(P, o, B, C), 70, "viola"),
-        Levada("valsa", "Valsa (3 tempos)", "Baixo, desce, desce: um-dois-três.", 3, 1, listOf(P, B, B), 80),
-        Levada("guarania", "Guarânia", "Baixo, desce-sobe, desce-sobe. Devagar.", 3, 2, listOf(P, o, B, C, B, C), 60),
-        Levada("baiao", "Baião", "Desce, sobe e desce, no passo do forró.", 2, 4, listOf(B, o, o, C, o, o, B, o), 70),
-        Levada("samba", "Samba (cavaquinho)", "Desce-sobe sem parar, abafando no tempo.", 2, 4, listOf(X, C, B, C, X, C, B, C), 60, "cavaco"),
-        Levada("bossa", "Bossa simples", "Polegar no baixo e os dedos puxam as cordas finas.", 4, 2, listOf(P, D, o, D, P, o, D, o), 60, "violao"),
+        Levada(
+            "marcha", "Marcha / sertanejo", "Baixo e uma batida: pum-chá.", 2, 2, listOf(P, o, B, o), 80, nivel = 1,
+            treino = "Firma o pulso: o baixo cai sempre no 1, a batida no 2.",
+        ),
+        Levada(
+            "valsa", "Valsa (3 tempos)", "Baixo, desce, desce: um-dois-três.", 3, 1, listOf(P, B, B), 80, nivel = 1,
+            treino = "Ensina a contar até 3, com o baixo forte no 1.",
+        ),
+        Levada(
+            "toada", "Toada / moda de viola", "Polegar no baixo, depois desce e sobe.", 2, 2, listOf(P, o, B, C), 70, "viola", nivel = 1,
+            treino = "Junta o polegar com a mão que desce e sobe. Muito usada na viola.",
+        ),
+        Levada(
+            "pop", "Pop (4 tempos)", "Desce, desce-sobe, sobe-desce-sobe.", 4, 2, listOf(B, o, B, C, o, C, B, C), 70, nivel = 2,
+            treino = "A mão nunca para: desce no número e sobe no \"e\", mesmo sem tocar.",
+        ),
+        Levada(
+            "guarania", "Guarânia", "Baixo, desce-sobe, desce-sobe. Devagar.", 3, 2, listOf(P, o, B, C, B, C), 60, nivel = 2,
+            treino = "Três tempos bem devagar, com a mão macia nas cordas.",
+        ),
+        Levada(
+            "baiao", "Baião", "Desce, sobe e desce, no passo do forró.", 2, 4, listOf(B, o, o, C, o, o, B, o), 70, nivel = 3,
+            treino = "O balanço do forró: a batida cai fora do número, como a zabumba.",
+        ),
+        Levada(
+            "bossa", "Bossa simples", "Polegar no baixo e os dedos puxam as cordas finas.", 4, 2, listOf(P, D, o, D, P, o, D, o), 60, "violao", nivel = 3,
+            treino = "Separa o polegar dos dedos: o baixo marca, os dedos respondem.",
+        ),
+        Levada(
+            "samba", "Samba (cavaquinho)", "Desce-sobe sem parar, abafando no tempo.", 2, 4, listOf(X, C, B, C, X, C, B, C), 60, "cavaco", nivel = 3,
+            treino = "A mão corre o tempo todo; a palma abafa no número.",
+        ),
     )
 
     fun porId(id: String?): Levada? = TODAS.firstOrNull { it.id == id }
+
+    fun nomeNivel(nivel: Int): String = when {
+        nivel <= 1 -> "Fácil"
+        nivel == 2 -> "Médio"
+        else -> "Difícil"
+    }
+}
+
+/**
+ * "Acelerar aos poucos": começa no andamento escolhido e sobe [PASSO] a cada [CADA] compassos, até [SOBE] a mais.
+ * Assim se ganha velocidade sem perder o ritmo (o jeito de treinar dos professores: devagar e firme primeiro).
+ */
+object Acelerar {
+    const val CADA = 4
+    const val PASSO = 5
+    const val SOBE = 20
+
+    /** Meta de quem começa em [inicio]. */
+    fun meta(inicio: Int): Int = Andamento.limitar(inicio + SOBE)
+
+    /** Andamento do compasso [k] (contado do primeiro com a levada, 0, 1, 2...). */
+    fun bpm(inicio: Int, k: Int): Int {
+        val base = Andamento.limitar(inicio)
+        if (k < 0) return base
+        return minOf(meta(base), base + (k / CADA) * PASSO)
+    }
 }
 
 /** Contas do metrônomo. */

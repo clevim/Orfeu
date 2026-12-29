@@ -18,6 +18,25 @@ object Trocas {
     /** Quantos resultados de cada par ficam guardados para mostrar o progresso. */
     const val HISTORICO = 7
 
+    /**
+     * Meta para passar ao próximo par: 30 trocas num minuto (uma a cada dois segundos). É a meta que os
+     * professores costumam dar para quem começa; quem passa de 60 já troca no tempo de quase toda música.
+     */
+    const val META = 30
+    const val META_BOA = 60
+
+    /** Índice do primeiro par que ainda não chegou à [META] (todos chegaram: o último). */
+    fun parParaTreinar(pares: List<Par>, melhor: (Par) -> Int): Int =
+        pares.indexOfFirst { melhor(it) < META }.takeIf { it >= 0 } ?: (pares.size - 1).coerceAtLeast(0)
+
+    /** A frase da meta embaixo do recorde. */
+    fun frase(melhor: Int): String = when {
+        melhor <= 0 -> "Meta: $META trocas em um minuto (uma a cada dois segundos)."
+        melhor < META -> "Faltam ${META - melhor} para a meta de $META. Tente passar do seu melhor."
+        melhor < META_BOA -> "Meta de $META alcançada! Já pode treinar o próximo par."
+        else -> "Mais de $META_BOA: troca no tempo de quase toda música."
+    }
+
     /** Tom de cada afinação da viola: o acorde que as cordas soltas já fazem (Cebolão em Mi, em Ré, Rio Abaixo). */
     private val TOM_VIOLA = listOf("E", "D", "G")
 
@@ -37,7 +56,9 @@ object Trocas {
                 Par(t, grau(t, 9, "m")), Par(grau(t, 2, "m"), grau(t, 7, "7")),
             )
         }
-        "cavaco" -> listOf(Par("D", "A7"), Par("G", "D7"), Par("C", "G7"), Par("A", "E7"), Par("D", "G"), Par("Em", "Am"))
+        // do mais fácil para o mais difícil: o Sol do cavaquinho é de cordas soltas; o Lá com sétima (Ré-Sol-Si-Ré) pede
+        // pestana e o dedo mínimo na 5ª casa, por isso vai para o fim
+        "cavaco" -> listOf(Par("D", "G"), Par("C", "G7"), Par("G", "D7"), Par("Em", "Am"), Par("D", "A7"), Par("A", "E7"))
         else -> listOf(
             Par("Em", "Am"), Par("G", "C"), Par("D", "A7"), Par("A", "E"), Par("G", "D"),
             Par("Em", "C"), Par("Am", "E"), Par("C", "D7"), Par("C", "G7"),

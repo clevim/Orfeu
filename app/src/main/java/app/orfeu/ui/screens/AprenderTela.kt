@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,16 +70,24 @@ import app.orfeu.data.comAfinacao
 import app.orfeu.data.instrumentoDosAcordes
 import app.orfeu.data.notasDosAcordes
 import app.orfeu.data.tituloDosAcordes
+import app.orfeu.learn.Acelerar
 import app.orfeu.learn.Andamento
 import app.orfeu.learn.Golpe
 import app.orfeu.learn.Guardado
 import app.orfeu.learn.GuardadoMemoria
+import app.orfeu.learn.Laco
 import app.orfeu.learn.Levada
 import app.orfeu.learn.Levadas
+import app.orfeu.learn.Licao
+import app.orfeu.learn.Licoes
 import app.orfeu.learn.Pergunta
+import app.orfeu.learn.Progresso
 import app.orfeu.learn.Quiz
 import app.orfeu.learn.Recordes
+import app.orfeu.learn.Sequencia
+import app.orfeu.learn.Sequencias
 import app.orfeu.learn.Som
+import app.orfeu.learn.Sugestao
 import app.orfeu.learn.Tocador
 import app.orfeu.learn.Trocas
 import app.orfeu.learn.Voz
@@ -113,6 +122,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import kotlin.random.Random
 
 // =============================================================================================
@@ -120,27 +130,39 @@ import kotlin.random.Random
 // A lógica fica em app.orfeu.learn (testada); aqui só as telas.
 // =============================================================================================
 
-/** Os exercícios, pela rota "exercicio?q=<id>". */
+/** Os exercícios, pela rota "exercicio?q=<id>" (com detalhe: "batidas:marcha", "trocas:2"). */
 object Exercicios {
-    const val BATIDAS = "batidas"
-    const val TROCAS = "trocas"
-    const val ACORDES = "acordes"
-    const val OUVIDO = "ouvido"
+    const val BATIDAS = Licoes.BATIDAS
+    const val TROCAS = Licoes.TROCAS
+    const val ACORDES = Licoes.ACORDES
+    const val OUVIDO = Licoes.OUVIDO
+    const val SEQUENCIA = Licoes.SEQUENCIA
 }
 
-/** A aba: instrumento no topo (troca rápida, o mesmo dos desenhos da cifra) e a lista de exercícios. */
+/**
+ * A aba: a lição de hoje em cima (por onde começar, num toque), o instrumento (o mesmo dos desenhos da cifra)
+ * e o passo a passo, do primeiro exercício para quem começa até o último, com "Feito hoje" no que já treinou.
+ */
 @Composable
 fun AprenderTela(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, abrir: (String) -> Unit) {
     val c = LocalCores.current
+    val ctx = LocalContext.current
     val instIdx = ajustes.instrumentoAcordes
     val inst = ajustes.instrumentoDosAcordes
     val af = ajustes.afinacaoDosAcordes
+    val guardado = remember(ctx) { guardadoDe(ctx) }
+    val prog = remember(guardado) { Progresso(guardado) }
+    val dia = hoje()
+    val licao = Sugestao.licao(prog, Recordes(guardado), dia, instIdx, ajustes.afinacaoIndiceDosAcordes, ajustes.notasDosAcordes)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MARGEM, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Titulo("Aprender")
         Text("Exercícios curtos para treinar um pouco todo dia.", style = Tipo.corpo, color = c.apoio)
+        LicaoDoDia(licao, primeiraVez = prog.dias().isEmpty(), feitos = prog.feitosHoje(dia), seguidos = prog.diasSeguidos(dia)) { l ->
+            abrir(Licoes.rota(l.exercicio, l.detalhe))
+        }
         Cota("Seu instrumento")
         SeletorInstrumentoCifra(instIdx) { i -> mudar { a -> a.copy(instrumentoAcordes = i) } }
         if (inst.afinacoes.size > 1) {
@@ -153,26 +175,80 @@ fun AprenderTela(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, abrir:
             }
         }
         Spacer(Modifier.height(2.dp))
-        Cota("Exercícios")
+        Cota("Passo a passo")
         Column {
-            LinhaFerramenta(Icones.Metronomo, "Batidas", "Metrônomo e levadas para o ritmo") { abrir(Exercicios.BATIDAS) }
-            LinhaFerramenta(Icones.Trocar, "Trocar acordes", "Um minuto trocando entre dois acordes", tituloCurto = "Trocar") { abrir(Exercicios.TROCAS) }
-            LinhaFerramenta(Icones.Acorde, "Conhecer acordes", "Ver, ouvir e um jogo de adivinhar", tituloCurto = "Acordes") { abrir(Exercicios.ACORDES) }
-            LinhaFerramenta(Icones.Ouvido, "Treinar o ouvido", "Qual corda? Subiu ou desceu?", tituloCurto = "Ouvido") { abrir(Exercicios.OUVIDO) }
+            Licoes.CAMINHO.forEachIndexed { n, ex ->
+                val feito = prog.feitoHoje(ex, dia)
+                val sub = (if (feito) "✓ Feito hoje · " else "${n + 1}º passo · ") + when (ex) {
+                    Licoes.ACORDES -> "Ver, ouvir e um jogo de adivinhar"
+                    Licoes.TROCAS -> "Um minuto trocando entre dois acordes"
+                    Licoes.BATIDAS -> "Metrônomo e levadas para o ritmo"
+                    Licoes.SEQUENCIA -> "Acordes um atrás do outro, como numa música"
+                    else -> "Qual corda? Subiu ou desceu?"
+                }
+                val (icone, curto) = when (ex) {
+                    Licoes.ACORDES -> Icones.Acorde to "Acordes"
+                    Licoes.TROCAS -> Icones.Trocar to "Trocar"
+                    Licoes.BATIDAS -> Icones.Metronomo to "Batidas"
+                    Licoes.SEQUENCIA -> Icones.Sequencia to "Sequência"
+                    else -> Icones.Ouvido to "Ouvido"
+                }
+                LinhaFerramenta(icone, Licoes.nome(ex), sub, tituloCurto = curto) { abrir(ex) }
+            }
         }
     }
 }
 
-/** Um exercício em tela cheia ("← Voltar" e "Início" em cima). */
+/**
+ * "Comece por aqui" / "Lição de hoje": o que fazer agora, por quê (uma frase) e o botão grande que já abre o
+ * exercício no ponto certo (o par, a levada, a sequência). Embaixo, o progresso do dia e os dias seguidos.
+ */
 @Composable
-fun ExercicioTela(qual: String, ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit) {
-    when (qual) {
-        Exercicios.TROCAS -> TrocasTela(ajustes, voltar, inicio)
-        Exercicios.ACORDES -> ConhecerTela(ajustes, voltar, inicio)
-        Exercicios.OUVIDO -> OuvidoTela(ajustes, voltar, inicio)
-        else -> BatidasTela(ajustes, voltar, inicio)
+private fun LicaoDoDia(licao: Licao?, primeiraVez: Boolean, feitos: Int, seguidos: Int, abrir: (Licao) -> Unit) {
+    val c = LocalCores.current
+    Etiqueta {
+        Cota(if (primeiraVez) "Comece por aqui" else "Lição de hoje", comFilete = false)
+        Spacer(Modifier.height(6.dp))
+        if (licao == null) {
+            Text("Treino de hoje completo!", style = Tipo.tituloLinha.copy(fontSize = spAte(22f, 1.3f), lineHeight = spAte(28f, 1.3f)), color = c.texto)
+            Text("Volte amanhã para não perder o ritmo. Se quiser tocar mais, escolha um passo aqui embaixo.", style = corpoAte(), color = c.apoio)
+        } else {
+            Text(licao.titulo, style = Tipo.tituloLinha.copy(fontSize = spAte(22f, 1.3f), lineHeight = spAte(28f, 1.3f)), color = c.texto)
+            Text(licao.texto, style = corpoAte(), color = c.texto)
+            Spacer(Modifier.height(10.dp))
+            BotaoOuro("Começar", Modifier.fillMaxWidth(), altura = 60.dp, icone = Icones.Tocar, descricao = "Começar: ${licao.titulo}") { abrir(licao) }
+        }
+        val linha = listOfNotNull(
+            if (feitos > 0) "Hoje: $feitos de ${Licoes.CAMINHO.size} passos" else null,
+            if (seguidos >= 2) "$seguidos dias seguidos" else null,
+        )
+        if (linha.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(zeroLimpo(linha.joinToString(" · ")), style = corpoAte(forte = true), color = c.apoio)
+        }
     }
 }
+
+/** Um exercício em tela cheia ("← Voltar" e "Início" em cima). [qual] pode trazer um detalhe: "batidas:marcha". */
+@Composable
+fun ExercicioTela(qual: String, ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit) {
+    val (ex, detalhe) = Licoes.ler(qual)
+    when (ex) {
+        Exercicios.TROCAS -> TrocasTela(ajustes, detalhe, voltar, inicio)
+        Exercicios.ACORDES -> ConhecerTela(ajustes, voltar, inicio)
+        Exercicios.OUVIDO -> OuvidoTela(ajustes, voltar, inicio)
+        Exercicios.SEQUENCIA -> SequenciaTela(ajustes, detalhe, voltar, inicio)
+        else -> BatidasTela(ajustes, detalhe, voltar, inicio)
+    }
+}
+
+/** Texto corrido das partes novas: cresce com a letra do Android até 140% (com o dobro, a etiqueta virava uma coluna de palavras). */
+@Composable
+private fun corpoAte(forte: Boolean = false) =
+    (if (forte) Tipo.corpoForte else Tipo.corpo).copy(fontSize = spAte(19f, 1.4f), lineHeight = spAte(26f, 1.4f))
+
+/** O dia de hoje (para o progresso); sem relógio, o dia 0. */
+private fun hoje(): Long = try { LocalDate.now().toEpochDay() } catch (e: Exception) { 0L }
 
 // ---------------------------------------------------------------------------------------------
 // Peças comuns
@@ -217,6 +293,37 @@ private fun lembrarTocador(aoParar: () -> Unit = {}): Tocador {
         }
     }
     return t
+}
+
+/** O laço de compassos (batidas, sequência): para ao sair da tela e ao ir para o fundo, como o [lembrarTocador]. */
+@Composable
+private fun lembrarLaco(aoParar: () -> Unit = {}): Laco {
+    val l = remember { Laco() }
+    val ciclo = LocalLifecycleOwner.current
+    DisposableEffect(ciclo) {
+        val obs = LifecycleEventObserver { _, ev ->
+            if (ev == Lifecycle.Event.ON_STOP) {
+                l.parar()
+                aoParar()
+            }
+        }
+        ciclo.lifecycle.addObserver(obs)
+        onDispose {
+            ciclo.lifecycle.removeObserver(obs)
+            l.parar()
+        }
+    }
+    return l
+}
+
+/**
+ * O que a thread do som lê a cada compasso (andamento, com ou sem as cordas...). A tela escreve depois de cada
+ * composição; a mudança entra no compasso seguinte, sem parar o som.
+ */
+private class ConfigLaco {
+    @Volatile var bpm = Andamento.PADRAO
+    @Volatile var comCordas = true
+    @Volatile var acelerar = false
 }
 
 /** A voz (liga no primeiro uso; cala ao ir para o fundo; desliga ao sair da tela). */
@@ -296,86 +403,151 @@ private fun nomeAndamento(bpm: Int): String = when {
 }
 
 @Composable
-private fun BatidasTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit) {
+private fun BatidasTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit, inicio: () -> Unit) {
     val c = LocalCores.current
-    var bpm by rememberSaveable { mutableIntStateOf(Andamento.PADRAO) }
-    var levadaId by rememberSaveable { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    val inicial = Levadas.porId(detalhe)
+    var bpm by rememberSaveable { mutableIntStateOf(inicial?.andamento ?: Andamento.PADRAO) }
+    var levadaId by rememberSaveable { mutableStateOf(inicial?.id) }
     var tocando by remember { mutableStateOf(false) }
     var comCordas by rememberSaveable { mutableStateOf(true) }
     var comVoz by rememberSaveable { mutableStateOf(false) }
+    var acelerar by rememberSaveable { mutableStateOf(false) }
     var fatia by remember { mutableIntStateOf(-1) }
+    // o tempo que soa (0, 1, 2...) e se é o compasso de entrada (só o clique, para a pessoa se preparar)
+    var tempoAtual by remember { mutableIntStateOf(-1) }
+    var entrada by remember { mutableStateOf(false) }
+    // o andamento que está soando (com "acelerar", sobe aos poucos)
+    var bpmOuvido by remember { mutableIntStateOf(0) }
+    var recordeNovo by remember { mutableStateOf(false) }
     val levada = Levadas.porId(levadaId)
-    val tocador = lembrarTocador { tocando = false }
+    val prog = remember(ctx) { Progresso(guardadoDe(ctx)) }
+    var melhor by remember(levadaId) { mutableIntStateOf(levadaId?.let { prog.melhorAndamento(it) } ?: 0) }
+    val laco = lembrarLaco { tocando = false }
     val voz = lembrarVoz()
     val anima = animacoesLigadas()
     val tempos = levada?.tempos ?: 4
     val subdiv = levada?.subdiv ?: 1
-    // o acorde das batidas: o primeiro da lista do instrumento (Dó no violão, o tom das cordas soltas na viola, Ré no cavaco)
+    // o acorde das batidas: o tom mais comum do instrumento (Sol no violão, o das cordas soltas na viola, Ré no cavaco)
     val notas = remember(ajustes.instrumentoAcordes, ajustes.afinacaoIndiceDosAcordes) {
         val cordas = ajustes.notasDosAcordes
-        val a = Quiz.acordes(ajustes.instrumentoAcordes, ajustes.afinacaoIndiceDosAcordes).first()
+        val a = Quiz.tonica(ajustes.instrumentoAcordes, ajustes.afinacaoIndiceDosAcordes)
         Quiz.desenho(a, ajustes.instrumentoAcordes, cordas)?.let { Quiz.notasDoDesenho(it, cordas) } ?: cordas
     }
+    val cfg = remember { ConfigLaco() }
+    SideEffect {
+        cfg.bpm = bpm
+        cfg.comCordas = comCordas
+        cfg.acelerar = acelerar
+    }
     if (tocando) ManterTelaAcesa()
-    LaunchedEffect(tocando, bpm, levadaId, comCordas, notas) {
+    LaunchedEffect(tocando, levadaId) {
         if (!tocando) {
-            tocador.parar()
+            laco.parar()
             fatia = -1
+            tempoAtual = -1
+            entrada = false
             return@LaunchedEffect
         }
-        val pcm = withContext(Dispatchers.Default) { Som.compasso(levada, bpm, notas, comClique = true, comGolpes = comCordas, tempos = tempos) }
-        if (!tocador.tocar(pcm, laco = true)) {
+        recordeNovo = false
+        // com levada, um compasso só de clique antes ("1, 2, 3, 4"), como o professor conta antes de começar
+        val entradas = if (levada != null) 1 else 0
+        val inicioBpm = cfg.bpm
+        val ok = laco.tocar { k ->
+            val kk = k - entradas
+            val b = if (cfg.acelerar) Acelerar.bpm(inicioBpm, kk) else cfg.bpm
+            if (kk < 0) Som.compasso(null, b, notas, comClique = true, comGolpes = false, tempos = tempos) to b
+            else Som.compasso(levada, b, notas, comClique = true, comGolpes = cfg.comCordas, tempos = tempos) to b
+        }
+        if (!ok) {
             tocando = false
             return@LaunchedEffect
         }
-        val porFatia = Andamento.amostrasPorFatia(bpm, subdiv, Som.TAXA)
-        var ultima = -1
+        var ultimoK = -1
+        var ultimoTempo = -1
+        var compassos = 0
+        var noMesmo = 0
+        var bpmContado = -1
         try {
             while (isActive) {
                 withFrameNanos { }
-                val pos = tocador.posicao
-                if (pos < 0) continue
-                val f = Andamento.fatiaNaAmostra(pos, porFatia, tempos * subdiv)
-                if (f != ultima) {
-                    ultima = f
-                    fatia = f
-                    if (comVoz && bpm <= Andamento.MAX_VOZ && f % subdiv == 0) voz.falar(Andamento.NUMEROS.getOrElse(f / subdiv) { "" })
+                if (!laco.tocando) {
+                    tocando = false
+                    break
+                }
+                val p = laco.ponto ?: continue
+                val ent = p.compasso < entradas
+                val sub = if (ent) 1 else subdiv
+                val f = (p.amostra / Andamento.amostrasPorFatia(p.bpm, sub, Som.TAXA)).coerceIn(0, tempos * sub - 1)
+                if (p.compasso != ultimoK) {
+                    ultimoK = p.compasso
+                    entrada = ent
+                    bpmOuvido = p.bpm
+                    if (!ent) {
+                        compassos++
+                        if (p.bpm == bpmContado) noMesmo++ else { bpmContado = p.bpm; noMesmo = 1 }
+                        // vale como treino depois de alguns compassos; o andamento vale se ficou firme nele
+                        if (compassos == Progresso.COMPASSOS_PARA_VALER) prog.marcar(Licoes.BATIDAS, hoje())
+                        if (levada != null && noMesmo == Progresso.COMPASSOS_PARA_VALER && prog.registrarAndamento(levada.id, p.bpm)) {
+                            melhor = p.bpm
+                            recordeNovo = true
+                        }
+                    }
+                }
+                fatia = if (ent) -1 else f
+                val t = f / sub
+                if (t != ultimoTempo) {
+                    ultimoTempo = t
+                    tempoAtual = t
+                    if (comVoz && p.bpm <= Andamento.MAX_VOZ) voz.falar(Andamento.NUMEROS.getOrElse(t) { "" })
                 }
             }
         } finally {
-            tocador.parar()
+            laco.parar()
             // a contagem em voz alta não fala mais um número depois do Parar
             voz.calar()
         }
     }
-    Folha("Batidas", "Toque junto com o clique, sem pressa.", voltar, inicio) {
+    Folha("Batidas", "Toque junto com o clique, sem pressa: o ritmo firme vale mais que a velocidade.", voltar, inicio) {
         Ajustador(
             "Andamento", "$bpm", descricao = "Andamento: $bpm batidas por minuto, ${nomeAndamento(bpm)}",
             menos = "Mais devagar", mais = "Mais rápido", podeMenos = bpm > Andamento.MIN, podeMais = bpm < Andamento.MAX, largo = true,
             aoMenos = { bpm = Andamento.andar(bpm, -1) }, aoMais = { bpm = Andamento.andar(bpm, 1) },
         )
         Text(
-            "batidas por minuto · ${nomeAndamento(bpm)}", style = Tipo.apoio, color = c.apoio, textAlign = TextAlign.Center,
+            if (tocando && acelerar && bpmOuvido > 0) "agora $bpmOuvido por minuto · meta ${Acelerar.meta(bpm)}" else "batidas por minuto · ${nomeAndamento(bpm)}",
+            style = Tipo.apoio, color = c.apoio, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
         )
-        Contagem(tempos, if (fatia >= 0) fatia / subdiv else -1, anima)
-        if (levada != null) DesenhoLevada(levada, fatia)
+        Contagem(tempos, tempoAtual, anima)
+        if (tocando && entrada) {
+            Text(
+                "Prepare-se: comece no próximo 1.", style = corpoAte(forte = true), color = c.bronze, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        if (levada != null) DesenhoLevada(levada, fatia, melhor)
         BotaoOuro(
             if (tocando) "Parar" else "Começar", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21,
             icone = if (tocando) Icones.Pausar else Icones.Tocar,
         ) { tocando = !tocando }
+        if (recordeNovo) Resposta(true, "Seu melhor nesta levada: $melhor por minuto!")
         Spacer(Modifier.height(2.dp))
         Cota("Escolha a levada")
         Column(Modifier.selectableGroup()) {
             OpcaoLevada("Só o clique", "Metrônomo: um clique por tempo.", levadaId == null) { levadaId = null }
             Levadas.TODAS.forEach { l ->
-                OpcaoLevada(l.nome, l.dica, l.id == levadaId) {
+                OpcaoLevada(l.nome, "${l.nomeNivel} · ${l.dica}", l.id == levadaId) {
                     levadaId = l.id
                     bpm = l.andamento
                 }
             }
         }
         if (levada != null) LinhaInterruptor("Som das cordas", comCordas, "Ouvir a batida junto com o clique") { comCordas = it }
+        LinhaInterruptor(
+            "Acelerar aos poucos", acelerar,
+            "Começa em $bpm e sobe ${Acelerar.PASSO} a cada ${Acelerar.CADA} compassos, até ${Acelerar.meta(bpm)}.",
+        ) { acelerar = it }
         LinhaInterruptor(
             "Contar em voz alta", comVoz,
             if (bpm > Andamento.MAX_VOZ) "A voz conta até ${Andamento.MAX_VOZ} por minuto. Mais rápido, fica só o clique." else "A voz conta um, dois, três…",
@@ -468,14 +640,20 @@ private fun GolpeDesenho(g: Golpe, cor: Color, lado: Dp) {
 }
 
 /**
- * A levada desenhada na etiqueta: um golpe por fatia, o número do tempo embaixo e um traste de bronze
- * debaixo da fatia que está soando. Embaixo, a legenda só com os golpes que a levada usa.
+ * A levada desenhada na etiqueta: um golpe por fatia, a contagem embaixo ("1 e 2 e", como o professor conta)
+ * e um traste de bronze debaixo da fatia que está soando. Embaixo, a legenda só com os golpes que a levada usa,
+ * o que ela treina e o melhor andamento da pessoa nela.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DesenhoLevada(l: Levada, atual: Int) {
+private fun DesenhoLevada(l: Levada, atual: Int, melhor: Int = 0) {
     val c = LocalCores.current
-    Etiqueta(Modifier.semantics(mergeDescendants = true) { contentDescription = "Levada ${l.nome}. ${l.falado}" }) {
+    Etiqueta(
+        Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Levada ${l.nome}, ${l.nomeNivel.lowercase()}. ${l.falado} ${l.treino}" +
+                (if (melhor > 0) " Seu melhor: $melhor por minuto." else "")
+        },
+    ) {
         // até 130%: com a letra no dobro em 320 dp "Samba (cavaquinho)" quebrava no meio da palavra ("ca / vaquinho")
         Text(l.nome, style = Tipo.tituloLinha.copy(fontSize = spAte(22f, 1.3f), lineHeight = spAte(28f, 1.3f)), color = c.texto, modifier = Modifier.clearAndSetSemantics { })
         Spacer(Modifier.height(10.dp))
@@ -498,10 +676,17 @@ private fun DesenhoLevada(l: Levada, atual: Int) {
                         }
                         Box(Modifier.width(cada * 0.7f).height(4.dp).background(if (aceso) c.bronze else Color.Transparent))
                         Spacer(Modifier.height(4.dp))
+                        // o número do tempo forte; o "e" do contratempo mais apagado (só cabe se a fatia tiver largura)
+                        val conta = l.contagem(i).takeIf { inicioTempo || cada >= 22.dp }.orEmpty()
                         Text(
-                            if (inicioTempo) "${i / l.subdiv + 1}" else "",
-                            style = Tipo.cota, fontSize = spAte(15f, 1.2f), lineHeight = spAte(18f, 1.2f),
-                            color = if (atual >= 0 && i / l.subdiv == atual / l.subdiv) c.texto else c.apoio, maxLines = 1,
+                            conta,
+                            style = Tipo.cota, fontSize = spAte(if (inicioTempo) 15f else 13f, 1.2f), lineHeight = spAte(18f, 1.2f),
+                            color = when {
+                                aceso -> c.bronze
+                                atual >= 0 && i / l.subdiv == atual / l.subdiv && inicioTempo -> c.texto
+                                else -> c.apoio
+                            },
+                            fontWeight = if (inicioTempo) FontWeight.Bold else FontWeight.Normal, maxLines = 1,
                         )
                     }
                 }
@@ -518,6 +703,23 @@ private fun DesenhoLevada(l: Levada, atual: Int) {
                 }
             }
         }
+        if (l.treino.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(l.treino, style = corpoAte(), color = c.texto, modifier = Modifier.clearAndSetSemantics { })
+        }
+        val onde = when (l.instrumento) {
+            "viola" -> "Muito usada na viola caipira."
+            "cavaco" -> "Feita para o cavaquinho."
+            "violao" -> "Feita para o violão."
+            else -> null
+        }
+        val linha = listOfNotNull(
+            "Para começar: ${l.andamento} por minuto",
+            if (melhor > 0) "seu melhor: $melhor" else null,
+        ).joinToString(" · ")
+        Spacer(Modifier.height(4.dp))
+        Text(zeroLimpo(linha), style = corpoAte(forte = true), color = c.apoio, modifier = Modifier.clearAndSetSemantics { })
+        if (onde != null && !l.treino.contains("viola")) Text(onde, style = Tipo.apoio, color = c.apoio, modifier = Modifier.clearAndSetSemantics { })
     }
 }
 
@@ -541,15 +743,13 @@ private enum class FaseTroca { PRONTO, CORRENDO, FIM }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TrocasTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit) {
+private fun TrocasTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit, inicio: () -> Unit) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val instIdx = ajustes.instrumentoAcordes
     val afIdx = ajustes.afinacaoIndiceDosAcordes
     val cordas = ajustes.notasDosAcordes
     val pares = remember(instIdx, afIdx) { Trocas.pares(instIdx, afIdx) }
-    var parIdx by rememberSaveable(instIdx, afIdx) { mutableIntStateOf(0) }
-    val par = pares[parIdx.coerceIn(0, pares.size - 1)]
     var fase by remember { mutableStateOf(FaseTroca.PRONTO) }
     var trocas by remember { mutableIntStateOf(0) }
     var inicioMs by remember { mutableStateOf(agoraMs()) }
@@ -557,6 +757,15 @@ private fun TrocasTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit)
     var recorde by remember { mutableStateOf(false) }
     var versao by remember { mutableIntStateOf(0) }
     val recordes = remember(ctx) { Recordes(guardadoDe(ctx)) }
+    val prog = remember(ctx) { Progresso(guardadoDe(ctx)) }
+    // abre no par pedido pela lição; sem pedido, no primeiro par que ainda não chegou à meta
+    var parIdx by rememberSaveable(instIdx, afIdx) {
+        mutableIntStateOf(
+            detalhe.toIntOrNull()?.coerceIn(0, pares.size - 1)
+                ?: Trocas.parParaTreinar(pares) { recordes.melhor(Trocas.chave(instIdx, afIdx, it)) },
+        )
+    }
+    val par = pares[parIdx.coerceIn(0, pares.size - 1)]
     val chave = Trocas.chave(instIdx, afIdx, par)
     val melhor = remember(chave, versao) { recordes.melhor(chave) }
     val historico = remember(chave, versao) { recordes.historico(chave) }
@@ -570,6 +779,7 @@ private fun TrocasTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit)
             restante = Trocas.restante(inicioMs, agoraMs())
             if (restante <= 0) {
                 recorde = recordes.registrar(chave, trocas)
+                if (trocas > 0) prog.marcar(Licoes.TROCAS, hoje())
                 versao++
                 fase = FaseTroca.FIM
                 tocador.tocar(Som.paraPcm(Som.clique(true)))
@@ -580,7 +790,10 @@ private fun TrocasTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit)
         }
     }
     Folha("Trocar acordes", ajustes.tituloDosAcordes, voltar, inicio) {
-        Text("Troque de um acorde para o outro e toque as cordas. A cada troca, um toque no botão.", style = Tipo.corpo, color = c.apoio)
+        Text(
+            "Troque de um acorde para o outro e toque as cordas. A cada troca, um toque no botão. Não precisa soar bonito: o importante é os dedos chegarem juntos.",
+            style = Tipo.corpo, color = c.apoio,
+        )
         Cota("Escolha os dois acordes")
         FlowRow(
             Modifier.fillMaxWidth().selectableGroup(),
@@ -629,6 +842,16 @@ private fun TrocasTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit)
                     restante = Trocas.DURACAO_S
                     fase = FaseTroca.CORRENDO
                 }
+                // chegou à meta: o próximo par fica a um toque
+                if (melhor >= Trocas.META && parIdx < pares.lastIndex) {
+                    val prox = pares[parIdx + 1]
+                    BotaoCartao("Próximo par: ${prox.nome}", Modifier.fillMaxWidth(), icone = Icones.Seta, descricao = "Próximo par: ${Quiz.listaFalada(listOf(prox.a, prox.b))}") {
+                        parIdx++
+                        fase = FaseTroca.PRONTO
+                        restante = Trocas.DURACAO_S
+                        trocas = 0
+                    }
+                }
             }
         }
         Spacer(Modifier.height(2.dp))
@@ -639,6 +862,7 @@ private fun TrocasTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit)
             Text(zeroLimpo("Seu melhor em ${par.nome}: $melhor trocas"), style = Tipo.corpoForte, color = c.texto)
             Barras(historico)
         }
+        Text(Trocas.frase(melhor), style = corpoAte(), color = if (melhor >= Trocas.META) c.texto else c.apoio)
     }
 }
 
@@ -721,28 +945,44 @@ private fun ConhecerTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Uni
     val instIdx = ajustes.instrumentoAcordes
     val afIdx = ajustes.afinacaoIndiceDosAcordes
     val cordas = ajustes.notasDosAcordes
-    val lista = remember(instIdx, afIdx) { Quiz.acordes(instIdx, afIdx).filter { Quiz.desenho(it, instIdx, cordas) != null } }
+    // do mais fácil para o mais difícil (menos dedos primeiro, pestana por último), só desenhos perto da cabeça do braço
+    val lista = remember(instIdx, afIdx, cordas) { Quiz.paraConhecer(instIdx, afIdx, cordas) }
     var modo by rememberSaveable { mutableIntStateOf(0) }
     val tocador = lembrarTocador()
     val voz = lembrarVoz()
+    val ctx = LocalContext.current
+    val prog = remember(ctx) { Progresso(guardadoDe(ctx)) }
+    val chave = Sugestao.chave(instIdx, afIdx)
     Folha("Conhecer acordes", ajustes.tituloDosAcordes, voltar, inicio) {
+        Text("Comece pelos fáceis. Toque corda por corda: todas devem soar limpas.", style = Tipo.corpo, color = LocalCores.current.apoio)
         Modos(listOf("Ver os acordes", "Jogo: qual é?"), modo) { modo = it; tocador.parar(); voz.calar() }
         // sem nenhum desenho (não acontece com as afinações de hoje): um aviso em vez de fechar o app
         if (lista.isEmpty()) Text("Faltam desenhos para este instrumento.", style = Tipo.corpo, color = LocalCores.current.apoio)
-        else if (modo == 0) CartoesAcordes(lista, instIdx, cordas, tocador, voz) else JogoAcordes(lista, instIdx, cordas, tocador, voz)
+        else if (modo == 0) CartoesAcordes(lista, instIdx, cordas, tocador, voz, prog, chave)
+        else JogoAcordes(lista.take(maxOf(JOGO_MINIMO, prog.vistos(chave))), lista.size, instIdx, cordas, tocador, voz, prog)
     }
 }
 
+/** O jogo pergunta só os acordes que a pessoa já viu (no mínimo estes, para ter o que sortear). */
+private const val JOGO_MINIMO = 4
+
 @Composable
-private fun CartoesAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>, tocador: Tocador, voz: Voz) {
+private fun CartoesAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>, tocador: Tocador, voz: Voz, prog: Progresso, chave: String) {
     val c = LocalCores.current
-    var i by rememberSaveable(lista) { mutableIntStateOf(0) }
+    // abre no primeiro acorde que a pessoa ainda não viu (na primeira vez, no mais fácil)
+    var i by rememberSaveable(lista) { mutableIntStateOf(prog.vistos(chave).coerceIn(0, lista.size - 1)) }
     val a = lista.getOrElse(i) { lista.first() }
     val forma = remember(a, instIdx, cordas) { Quiz.desenho(a, instIdx, cordas) }
     val nome = Quiz.nomeFalado(a)
+    val dif = remember(forma) { forma?.let { Quiz.dificuldade(it) } }
+    LaunchedEffect(i) { prog.verAcorde(chave, i + 1) }
     Etiqueta {
         Text(nome, style = Tipo.titulo28, fontSize = spAte(28f, 1.3f), lineHeight = spAte(34f, 1.3f), color = c.texto)
         Text("NA CIFRA: $a", style = Tipo.cota, fontSize = spAte(15f, 1.3f), color = c.apoio)
+        if (dif != null) {
+            Text(zeroLimpo(dif.texto), style = corpoAte(forte = true), color = c.texto)
+            if (dif.pestana) Text("Pestana: o indicador deitado prende várias cordas de uma vez.", style = Tipo.apoio, color = c.apoio)
+        }
         Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val base = if (letraGrande()) 1.4f else 1f
@@ -752,15 +992,21 @@ private fun CartoesAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>,
         Spacer(Modifier.height(8.dp))
         BotoesLado(
             listOf("Ouvir", "Dizer o nome"),
-            { BotaoOuro("Ouvir", it, icone = Icones.Nota, descricao = "Ouvir o acorde $nome") { forma?.let { f -> tocador.tocar(Som.acorde(Quiz.notasDoDesenho(f, cordas))) } } },
-            { BotaoCartao("Dizer o nome", it, icone = Icones.Som, descricao = "Dizer o nome: $nome") { voz.falar(nome) } },
+            {
+                BotaoOuro("Ouvir", it, icone = Icones.Nota, descricao = "Ouvir o acorde $nome") {
+                    voz.calar()
+                    forma?.let { f -> tocador.tocar(Som.acorde(Quiz.notasDoDesenho(f, cordas))) }
+                    prog.marcar(Licoes.ACORDES, hoje())
+                }
+            },
+            { BotaoCartao("Dizer o nome", it, icone = Icones.Som, descricao = "Dizer o nome: $nome") { tocador.parar(); voz.falar(nome) } },
         )
     }
     Text(zeroLimpo("Acorde ${i + 1} de ${lista.size}"), style = Tipo.corpoForte, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     BotoesLado(
         listOf("Anterior", "Próximo"),
-        { BotaoCartao("Anterior", it, habilitado = i > 0, icone = Icones.Voltar, descricao = "Acorde anterior") { i--; tocador.parar() } },
-        { BotaoCartao("Próximo", it, habilitado = i < lista.lastIndex, icone = Icones.Seta, descricao = "Próximo acorde") { i++; tocador.parar() } },
+        { BotaoCartao("Anterior", it, habilitado = i > 0, icone = Icones.Voltar, descricao = "Acorde anterior") { i--; tocador.parar(); voz.calar() } },
+        { BotaoCartao("Próximo", it, habilitado = i < lista.lastIndex, icone = Icones.Seta, descricao = "Próximo acorde") { i++; tocador.parar(); voz.calar(); prog.marcar(Licoes.ACORDES, hoje()) } },
     )
 }
 
@@ -798,7 +1044,7 @@ private fun cabeLado(textos: List<String>, largura: Dp): Boolean {
 }
 
 @Composable
-private fun JogoAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>, tocador: Tocador, voz: Voz) {
+private fun JogoAcordes(lista: List<String>, todos: Int, instIdx: Int, cordas: List<Int>, tocador: Tocador, voz: Voz, prog: Progresso) {
     val c = LocalCores.current
     val rnd = remember { Random(System.nanoTime()) }
     fun nova(anterior: String?): Pergunta<String>? = Quiz.sortear(lista, anterior, rnd) { Quiz.desenho(it, instIdx, cordas) }
@@ -811,6 +1057,7 @@ private fun JogoAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>, to
         return
     }
     val certo = Quiz.nomeFalado(p.resposta)
+    if (lista.size < todos) Text(zeroLimpo("As perguntas usam os ${lista.size} primeiros acordes. Veja mais em \"Ver os acordes\" e eles entram no jogo."), style = Tipo.apoio, color = c.apoio)
     Text("Qual destes é o $certo?", style = Tipo.tituloLinha.copy(fontSize = spAte(22f, 1.5f), lineHeight = spAte(28f, 1.5f)), color = c.texto)
     BotaoCartao("Ouvir a pergunta", Modifier.fillMaxWidth(), icone = Icones.Som) { voz.falar("Qual destes é o $certo?") }
     val base = if (letraGrande()) 1.4f else 1f
@@ -830,6 +1077,7 @@ private fun JogoAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>, to
                 .clickable(enabled = !respondida, role = Role.Button, onClickLabel = "Escolher a opção ${k + 1}") {
                     escolha = k
                     total++
+                    if (total >= Progresso.RESPOSTAS_PARA_VALER) prog.marcar(Licoes.ACORDES, hoje())
                     if (k == p.certa) {
                         acertos++
                         voz.falar("Acertou!")
@@ -884,14 +1132,22 @@ private fun OuvidoTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit)
     val voz = lembrarVoz()
     val inst = ajustes.instrumentoDosAcordes
     val af = ajustes.afinacaoDosAcordes
+    val ctx = LocalContext.current
+    val prog = remember(ctx) { Progresso(guardadoDe(ctx)) }
+    var respostas by remember { mutableIntStateOf(0) }
+    val contar = {
+        respostas++
+        if (respostas >= Progresso.RESPOSTAS_PARA_VALER) prog.marcar(Licoes.OUVIDO, hoje())
+    }
     Folha("Treinar o ouvido", inst.nome + if (inst.afinacoes.size > 1) " · ${af.nome}" else "", voltar, inicio) {
+        Text("Ouvir bem ajuda a afinar e a tocar junto com os outros.", style = Tipo.corpo, color = LocalCores.current.apoio)
         Modos(listOf("Qual corda?", "Subiu ou desceu?"), modo) { modo = it; tocador.parar(); voz.calar() }
-        if (modo == 0) QualCorda(ajustes, tocador, voz) else SubiuDesceu(ajustes, tocador, voz)
+        if (modo == 0) QualCorda(ajustes, tocador, voz, contar) else SubiuDesceu(ajustes, tocador, voz, contar)
     }
 }
 
 @Composable
-private fun QualCorda(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
+private fun QualCorda(ajustes: Ajustes, tocador: Tocador, voz: Voz, contar: () -> Unit) {
     val c = LocalCores.current
     val inst = ajustes.instrumentoDosAcordes
     val cordas = ajustes.afinacaoDosAcordes.cordas
@@ -932,6 +1188,7 @@ private fun QualCorda(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
                 ) {
                     escolha = i
                     total++
+                    contar()
                     val ok = Quiz.mesmaCorda(i, certa, cordas)
                     if (ok) acertos++
                     voz.falar(if (ok) "Acertou!" else "Não foi. Era " + (if (inst.emPares) app.orfeu.tuner.cordaFalada(cordas[certa], true) else "a ${app.orfeu.tuner.ordinal(cordas[certa].numero)} corda, ${app.orfeu.tuner.notaFalada(cordas[certa].nome)}") + ".")
@@ -955,14 +1212,18 @@ private fun QualCorda(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
 }
 
 @Composable
-private fun SubiuDesceu(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
+private fun SubiuDesceu(ajustes: Ajustes, tocador: Tocador, voz: Voz, contar: () -> Unit) {
     val c = LocalCores.current
     val midis = ajustes.afinacaoDosAcordes.cordas.map { it.midi }
     val rnd = remember { Random(System.nanoTime()) }
     val grave = midis.min()
     val agudo = midis.max() + 5
+    // começa fácil (notas longe uma da outra) e aproxima as notas a cada 5 acertos seguidos
+    var nivel by rememberSaveable { mutableIntStateOf(0) }
+    var seguidos by rememberSaveable { mutableIntStateOf(0) }
+    var subiuNivel by remember { mutableStateOf(false) }
     // o primeiro sorteio sai junto com o estado (antes era escrito no meio da composição)
-    val inicial = remember { Quiz.sortearSubida(grave, agudo, rnd) }
+    val inicial = remember { Quiz.sortearSubida(grave, agudo, rnd, nivel) }
     var primeira by rememberSaveable { mutableIntStateOf(inicial.first) }
     var segunda by rememberSaveable { mutableIntStateOf(inicial.second) }
     var escolha by rememberSaveable { mutableIntStateOf(-1) }
@@ -970,6 +1231,7 @@ private fun SubiuDesceu(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
     var total by rememberSaveable { mutableIntStateOf(0) }
     val subiu = segunda > primeira
     Text("Ouça duas notas. A segunda ficou mais fina (subiu) ou mais grossa (desceu)?", style = Tipo.corpo, color = c.apoio)
+    Text(zeroLimpo("Nível ${nivel + 1} de ${Quiz.NIVEIS_OUVIDO}: ${Quiz.nomeNivelOuvido(nivel)}"), style = corpoAte(forte = true), color = c.texto)
     BotaoOuro("Ouvir as duas notas", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Som) { voz.calar(); tocador.tocar(Som.duasNotas(primeira, segunda)) }
     @Composable
     fun Opcao(k: Int, mod: Modifier) {
@@ -986,7 +1248,19 @@ private fun SubiuDesceu(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
         ) {
             escolha = k
             total++
-            if (sobe == subiu) acertos++
+            contar()
+            subiuNivel = false
+            if (sobe == subiu) {
+                acertos++
+                seguidos++
+                if (seguidos >= Quiz.SEGUIDOS_PARA_SUBIR && nivel < Quiz.NIVEIS_OUVIDO - 1) {
+                    nivel++
+                    seguidos = 0
+                    subiuNivel = true
+                }
+            } else {
+                seguidos = 0
+            }
             voz.falar(if (sobe == subiu) "Acertou!" else if (subiu) "Não foi. Subiu." else "Não foi. Desceu.")
         }
     }
@@ -994,9 +1268,10 @@ private fun SubiuDesceu(ajustes: Ajustes, tocador: Tocador, voz: Voz) {
     if (escolha >= 0) {
         val ok = (escolha == 0) == subiu
         Resposta(ok, if (ok) "Acertou!" else if (subiu) "Não foi: subiu." else "Não foi: desceu.")
+        if (subiuNivel) Text("Muito bem! Agora com ${Quiz.nomeNivelOuvido(nivel)}.", style = Tipo.corpoForte, color = c.bronze)
         Placar(acertos, total)
         BotaoOuro("Outra vez", Modifier.fillMaxWidth(), altura = 60.dp, icone = Icones.Seta) {
-            val (a, b) = Quiz.sortearSubida(grave, agudo, rnd)
+            val (a, b) = Quiz.sortearSubida(grave, agudo, rnd, nivel)
             primeira = a
             segunda = b
             escolha = -1
@@ -1044,5 +1319,210 @@ private fun BotaoResposta(
             texto, style = Tipo.botao, fontSize = spAte(19f, 1.3f), lineHeight = spAte(23f, 1.3f), color = c.texto,
             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.clearAndSetSemantics { },
         )
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tocar uma sequência: os acordes um atrás do outro, com a levada, como numa música
+// ---------------------------------------------------------------------------------------------
+
+/** A voz só avisa o próximo acorde até este andamento (mais rápido, o nome chega atrasado). */
+private const val MAX_VOZ_ACORDE = 110
+
+@Composable
+private fun SequenciaTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit, inicio: () -> Unit) {
+    val c = LocalCores.current
+    val ctx = LocalContext.current
+    val instIdx = ajustes.instrumentoAcordes
+    val afIdx = ajustes.afinacaoIndiceDosAcordes
+    val cordas = ajustes.notasDosAcordes
+    val seqs = remember(instIdx, afIdx) { Sequencias.de(instIdx, afIdx) }
+    var seqId by rememberSaveable(instIdx, afIdx) { mutableStateOf(seqs.firstOrNull { it.id == detalhe }?.id ?: seqs.first().id) }
+    val seq = seqs.firstOrNull { it.id == seqId } ?: seqs.first()
+    val levada = seq.levadaDela
+    var bpm by rememberSaveable(seqId) { mutableIntStateOf(Sequencias.andamento(seq)) }
+    var porAcorde by rememberSaveable { mutableIntStateOf(Sequencias.DURACAO_PADRAO) }
+    var tocando by remember { mutableStateOf(false) }
+    var comCordas by rememberSaveable { mutableStateOf(true) }
+    var comVoz by rememberSaveable { mutableStateOf(true) }
+    var atual by remember { mutableIntStateOf(0) }
+    var faltam by remember { mutableIntStateOf(0) }
+    var tempo by remember { mutableIntStateOf(-1) }
+    var entrada by remember { mutableStateOf(false) }
+    var voltas by remember { mutableIntStateOf(0) }
+    val formas = remember(seq, instIdx, cordas) { seq.acordes.map { Quiz.desenho(it, instIdx, cordas) } }
+    val notasDe = remember(formas, cordas) { formas.map { f -> f?.let { Quiz.notasDoDesenho(it, cordas) } ?: cordas } }
+    val laco = lembrarLaco { tocando = false }
+    val voz = lembrarVoz()
+    val prog = remember(ctx) { Progresso(guardadoDe(ctx)) }
+    val anima = animacoesLigadas()
+    val cfg = remember { ConfigLaco() }
+    SideEffect {
+        cfg.bpm = bpm
+        cfg.comCordas = comCordas
+    }
+    if (tocando) ManterTelaAcesa()
+    LaunchedEffect(tocando, seqId, porAcorde) {
+        if (!tocando) {
+            laco.parar()
+            tempo = -1
+            entrada = false
+            atual = 0
+            faltam = 0
+            return@LaunchedEffect
+        }
+        voltas = 0
+        val cache = HashMap<String, ShortArray>()
+        // a thread do som lê só valores fixos (mudar a duração recomeça o laço)
+        val pa = porAcorde
+        val ok = laco.tocar { k ->
+            val b = cfg.bpm
+            // o compasso 0 é a entrada: só o clique ("1, 2, 3, 4") para a pessoa pôr a mão no primeiro acorde
+            if (k == 0) return@tocar Som.compasso(null, b, cordas, comClique = true, comGolpes = false, tempos = levada.tempos) to b
+            val i = Sequencias.acordeNoCompasso(seq, k - 1, pa)
+            val cc = cfg.comCordas
+            if (cache.size > 24) cache.clear()
+            cache.getOrPut("$i|$b|$cc") { Som.compasso(levada, b, notasDe[i], comClique = true, comGolpes = cc, tempos = levada.tempos) } to b
+        }
+        if (!ok) {
+            tocando = false
+            return@LaunchedEffect
+        }
+        val volta = Sequencias.volta(seq, porAcorde)
+        var ultimoK = -1
+        var ultimoTempo = -1
+        try {
+            while (isActive) {
+                withFrameNanos { }
+                if (!laco.tocando) {
+                    tocando = false
+                    break
+                }
+                val p = laco.ponto ?: continue
+                val ent = p.compasso == 0
+                val kk = p.compasso - 1
+                val t = (p.amostra / Andamento.amostrasPorFatia(p.bpm, 1, Som.TAXA)).coerceIn(0, levada.tempos - 1)
+                if (p.compasso != ultimoK) {
+                    ultimoK = p.compasso
+                    entrada = ent
+                    if (ent) {
+                        atual = 0
+                        faltam = 1
+                    } else {
+                        atual = Sequencias.acordeNoCompasso(seq, kk, porAcorde)
+                        faltam = Sequencias.compassosAteTrocar(kk, porAcorde)
+                        // uma volta inteira tocada: conta o treino do dia
+                        val v = kk / volta
+                        if (v > voltas) {
+                            voltas = v
+                            prog.marcar(Licoes.SEQUENCIA, hoje())
+                            prog.marcarFeito("seq|${Sugestao.chave(instIdx, afIdx)}|${seq.id}")
+                        }
+                    }
+                }
+                if (t != ultimoTempo) {
+                    ultimoTempo = t
+                    tempo = t
+                    // no último compasso do acorde, dois tempos antes da troca, a voz diz o próximo
+                    if (comVoz && p.bpm <= MAX_VOZ_ACORDE && faltam == 1 && t == (levada.tempos - 2).coerceAtLeast(0)) {
+                        val prox = if (ent) 0 else (atual + 1) % seq.acordes.size
+                        voz.falar(Quiz.nomeCurto(seq.acordes[prox]))
+                    }
+                }
+            }
+        } finally {
+            laco.parar()
+            voz.calar()
+        }
+    }
+    Folha("Tocar uma sequência", ajustes.tituloDosAcordes, voltar, inicio) {
+        Text(
+            "Toque junto e troque quando o app avisar. Se errar, siga em frente.",
+            style = corpoAte(), color = c.apoio,
+        )
+        PainelSequencia(seq, formas, cordas.size, atual, faltam, tempo, entrada, tocando, anima)
+        BotaoOuro(
+            if (tocando) "Parar" else "Começar", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21,
+            icone = if (tocando) Icones.Pausar else Icones.Tocar,
+        ) { tocando = !tocando }
+        if (voltas > 0) Resposta(true, if (voltas == 1) "Uma volta inteira! Continue ou suba o andamento." else "$voltas voltas inteiras!")
+        Ajustador(
+            "Andamento", "$bpm", descricao = "Andamento: $bpm batidas por minuto, ${nomeAndamento(bpm)}",
+            menos = "Mais devagar", mais = "Mais rápido", podeMenos = bpm > Andamento.MIN, podeMais = bpm < Andamento.MAX, largo = true,
+            aoMenos = { bpm = Andamento.andar(bpm, -1) }, aoMais = { bpm = Andamento.andar(bpm, 1) },
+        )
+        Cota("Tempo em cada acorde")
+        Modos(Sequencias.DURACOES.map { if (it == 1) "1 compasso" else "$it compassos" }, Sequencias.DURACOES.indexOf(porAcorde)) {
+            porAcorde = Sequencias.DURACOES[it]
+        }
+        Text("Mais compassos dão mais tempo para trocar. Comece com 4 se a troca ainda demora.", style = Tipo.apoio, color = c.apoio)
+        Cota("Escolha a sequência")
+        Column(Modifier.selectableGroup()) {
+            seqs.forEach { s ->
+                OpcaoLevada(s.nome, "${s.dica} Levada: ${s.levadaDela.nome.substringBefore(" (")}.", s.id == seqId) { seqId = s.id }
+            }
+        }
+        LinhaInterruptor("Som das cordas", comCordas, "O app toca a levada junto com você") { comCordas = it }
+        LinhaInterruptor("Dizer o próximo acorde", comVoz, "A voz avisa o nome antes da troca") { comVoz = it }
+    }
+}
+
+/**
+ * O acorde de agora, grande (nome e desenho), o próximo e quanto falta para a troca; os tempos do compasso
+ * acendendo; embaixo, a sequência inteira com o acorde de agora marcado.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PainelSequencia(
+    seq: Sequencia,
+    formas: List<app.orfeu.music.Forma?>,
+    nCordas: Int,
+    atual: Int,
+    faltam: Int,
+    tempo: Int,
+    entrada: Boolean,
+    tocando: Boolean,
+    anima: Boolean,
+) {
+    val c = LocalCores.current
+    val i = atual.coerceIn(0, seq.acordes.size - 1)
+    val a = seq.acordes[i]
+    val prox = seq.acordes[(i + 1) % seq.acordes.size]
+    val nome = Quiz.nomeFalado(a)
+    val aviso = when {
+        !tocando -> "O app conta um compasso antes de começar."
+        entrada -> "Prepare-se: comece no próximo 1."
+        faltam <= 1 -> "Prepare a troca: ${Quiz.nomeCurto(prox)}"
+        else -> "Troca em $faltam compassos"
+    }
+    val urgente = tocando && (entrada || faltam <= 1)
+    Etiqueta(Modifier.semantics(mergeDescendants = true) { contentDescription = "Agora: $nome. $aviso" }) {
+        Column(Modifier.clearAndSetSemantics { }) {
+            Cota(if (tocando && !entrada) "Agora" else "Primeiro acorde", comFilete = false)
+            Text(nome, style = Tipo.titulo28, fontSize = spAte(28f, 1.3f), lineHeight = spAte(34f, 1.3f), color = c.texto)
+            Spacer(Modifier.height(6.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val base = if (letraGrande()) 1.4f else 1f
+                val escala = ((maxWidth - 24.dp) / (96.dp * base)).coerceIn(1f, 1.8f)
+                Diagrama(a, formas.getOrNull(i), nCordas, escala = escala, mostrarNome = false, falado = "")
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(aviso, style = corpoAte(forte = true), color = if (urgente) c.bronze else c.apoio)
+            Spacer(Modifier.height(8.dp))
+            Contagem(seq.levadaDela.tempos, tempo, anima)
+            Spacer(Modifier.height(10.dp))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                seq.acordes.forEachIndexed { k, ac ->
+                    val marcado = tocando && !entrada && k == i
+                    Text(
+                        ac, style = Tipo.acorde, fontSize = spAte(20f, 1.3f), lineHeight = spAte(26f, 1.3f),
+                        color = if (marcado) c.sobreBronze else c.texto, maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(2.dp)).background(if (marcado) c.bronze else Color.Transparent)
+                            .border(if (marcado) BORDA_SELECAO else BORDA, if (marcado) c.bronze else c.filete, RoundedCornerShape(2.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
     }
 }
