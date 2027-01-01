@@ -313,7 +313,7 @@ fun InicioTela(r: Rotas) {
         Spacer(Modifier.height(28.dp))
         EntradaSuave(PASSO_CASCATA) { Cota("Ferramentas") }
         Spacer(Modifier.height(2.dp))
-        EntradaSuave(PASSO_CASCATA) { LinhaFerramenta(Icones.Afinar, "Afinar o instrumento", "Violão, viola caipira ou cavaquinho", tituloCurto = "Afinar", onClick = r.afinar) }
+        EntradaSuave(PASSO_CASCATA) { LinhaFerramenta(Icones.Afinar, "Afinar o instrumento", app.orfeu.tuner.nomesDosInstrumentos(), tituloCurto = "Afinar", onClick = r.afinar) }
         EntradaSuave(PASSO_CASCATA * 2) {
             Column {
                 LinhaFerramenta(Icones.Pdf, "Abrir PDF", "Uma cifra em PDF guardada no celular", onClick = pdf)
@@ -528,7 +528,7 @@ fun BuscaTela(inicial: String, r: Rotas) {
                         val fechada = a.versoes.isNotEmpty() && a.versoes.all { estado[it.url] == false }
                         val guardada = a.versoes.any { v -> Repertorio.acharPorUrl(v.url) != null }
                         // Só quantas versões: os nomes dos sites (quatro linhas em dourado) ficam na página da música.
-                        val versoes = quantos(a.versoes.size, "versão", "versões")
+                        val versoes = quantos(Fontes.versoesVisiveis(a.versoes).size.coerceAtLeast(1), "versão", "versões")
                         val info = juntarInfo(
                             listOf(versoes) + listOfNotNull(if (guardada) "no\u00A0repertório" else null, if (fechada) "não abre agora" else null),
                         )

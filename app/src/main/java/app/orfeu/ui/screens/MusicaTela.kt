@@ -175,7 +175,8 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
         Selecao.achado?.takeIf { a -> a.versoes.any { it.url == url } }
             ?: Achado(titulo.ifBlank { "Música" }, artista, listOf(Versao(Fontes.idDaUrl(url), url, "Principal")))
     }
-    val versoes = remember(url) { mutableStateListOf<Versao>().apply { addAll(inicial.versoes) } }
+    // versões de instrumento desligado (o cavaquinho, por enquanto) não aparecem; a que a pessoa abriu fica
+    val versoes = remember(url) { mutableStateListOf<Versao>().apply { addAll(Fontes.versoesVisiveis(inicial.versoes, manter = url)) } }
     // Começa pela versão tocada na busca; se já se sabe que ela não abre, pela primeira que abre.
     val primeira = remember(url) {
         val est = Fontes.acessivel.value
@@ -203,7 +204,7 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
             Fontes.marcar(alvo, true)
             // Abriu agora (num "Tentar de novo"): tira o "não abre agora" da versão.
             falharam.remove(alvo)
-            b.versoes.forEach { v -> if (versoes.none { it.url.trimEnd('/') == v.url.trimEnd('/') }) versoes += v }
+            Fontes.versoesVisiveis(b.versoes).forEach { v -> if (versoes.none { it.url.trimEnd('/') == v.url.trimEnd('/') }) versoes += v }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

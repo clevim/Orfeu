@@ -200,9 +200,25 @@ class Laco {
 class Voz(private val ctx: Context) {
     private var tts: TextToSpeech? = null
     private var pronta = false
-    private var pendente: String? = null
+    @Volatile private var pendente: String? = null
+    @Volatile private var falandoAgora = false
+    @Volatile private var acabouEm = 0L
+    /** Teto para "falando" (se o motor de voz não avisar o fim) e para a espera do motor ligar. */
+    @Volatile private var teto = 0L
+
+    /**
+     * A voz está falando, vai falar (esperando o motor ligar) ou acabou de falar (o eco ainda está na sala, 0,4 s).
+     * O "Tocar o acorde pedido" não ouve o microfone enquanto isso: a voz do app não vira toque.
+     */
+    val ocupada: Boolean
+        get() {
+            val agora = android.os.SystemClock.elapsedRealtime()
+            return ((pendente != null || falandoAgora) && agora < teto) || agora - acabouEm < 400
+        }
 
     fun falar(texto: String, juntar: Boolean = false) {
+        // a frase leva ~85 ms por letra; o dobro de folga (e 4 s para o motor ligar na primeira vez)
+        teto = android.os.SystemClock.elapsedRealtime() + 4000 + app.orfeu.tuner.duracaoDaFala(texto) * 2
         val t = tts
         if (t == null) {
             pendente = texto
@@ -214,8 +230,12 @@ class Voz(private val ctx: Context) {
             return
         }
         try {
-            t.speak(texto, if (juntar) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, "aprender")
-        } catch (_: Exception) { }
+            // marca já aqui: o motor avisa o começo só um pouco depois, e nesse meio o microfone não deve ouvir
+            falandoAgora = true
+            if (t.speak(texto, if (juntar) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, "aprender") != TextToSpeech.SUCCESS) parou()
+        } catch (_: Exception) {
+            parou()
+        }
     }
 
     private fun ligar() {
@@ -227,7 +247,21 @@ class Voz(private val ctx: Context) {
                     if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) r = t.setLanguage(Locale.forLanguageTag("pt"))
                     pronta = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
                     t.setSpeechRate(1.0f)
-                    pendente?.let { p -> pendente = null; if (pronta) falar(p) }
+                    try {
+                        t.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) { falandoAgora = true }
+                            override fun onDone(utteranceId: String?) { parou() }
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) { parou() }
+                            override fun onStop(utteranceId: String?, interrupted: Boolean) { parou() }
+                        })
+                    } catch (_: Exception) { }
+                    val p = pendente
+                    pendente = null
+                    if (p != null && pronta) falar(p)
+                } else {
+                    // sem voz neste celular: nada fica esperando (e o microfone não fica surdo à toa)
+                    pendente = null
                 }
             }
         } catch (e: Exception) {
@@ -235,9 +269,15 @@ class Voz(private val ctx: Context) {
         }
     }
 
+    private fun parou() {
+        falandoAgora = false
+        acabouEm = android.os.SystemClock.elapsedRealtime()
+    }
+
     fun calar() {
         pendente = null
         try { tts?.stop() } catch (_: Exception) { }
+        if (falandoAgora) parou()
     }
 
     fun desligar() {

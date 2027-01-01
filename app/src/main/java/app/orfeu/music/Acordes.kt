@@ -457,6 +457,36 @@ object Formas {
         "E6" to listOf(0, 2, 2, 1, 2, 0), "G6" to listOf(3, 2, 0, 0, 0, 0),
     )
 
+    /**
+     * Desenhos mais usados no ukulele (cordas Sol-Dó-Mi-Lá, da 4ª para a 1ª, como nos métodos e no chords-db),
+     * pelo nome simplificado do acorde. Servem para o Sol agudo e para o Sol grave (Low G): as notas são as mesmas.
+     * Conferidos com o chords-db (MIT, lib/ukulele.json) e com os quadros de acordes mais comuns; onde o banco dá
+     * uma posição alta ou esticada, fica a de quem começa (Lá♭ 5343, Dó♯m 1104, Ré7 2223).
+     */
+    private val abertasUkulele = mapOf(
+        "C" to listOf(0, 0, 0, 3), "C#" to listOf(1, 1, 1, 4), "D" to listOf(2, 2, 2, 0), "D#" to listOf(0, 3, 3, 1),
+        "E" to listOf(1, 4, 0, 2), "F" to listOf(2, 0, 1, 0), "F#" to listOf(3, 1, 2, 1), "G" to listOf(0, 2, 3, 2),
+        "G#" to listOf(5, 3, 4, 3), "A" to listOf(2, 1, 0, 0), "A#" to listOf(3, 2, 1, 1), "B" to listOf(4, 3, 2, 2),
+        "Cm" to listOf(0, 3, 3, 3), "C#m" to listOf(1, 1, 0, 4), "Dm" to listOf(2, 2, 1, 0), "D#m" to listOf(3, 3, 2, 1),
+        "Em" to listOf(0, 4, 3, 2), "Fm" to listOf(1, 0, 1, 3), "F#m" to listOf(2, 1, 2, 0), "Gm" to listOf(0, 2, 3, 1),
+        "G#m" to listOf(4, 3, 4, 2), "Am" to listOf(2, 0, 0, 0), "A#m" to listOf(3, 1, 1, 1), "Bm" to listOf(4, 2, 2, 2),
+        "C7" to listOf(0, 0, 0, 1), "C#7" to listOf(1, 1, 1, 2), "D7" to listOf(2, 2, 2, 3), "D#7" to listOf(3, 3, 3, 4),
+        "E7" to listOf(1, 2, 0, 2), "F7" to listOf(2, 3, 1, 3), "F#7" to listOf(3, 4, 2, 4), "G7" to listOf(0, 2, 1, 2),
+        "G#7" to listOf(1, 3, 2, 3), "A7" to listOf(0, 1, 0, 0), "A#7" to listOf(1, 2, 1, 1), "B7" to listOf(2, 3, 2, 2),
+        "Cm7" to listOf(3, 3, 3, 3), "C#m7" to listOf(1, 1, 0, 2), "Dm7" to listOf(2, 2, 1, 3), "D#m7" to listOf(3, 3, 2, 4),
+        "Em7" to listOf(0, 2, 0, 2), "Fm7" to listOf(1, 3, 1, 3), "F#m7" to listOf(2, 4, 2, 4), "Gm7" to listOf(0, 2, 1, 1),
+        "G#m7" to listOf(1, 3, 2, 2), "Am7" to listOf(0, 0, 0, 0), "A#m7" to listOf(1, 1, 1, 1), "Bm7" to listOf(2, 2, 2, 2),
+        "C7M" to listOf(0, 0, 0, 2), "D7M" to listOf(2, 2, 2, 4), "E7M" to listOf(1, 3, 0, 2), "F7M" to listOf(2, 4, 1, 3),
+        "G7M" to listOf(0, 2, 2, 2), "A7M" to listOf(1, 1, 0, 0), "A#7M" to listOf(3, 2, 1, 0), "B7M" to listOf(4, 3, 2, 1),
+        "Csus4" to listOf(0, 0, 1, 3), "Dsus4" to listOf(0, 2, 3, 0), "Fsus4" to listOf(3, 0, 1, 1), "Gsus4" to listOf(0, 2, 3, 3),
+        "Asus4" to listOf(2, 2, 0, 0), "Csus2" to listOf(0, 2, 3, 3), "Gsus2" to listOf(0, 2, 3, 0), "Asus2" to listOf(2, 4, 5, 2),
+        "C6" to listOf(0, 0, 0, 0), "D6" to listOf(2, 2, 2, 2), "F6" to listOf(2, 2, 1, 3), "G6" to listOf(0, 2, 0, 2),
+        "A6" to listOf(2, 4, 2, 4), "E6" to listOf(1, 1, 0, 2),
+    )
+
+    /** Afinações em que os desenhos de [abertasUkulele] valem: Sol agudo e Sol grave (mesmas notas, G-C-E-A). */
+    private fun eUkulele(afinacao: List<Int>) = afinacao.size == 4 && afinacao.map { Math.floorMod(it, 12) } == listOf(7, 0, 4, 9)
+
     private val cache = HashMap<String, Forma?>()
 
     /** afinacao: notas MIDI das cordas, da mais grave para a mais aguda. */
@@ -471,6 +501,9 @@ object Formas {
     private fun montar(acorde: String, instrumento: String, afinacao: List<Int>): Forma? {
         val a = Acordes.analisar(acorde) ?: return null
         val violao = instrumento == "violao"
+        val ukulele = instrumento == "ukulele"
+        // No ukulele o baixo não muda o desenho (a 4ª corda é aguda): D/F# vira o desenho do Ré.
+        if (ukulele && eUkulele(afinacao)) abertasUkulele[Acordes.NOTAS[a.raiz] + a.tipo]?.let { return Forma(it, 1) }
         // No violão o baixo (D/F#) muda o desenho; na viola e no cavaquinho mostramos o acorde sem ele.
         val baixo = if (violao) a.baixo?.takeIf { it != a.raiz } else null
         val padrao = violao && afinacao == VIOLAO_PADRAO
@@ -483,14 +516,17 @@ object Formas {
         // Acorde com baixo (E/G#, D/F#): o banco primeiro (posições conferidas e da mais fácil para a mais
         // difícil); o cálculo achava desenhos esquisitos para alguns deles.
         // Fica o mais fácil dos dois (empate: o do banco).
-        val calculada = calcular(a.raiz, a.intervalos, baixo, violao, afinacao, viola = instrumento == "viola")
+        val calculada = calcular(a.raiz, a.intervalos, baixo, violao, afinacao, viola = instrumento == "viola", semBaixo = ukulele)
         if (padrao && baixo != null) {
             val doBanco = DesenhosViolao.melhor(acorde)
             if (doBanco != null && (calculada == null ||
                     DesenhosViolao.pontos(doBanco.casas, a.raiz) <= DesenhosViolao.pontos(calculada.casas, a.raiz))) return doBanco
         }
         return calculada
-            ?: if (baixo != null) calcular(a.raiz, a.intervalos, null, violao, afinacao, viola = instrumento == "viola") else null
+            ?: (if (baixo != null) calcular(a.raiz, a.intervalos, null, violao, afinacao, viola = instrumento == "viola", semBaixo = ukulele) else null)
+            // Ukulele sem desenho com as 4 cordas (o Si♭5, de duas notas, não cabe na mão): deixa a 4ª corda sem tocar,
+            // como nos quadros de ukulele (3x11 e parecidos).
+            ?: if (ukulele) calcular(a.raiz, a.intervalos, null, false, afinacao, viola = true, semBaixo = true) else null
     }
 
     /** Esquece os desenhos já montados (quando o banco de desenhos acaba de ser carregado). */
@@ -538,8 +574,9 @@ object Formas {
     /**
      * [viola]: na viola pode-se deixar de tocar o 5º par (o mais grave), com pena. Sem isso o Dó no
      * Cebolão em Ré e o Ré no Cebolão em Mi só tinham desenho com pestana na 10ª casa.
+     * [semBaixo]: a corda da esquerda não é o baixo (ukulele, com o Sol agudo na 4ª corda): não pesa a nota dela.
      */
-    private fun calcular(raiz: Int, iv: List<Int>, baixo: Int?, violao: Boolean, afinacao: List<Int>, viola: Boolean = false): Forma? {
+    private fun calcular(raiz: Int, iv: List<Int>, baixo: Int?, violao: Boolean, afinacao: List<Int>, viola: Boolean = false, semBaixo: Boolean = false): Forma? {
         val notas = iv.map { (raiz + it) % 12 }.toSet()
         val permitidas = if (baixo != null) notas + baixo else notas
         val n = afinacao.size
@@ -566,7 +603,7 @@ object Formas {
             if (abertura > 3) return
             val (qtDedos, pestana) = dedos(escolha.toList())
             if (qtDedos > 4) return
-            val penalBaixo = if (baixo == null && grave != raiz) (if (violao) 6 else 2) else 0
+            val penalBaixo = if (semBaixo) 0 else if (baixo == null && grave != raiz) (if (violao) 6 else 2) else 0
             val penaPar = if (viola && abafadas > 0) PENA_ABAFAR_PAR else 0
             // casa alta pesa mais: para quem está começando, desenho perto da cabeça do braço é mais fácil
             val pontos = abertura * 2 + abafadas * 4 + qtDedos + (if (pestana) 2 else 0) + penalBaixo + penaPar + (presas.maxOrNull() ?: 0) * 2

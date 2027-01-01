@@ -3,19 +3,22 @@ package app.orfeu.learn
 /** Os exercícios da aba Aprender (o que vai na rota "exercicio?q=<id>"), na ordem do caminho para quem começa. */
 object Licoes {
     const val ACORDES = "acordes"
+    const val TOCAR = "tocar"
     const val TROCAS = "trocas"
     const val BATIDAS = "batidas"
     const val SEQUENCIA = "sequencia"
     const val OUVIDO = "ouvido"
 
     /**
-     * O caminho: primeiro conhecer os acordes (a mão aprende o desenho), depois trocar entre dois (a troca é o que
-     * mais trava quem começa), depois o ritmo, depois juntar tudo numa sequência. O ouvido entra de descanso.
+     * O caminho: primeiro conhecer os acordes (a mão aprende o desenho), depois tocar o acorde que o Orfeu pede
+     * (ele ouve e confere se soou certo), depois trocar entre dois (a troca é o que mais trava quem começa),
+     * depois o ritmo, depois juntar tudo numa sequência. O ouvido entra de descanso.
      */
-    val CAMINHO = listOf(ACORDES, TROCAS, BATIDAS, SEQUENCIA, OUVIDO)
+    val CAMINHO = listOf(ACORDES, TOCAR, TROCAS, BATIDAS, SEQUENCIA, OUVIDO)
 
     fun nome(id: String): String = when (id) {
         ACORDES -> "Conhecer acordes"
+        TOCAR -> "Tocar o acorde pedido"
         TROCAS -> "Trocar acordes"
         BATIDAS -> "Batidas"
         SEQUENCIA -> "Tocar uma sequência"
@@ -109,6 +112,8 @@ class Progresso(private val g: Guardado) {
         const val COMPASSOS_PARA_VALER = 8
         /** Respostas no ouvido para contar como treinado hoje. */
         const val RESPOSTAS_PARA_VALER = 3
+        /** Acordes tocados certo no "Tocar o acorde pedido" para contar como treinado hoje. */
+        const val ACORDES_CERTOS_PARA_VALER = 3
     }
 }
 
@@ -138,6 +143,11 @@ object Sugestao {
                     else -> "Você já viu todos. Jogue o \"Qual é?\" para não esquecer."
                 }
                 Licao(ex, null, nome, texto)
+            }
+            Licoes.TOCAR -> {
+                val lista = Quiz.paraConhecer(instrumento, afinacao, notas)
+                val primeiro = lista.firstOrNull()?.let { Quiz.nomeFalado(it) }
+                Licao(ex, null, nome, if (primeiro == null) "O Orfeu pede um acorde, você toca e ele ouve se soou certo." else "O Orfeu pede um acorde, como o $primeiro. Você toca e ele ouve se soou certo.")
             }
             Licoes.TROCAS -> {
                 val pares = Trocas.pares(instrumento, afinacao)

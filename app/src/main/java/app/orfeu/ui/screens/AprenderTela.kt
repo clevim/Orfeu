@@ -121,6 +121,7 @@ import app.orfeu.ui.theme.Tipo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import kotlin.random.Random
@@ -135,6 +136,7 @@ object Exercicios {
     const val BATIDAS = Licoes.BATIDAS
     const val TROCAS = Licoes.TROCAS
     const val ACORDES = Licoes.ACORDES
+    const val TOCAR = Licoes.TOCAR
     const val OUVIDO = Licoes.OUVIDO
     const val SEQUENCIA = Licoes.SEQUENCIA
 }
@@ -181,6 +183,7 @@ fun AprenderTela(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, abrir:
                 val feito = prog.feitoHoje(ex, dia)
                 val sub = (if (feito) "✓ Feito hoje · " else "${n + 1}º passo · ") + when (ex) {
                     Licoes.ACORDES -> "Ver, ouvir e um jogo de adivinhar"
+                    Licoes.TOCAR -> "O Orfeu pede, você toca e ele ouve se está certo"
                     Licoes.TROCAS -> "Um minuto trocando entre dois acordes"
                     Licoes.BATIDAS -> "Metrônomo e levadas para o ritmo"
                     Licoes.SEQUENCIA -> "Acordes um atrás do outro, como numa música"
@@ -188,6 +191,7 @@ fun AprenderTela(ajustes: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, abrir:
                 }
                 val (icone, curto) = when (ex) {
                     Licoes.ACORDES -> Icones.Acorde to "Acordes"
+                    Licoes.TOCAR -> Icones.Microfone to "Tocar"
                     Licoes.TROCAS -> Icones.Trocar to "Trocar"
                     Licoes.BATIDAS -> Icones.Metronomo to "Batidas"
                     Licoes.SEQUENCIA -> Icones.Sequencia to "Sequência"
@@ -236,6 +240,7 @@ fun ExercicioTela(qual: String, ajustes: Ajustes, voltar: () -> Unit, inicio: ()
     when (ex) {
         Exercicios.TROCAS -> TrocasTela(ajustes, detalhe, voltar, inicio)
         Exercicios.ACORDES -> ConhecerTela(ajustes, voltar, inicio)
+        Exercicios.TOCAR -> TocarAcordeTela(ajustes, voltar, inicio)
         Exercicios.OUVIDO -> OuvidoTela(ajustes, voltar, inicio)
         Exercicios.SEQUENCIA -> SequenciaTela(ajustes, detalhe, voltar, inicio)
         else -> BatidasTela(ajustes, detalhe, voltar, inicio)
@@ -1524,5 +1529,351 @@ private fun PainelSequencia(
                 }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tocar o acorde pedido: o Orfeu fala um acorde, a pessoa toca e ele ouve se soou certo
+// ---------------------------------------------------------------------------------------------
+
+/** Em que pé está o acorde pedido. */
+private enum class FaseAcorde { OUVINDO, CERTO, QUASE, NAO_OUVI }
+
+/** O microfone do exercício. */
+private enum class MicAcorde { ESPERANDO, LIGADO, FALHOU }
+
+/** O pedido de permissão do microfone (como no afinador): ajuda a achar a Activity para saber se foi negado de vez. */
+private fun Context.atividadeAprender(): android.app.Activity? {
+    var x: Context? = this
+    while (x is android.content.ContextWrapper) {
+        if (x is android.app.Activity) return x
+        x = x.baseContext
+    }
+    return null
+}
+
+private fun abrirAjustesDoAppAprender(ctx: Context) {
+    val i = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    try { ctx.startActivity(i) } catch (_: Exception) { }
+}
+
+/**
+ * "Tocar o acorde pedido": o Orfeu mostra e fala um acorde (dos fáceis, dos que a pessoa já viu), mostra o desenho
+ * e ouve pelo microfone. Depois do toque, diz "Certo!" ou "Quase" com a dica da corda, ou pede para tocar de novo
+ * quando não ouviu direito. O som do próprio app (a voz e o "Ouvir como soa") não conta: a escuta fica surda
+ * enquanto ele sai. Microfone, som e voz param ao sair da tela, ao ir para o fundo e sem a permissão.
+ */
+@Composable
+private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit) {
+    val c = LocalCores.current
+    val ctx = LocalContext.current
+    val ciclo = LocalLifecycleOwner.current
+    val instIdx = ajustes.instrumentoAcordes
+    val afIdx = ajustes.afinacaoIndiceDosAcordes
+    val cordas = ajustes.notasDosAcordes
+    val afinacao = ajustes.afinacaoDosAcordes
+    val emPares = ajustes.instrumentoDosAcordes.emPares
+    val prog = remember(ctx) { Progresso(guardadoDe(ctx)) }
+    val chave = Sugestao.chave(instIdx, afIdx)
+    // os fáceis primeiro, só os que a pessoa já viu em "Conhecer acordes" (no mínimo quatro)
+    val lista = remember(instIdx, afIdx, cordas) { Quiz.paraConhecer(instIdx, afIdx, cordas) }
+    val pool = remember(lista) { lista.take(maxOf(JOGO_MINIMO, prog.vistos(chave))).ifEmpty { lista } }
+    val rnd = remember { Random(System.nanoTime()) }
+    var idx by rememberSaveable(pool) { mutableIntStateOf(0) }
+    var fase by remember(pool) { mutableStateOf(FaseAcorde.OUVINDO) }
+    var julgamento by remember { mutableStateOf<app.orfeu.learn.Julgamento?>(null) }
+    var acertos by rememberSaveable { mutableIntStateOf(0) }
+    var total by rememberSaveable { mutableIntStateOf(0) }
+    var nivel by remember { mutableStateOf(0f) }
+    var toque by remember { mutableStateOf(false) }
+    var mic by remember { mutableStateOf(MicAcorde.ESPERANDO) }
+    fun temPermissao() = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    var permitido by remember { mutableStateOf(temPermissao()) }
+    var negado by rememberSaveable { mutableStateOf(false) }
+    var negadoDeVez by rememberSaveable { mutableStateOf(false) }
+    // o microfone só fica aberto com a tela à vista
+    var visivel by remember { mutableStateOf(true) }
+    val escuta = remember(ctx) { app.orfeu.learn.EscutaDeAcorde(ctx) }
+    val tocador = lembrarTocador()
+    val voz = lembrarVoz()
+    // a voz do app não vira toque: enquanto ela fala (ou espera o motor ligar), o microfone não julga
+    SideEffect { escuta.surdoSe = { voz.ocupada } }
+    val pedir = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+        permitido = ok
+        if (ok) { negado = false; negadoDeVez = false } else {
+            negado = true
+            val act = ctx.atividadeAprender()
+            negadoDeVez = act != null && !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(act, android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    DisposableEffect(ciclo) {
+        val obs = LifecycleEventObserver { _, ev ->
+            when (ev) {
+                // ao voltar (inclusive dos ajustes do celular), confere a permissão de novo
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> { permitido = temPermissao(); visivel = true }
+                Lifecycle.Event.ON_STOP -> { visivel = false; nivel = 0f; toque = false }
+                else -> {}
+            }
+        }
+        ciclo.lifecycle.addObserver(obs)
+        onDispose {
+            ciclo.lifecycle.removeObserver(obs)
+            escuta.pedido = null
+        }
+    }
+    if (pool.isEmpty()) {
+        Folha("Tocar o acorde pedido", ajustes.tituloDosAcordes, voltar, inicio) {
+            Text("Faltam desenhos para este instrumento.", style = Tipo.corpo, color = c.apoio)
+        }
+        return
+    }
+    val alvo = pool[idx.coerceIn(0, pool.size - 1)]
+    val nome = Quiz.nomeFalado(alvo)
+    val forma = remember(alvo, instIdx, cordas) { Quiz.desenho(alvo, instIdx, cordas) }
+    val notasOuvir = remember(forma, afinacao) { forma?.let { app.orfeu.learn.Reconhecer.notasDoDesenho(it, afinacao.cordas) } }
+    val pedido = "Toque $nome."
+    // o que a escuta (lá na corrotina do microfone) precisa do acorde de agora
+    val alvoAtual by androidx.compose.runtime.rememberUpdatedState(alvo)
+    val formaAtual by androidx.compose.runtime.rememberUpdatedState(forma)
+    val cordasAtuais by androidx.compose.runtime.rememberUpdatedState(cordas)
+    val afinacaoAtual by androidx.compose.runtime.rememberUpdatedState(afinacao)
+    val emParesAtual by androidx.compose.runtime.rememberUpdatedState(emPares)
+
+    fun falar(frase: String) {
+        tocador.parar()
+        voz.falar(frase)
+        escuta.ficarSurdo(app.orfeu.tuner.duracaoDaFala(frase))
+    }
+    fun ouvirComoSoa() {
+        val f = forma ?: return
+        voz.calar()
+        val pcm = Som.acorde(Quiz.notasDoDesenho(f, cordas))
+        if (tocador.tocar(pcm)) escuta.ficarSurdo(pcm.size * 1000L / Som.TAXA)
+    }
+    fun proximo(contar: Boolean) {
+        if (contar) total++
+        tocador.parar()
+        idx = if (pool.size <= 1) 0 else {
+            var n: Int
+            do { n = rnd.nextInt(pool.size) } while (n == idx)
+            n
+        }
+        fase = FaseAcorde.OUVINDO
+        julgamento = null
+    }
+
+    // o que a escuta julga: o acorde de agora (só enquanto espera o toque)
+    SideEffect { escuta.pedido = if (fase == FaseAcorde.CERTO) null else alvo to notasOuvir }
+    // acorde novo: fala o pedido
+    LaunchedEffect(alvo, permitido) { if (permitido) falar(pedido) }
+    val ativo = visivel && permitido
+    LaunchedEffect(ativo) {
+        if (!ativo) { mic = MicAcorde.ESPERANDO; return@LaunchedEffect }
+        val canal = kotlinx.coroutines.channels.Channel<app.orfeu.learn.Ouvir>(64, kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+        kotlinx.coroutines.coroutineScope {
+            launch(Dispatchers.IO) { escuta.ouvir(canal) }
+            for (ev in canal) when (ev) {
+                is app.orfeu.learn.Ouvir.Ligado -> mic = MicAcorde.LIGADO
+                is app.orfeu.learn.Ouvir.Falhou -> { mic = MicAcorde.FALHOU; nivel = 0f; toque = false }
+                is app.orfeu.learn.Ouvir.Nivel -> { nivel = ev.nivel; toque = ev.toque }
+                is app.orfeu.learn.Ouvir.Julgado -> {
+                    if (ev.alvo != alvoAtual || fase == FaseAcorde.CERTO) continue
+                    val j = ev.julgamento
+                    julgamento = j
+                    fase = when (j.resultado) {
+                        app.orfeu.learn.Resultado.CERTO -> FaseAcorde.CERTO
+                        app.orfeu.learn.Resultado.QUASE -> FaseAcorde.QUASE
+                        app.orfeu.learn.Resultado.NAO_OUVI -> FaseAcorde.NAO_OUVI
+                    }
+                    if (fase == FaseAcorde.CERTO) {
+                        acertos++
+                        total++
+                        if (acertos >= Progresso.ACORDES_CERTOS_PARA_VALER) prog.marcar(Licoes.TOCAR, hoje())
+                    }
+                    val (_, falado) = app.orfeu.learn.FrasesDoAcorde.frase(j, alvoAtual, formaAtual, cordasAtuais) { i -> nomeDaCorda(afinacaoAtual.cordas, i, emParesAtual) }
+                    falar(falado)
+                }
+            }
+        }
+    }
+    if (ativo) ManterTelaAcesa()
+
+    Folha("Tocar o acorde pedido", ajustes.tituloDosAcordes, voltar, inicio) {
+        Text(
+            "Faça o desenho, toque todas as cordas de uma vez e deixe soar. O Orfeu ouve e diz se está certo.",
+            style = corpoAte(), color = c.apoio,
+        )
+        if (!permitido) {
+            CartaoMicrofoneAprender(negadoDeVez = negado && negadoDeVez, aoPermitir = { pedir.launch(android.Manifest.permission.RECORD_AUDIO) }, aoAjustes = { abrirAjustesDoAppAprender(ctx) })
+        }
+        Etiqueta {
+            Cota("Toque agora", comFilete = false)
+            Text(
+                nome, style = Tipo.titulo28, fontSize = spAte(30f, 1.3f), lineHeight = spAte(36f, 1.3f), color = c.texto,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Toque $nome" },
+            )
+            Text("NA CIFRA: $alvo", style = Tipo.cota, fontSize = spAte(15f, 1.3f), color = c.apoio)
+            Spacer(Modifier.height(8.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val base = if (letraGrande()) 1.4f else 1f
+                val escala = ((maxWidth - 24.dp) / (96.dp * base)).coerceIn(1f, 1.8f)
+                Diagrama(alvo, forma, cordas.size, escala = escala, mostrarNome = false)
+            }
+            Spacer(Modifier.height(8.dp))
+            BotoesLado(
+                listOf("Ouvir como soa", "Repetir o pedido"),
+                { BotaoCartao("Ouvir como soa", it, icone = Icones.Nota, descricao = "Ouvir como soa o $nome") { ouvirComoSoa() } },
+                { BotaoCartao("Repetir o pedido", it, icone = Icones.Som, descricao = "Repetir o pedido: $nome") { falar(pedido) } },
+            )
+        }
+        if (permitido) {
+            val (texto, _) = julgamento?.let { j -> app.orfeu.learn.FrasesDoAcorde.frase(j, alvo, forma, cordas) { i -> nomeDaCorda(afinacao.cordas, i, emPares) } }
+                ?: ("" to "")
+            PainelEscuta(fase, mic, nivel, toque, texto)
+        }
+        when (fase) {
+            FaseAcorde.CERTO -> BotaoOuro("Próximo acorde", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Seta) { proximo(contar = false) }
+            else -> BotaoCartao("Pular este acorde", Modifier.fillMaxWidth(), icone = Icones.Seta, descricao = "Pular o $nome e ir para outro") { proximo(contar = true) }
+        }
+        Placar(acertos, total)
+        if (acertos in 1 until Progresso.ACORDES_CERTOS_PARA_VALER) {
+            val faltam = Progresso.ACORDES_CERTOS_PARA_VALER - acertos
+            Text(zeroLimpo(if (faltam == 1) "Mais um certo e o treino de hoje conta." else "Mais $faltam certos e o treino de hoje conta."), style = Tipo.apoio.copy(fontSize = spAte(16f, 1.4f), lineHeight = spAte(22f, 1.4f)), color = c.apoio)
+        }
+        Cota("Dicas")
+        Text(
+            "Deixe o celular perto do instrumento (um palmo da boca). Toque firme e espere um segundo com as cordas soando.",
+            style = corpoAte(), color = c.apoio,
+        )
+    }
+}
+
+/** Como a tela e a voz chamam a corda [i] do desenho: "1ª corda" / "primeira corda", ou na viola "1º par" / "primeiro par". */
+private fun nomeDaCorda(cordas: List<app.orfeu.tuner.Corda>, i: Int, emPares: Boolean): Pair<String, String> {
+    val cd = cordas.getOrNull(i) ?: return "corda" to "corda"
+    return if (emPares) {
+        cd.numero.replace("ª", "º") + " par" to app.orfeu.tuner.ordinalMasculino(cd.numero) + " par"
+    } else {
+        cd.numero + " corda" to app.orfeu.tuner.ordinal(cd.numero) + " corda"
+    }
+}
+
+/**
+ * O que o Orfeu está fazendo: ouvindo (círculos que respiram com o som), ouvindo um toque, certo (o círculo fica
+ * verde e o ✓ aparece crescendo um pouco), quase ou não ouvi. Sempre com ícone e palavra, nunca só a cor; o
+ * leitor de tela lê a mudança na hora.
+ */
+@Composable
+private fun PainelEscuta(fase: FaseAcorde, mic: MicAcorde, nivel: Float, toque: Boolean, resultado: String) {
+    val c = LocalCores.current
+    val anima = animacoesLigadas()
+    val cor = when (fase) {
+        FaseAcorde.CERTO -> c.verde
+        FaseAcorde.QUASE -> c.agudo
+        else -> c.bronze
+    }
+    val nivelSuave by androidx.compose.animation.core.animateFloatAsState(if (anima) nivel else 0f, androidx.compose.animation.core.tween(120), label = "nivel")
+    val marca by androidx.compose.animation.core.animateFloatAsState(
+        if (fase == FaseAcorde.CERTO) 1f else 0f,
+        if (anima) androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 380f) else androidx.compose.animation.core.snap(),
+        label = "marca",
+    )
+    val titulo = when {
+        mic == MicAcorde.FALHOU -> "O microfone não respondeu"
+        fase == FaseAcorde.CERTO -> "Certo!"
+        fase == FaseAcorde.QUASE -> "Quase"
+        fase == FaseAcorde.NAO_OUVI -> "Não ouvi direito"
+        toque -> "Ouvindo o acorde…"
+        mic == MicAcorde.LIGADO -> "Estou ouvindo"
+        else -> "Ligando o microfone…"
+    }
+    val texto = when {
+        mic == MicAcorde.FALHOU -> "Feche outros apps que usam o microfone (gravador, chamada) e volte para esta tela."
+        fase == FaseAcorde.OUVINDO -> if (toque) "Deixe as cordas soarem." else "Toque quando quiser."
+        // o título já diz "Certo!", "Quase" ou "Não ouvi direito": o texto segue dali, sem repetir
+        fase == FaseAcorde.CERTO -> resultado.removePrefix("Certo! ")
+        fase == FaseAcorde.QUASE -> resultado.removePrefix("Quase: ").replaceFirstChar { it.uppercase() } + " Toque de novo quando quiser."
+        else -> resultado.removePrefix("Não ouvi direito. ")
+    }
+    val forma = RoundedCornerShape(RAIO_BOTAO)
+    val dens = LocalDensity.current
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().border(BORDA, if (fase == FaseAcorde.OUVINDO) c.filete else cor, forma).padding(14.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    ) {
+        // com letra grande em tela estreita, o texto vai para baixo do sinal (ao lado, virava uma coluna de palavras)
+        val empilhar = maxWidth < 240.dp * dens.fontScale.coerceIn(1f, 1.6f)
+        val lado = if (empilhar) 52.dp else tamanhoIcone(64.dp).coerceAtMost(84.dp)
+        val sinal: @Composable () -> Unit = {
+            Box(Modifier.size(lado).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val r = size.minDimension / 2
+                    // círculos do som: crescem com o nível (sem animação, ficam parados)
+                    if (fase != FaseAcorde.CERTO) {
+                        for (k in 0 until 3) {
+                            val f = (0.55f + 0.15f * k + 0.3f * nivelSuave * (1 + k * 0.4f)).coerceAtMost(1f)
+                            drawCircle(cor.copy(alpha = (0.55f - k * 0.15f) * (0.5f + nivelSuave)), radius = r * f, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+                        }
+                    } else {
+                        drawCircle(cor.copy(alpha = 0.18f * marca), radius = r * (0.7f + 0.3f * marca))
+                        drawCircle(cor, radius = r * 0.92f, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()))
+                    }
+                }
+                val icone = when {
+                    fase == FaseAcorde.CERTO -> Icones.Check
+                    fase == FaseAcorde.QUASE || mic == MicAcorde.FALHOU -> Icones.Xis
+                    else -> Icones.Microfone
+                }
+                val escalaIcone = if (fase == FaseAcorde.CERTO) 0.6f + 0.4f * marca else 1f
+                Icon(icone, contentDescription = null, tint = cor, modifier = Modifier.size(lado * 0.42f * escalaIcone))
+            }
+        }
+        val estiloTitulo = Tipo.instrucao.copy(fontSize = spAte(22f, 1.4f), lineHeight = spAte(28f, 1.4f))
+        if (empilhar) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    sinal()
+                    Spacer(Modifier.width(10.dp))
+                    Text(titulo, style = estiloTitulo, color = c.texto, modifier = Modifier.weight(1f))
+                }
+                if (texto.isNotBlank()) Text(texto, style = corpoAte(), color = c.texto)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                sinal()
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(titulo, style = estiloTitulo, color = c.texto)
+                    if (texto.isNotBlank()) Text(texto, style = corpoAte(), color = c.texto)
+                }
+            }
+        }
+    }
+}
+
+/** O pedido do microfone, como no afinador: o botão primeiro, a explicação depois. */
+@Composable
+private fun CartaoMicrofoneAprender(negadoDeVez: Boolean, aoPermitir: () -> Unit, aoAjustes: () -> Unit) {
+    val c = LocalCores.current
+    Etiqueta {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icones.Microfone, contentDescription = null, tint = c.bronze, modifier = Modifier.size(tamanhoIcone(26.dp).coerceAtMost(34.dp)))
+            Spacer(Modifier.width(10.dp))
+            Text("Deixe o Orfeu ouvir", style = Tipo.instrucao.copy(fontSize = spAte(22f, 1.3f), lineHeight = spAte(28f, 1.3f)), color = c.texto)
+        }
+        Spacer(Modifier.height(10.dp))
+        if (negadoDeVez) {
+            BotaoOuro("Abrir os ajustes do celular", Modifier.fillMaxWidth(), onClick = aoAjustes)
+            Spacer(Modifier.height(8.dp))
+            Text("O celular bloqueou o microfone para o Orfeu. Abra os ajustes, toque em Permissões e ligue o Microfone.", style = corpoAte(), color = c.texto)
+        } else {
+            BotaoOuro("Permitir o microfone", Modifier.fillMaxWidth(), onClick = aoPermitir)
+            Spacer(Modifier.height(8.dp))
+            Text("Para saber se o acorde soou certo, o Orfeu escuta pelo microfone. Nada é gravado nem enviado.", style = corpoAte(), color = c.texto)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Sem o microfone, use \u201cOuvir como soa\u201d e compare de ouvido.", style = Tipo.apoio.copy(fontSize = spAte(16f, 1.4f), lineHeight = spAte(22f, 1.4f)), color = c.apoio)
     }
 }

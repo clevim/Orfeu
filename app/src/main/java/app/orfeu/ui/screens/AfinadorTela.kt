@@ -117,6 +117,9 @@ import app.orfeu.tuner.AfinadorVM
 import app.orfeu.tuner.Analisador
 import app.orfeu.tuner.Estado
 import app.orfeu.tuner.INSTRUMENTOS
+import app.orfeu.tuner.INSTRUMENTOS_VISIVEIS
+import app.orfeu.tuner.instrumentoValido
+import app.orfeu.tuner.Instrumento
 import app.orfeu.tuner.Leitura
 import app.orfeu.tuner.Microfone
 import app.orfeu.tuner.Tendencia
@@ -247,7 +250,7 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
     // "Remover animações" do Android: tudo fica parado no estado final.
     val semAnimacao = !animacoesLigadas()
 
-    val instIdx = l.instrumento.coerceIn(0, INSTRUMENTOS.size - 1)
+    val instIdx = instrumentoValido(l.instrumento)
     val inst = INSTRUMENTOS[instIdx]
     val afIdx = l.afinacao.coerceIn(0, inst.afinacoes.size - 1)
     val af = inst.afinacoes[afIdx]
@@ -970,7 +973,8 @@ private fun Progresso(n: Int, afinadas: Set<Int>, acesas: Int, emPares: Boolean)
 /**
  * A cabeça do instrumento vista de frente, com as tarraxas onde elas estão de verdade (a pessoa toca no botão
  * que fica do lado da mão). Do lado esquerdo, de cima para baixo, as cordas graves que chegam mais para dentro;
- * a mais grossa fica embaixo, perto da pestana. Violão 3 + 3, viola caipira 3 + 2 (um botão por par), cavaquinho 2 + 2.
+ * a mais grossa fica embaixo, perto da pestana. Violão 3 + 3, viola caipira 3 + 2 (um botão por par), cavaquinho e
+ * ukulele 2 + 2 (no ukulele a 4ª, Sol, fica embaixo à esquerda e a 3ª, Dó, em cima, como no braço).
  */
 @Composable
 private fun CabecaInstrumento(
@@ -1433,12 +1437,17 @@ private fun SeletorAfinacao(nomes: List<String>, atual: Int, escolher: (Int) -> 
 // ---------------------------------------------------------------------------------------------
 // Escolha do instrumento e da afinação
 
-/** Nomes curtos, só para caber na tela estreita (o leitor de tela lê sempre o nome inteiro). */
-private val CURTOS = listOf("Violão", "Viola", "Cavaco")
+/** Nome curto, só para caber na tela estreita (o leitor de tela lê sempre o nome inteiro). */
+private fun curto(ins: Instrumento): String = when (ins.id) {
+    "viola" -> "Viola"
+    "cavaco" -> "Cavaco"
+    else -> ins.nome
+}
 
 /**
- * Violão | Viola caipira | Cavaquinho em chips (pílula). Cada chip tem a largura do nome; se não couberem,
- * os nomes encurtam aos poucos ("Viola", depois "Cavaco"). O escolhido é bronze cheio e leva ✓ (não depende só da cor).
+ * Violão | Viola caipira | Ukulele (os instrumentos ligados, [INSTRUMENTOS_VISIVEIS]) em chips (pílula). Cada chip tem a
+ * largura do nome; se não couberem, os nomes encurtam aos poucos ("Viola", depois "Cavaco"). O escolhido é bronze cheio
+ * e leva ✓ (não depende só da cor).
  */
 @Composable
 private fun SeletorInstrumento(atual: Int, escolher: (Int) -> Unit) {
@@ -1451,21 +1460,24 @@ private fun SeletorInstrumento(atual: Int, escolher: (Int) -> Unit) {
         val dens = LocalDensity.current
         val folga = 18.dp
         val visto = 19.dp
-        fun larguras(nomes: List<String>) = nomes.mapIndexed { i, nome ->
-            with(dens) { medidor.measure(nome, estilo).size.width.toDp() } + folga + if (i == atual) visto else 0.dp
+        val visiveis = INSTRUMENTOS_VISIVEIS
+        fun larguras(nomes: List<String>) = nomes.mapIndexed { k, nome ->
+            with(dens) { medidor.measure(nome, estilo).size.width.toDp() } + folga + if (visiveis.getOrNull(k) == atual) visto else 0.dp
         }
         // Primeiro os nomes inteiros; depois "Viola" (o "Cavaquinho" fica inteiro, igual ao resto do app);
         // por último também "Cavaco".
-        val inteiros = INSTRUMENTOS.map { it.nome }
-        val opcoes = listOf(inteiros, inteiros.mapIndexed { i, n -> if (i == 1) CURTOS[1] else n }, CURTOS)
-        val nomes = opcoes.firstOrNull { larguras(it).fold(0.dp) { a, b -> a + b } + vao * 2 <= maxWidth } ?: CURTOS
+        val inteiros = visiveis.map { INSTRUMENTOS[it].nome }
+        val curtos = visiveis.map { curto(INSTRUMENTOS[it]) }
+        val opcoes = listOf(inteiros, visiveis.map { i -> if (INSTRUMENTOS[i].id == "viola") "Viola" else INSTRUMENTOS[i].nome }, curtos)
+        val nomes = opcoes.firstOrNull { larguras(it).fold(0.dp) { a, b -> a + b } + vao * (visiveis.size - 1).coerceAtLeast(0) <= maxWidth } ?: curtos
         val pesos = larguras(nomes)
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(vao)) {
-            INSTRUMENTOS.forEachIndexed { i, ins ->
+            visiveis.forEachIndexed { k, i ->
+                val ins = INSTRUMENTOS[i]
                 val ativo = i == atual
                 val forma = RoundedCornerShape(RAIO_CHIP)
                 Row(
-                    Modifier.weight(pesos[i].value).heightIn(min = ALVO_MIN).toqueVivo().clip(forma)
+                    Modifier.weight(pesos.getOrElse(k) { 1.dp }.value.coerceAtLeast(1f)).heightIn(min = ALVO_MIN).toqueVivo().clip(forma)
                         .background(if (ativo) c.bronze else Color.Transparent)
                         .border(BORDA, if (ativo) c.bronze else c.filete, forma)
                         .selectable(selected = ativo, role = Role.RadioButton) { escolher(i) }
@@ -1479,7 +1491,7 @@ private fun SeletorInstrumento(atual: Int, escolher: (Int) -> Unit) {
                         Spacer(Modifier.width(3.dp))
                     }
                     Text(
-                        nomes.getOrElse(i) { ins.nome }, style = estilo,
+                        nomes.getOrElse(k) { ins.nome }, style = estilo,
                         color = if (ativo) c.sobreBronze else c.texto, maxLines = 1, softWrap = false, textAlign = TextAlign.Center,
                     )
                 }
@@ -1522,7 +1534,7 @@ private fun FolhaInstrumento(inst: Int, afin: Int, fechar: () -> Unit, aoLivre: 
         ) {
             RotuloGrupo("Instrumento")
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                INSTRUMENTOS.forEachIndexed { i, ins -> OpcaoFolha(ins.nome, i == inst) { escolher(i, -1); if (INSTRUMENTOS[i].afinacoes.size == 1) fechar() } }
+                INSTRUMENTOS_VISIVEIS.forEach { i -> OpcaoFolha(INSTRUMENTOS[i].nome, i == inst) { escolher(i, -1); if (INSTRUMENTOS[i].afinacoes.size == 1) fechar() } }
             }
             val atual = INSTRUMENTOS[inst.coerceIn(0, INSTRUMENTOS.size - 1)]
             if (atual.afinacoes.size > 1) {

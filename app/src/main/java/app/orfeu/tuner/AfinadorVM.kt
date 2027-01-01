@@ -1,6 +1,5 @@
 package app.orfeu.tuner
 
-import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import android.media.AudioAttributes
@@ -129,8 +128,8 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     private val _mic = MutableStateFlow(Microfone.DESLIGADO)
     val mic: StateFlow<Microfone> = _mic
 
-    val instrumento: Instrumento get() = INSTRUMENTOS[_leitura.value.instrumento]
-    val afinacao: Afinacao get() = instrumento.afinacoes[_leitura.value.afinacao]
+    val instrumento: Instrumento get() = INSTRUMENTOS[_leitura.value.instrumento.coerceIn(0, INSTRUMENTOS.size - 1)]
+    val afinacao: Afinacao get() = instrumento.afinacoes[_leitura.value.afinacao.coerceIn(0, instrumento.afinacoes.size - 1)]
 
     @Volatile private var la = 440
     private var automatico = true
@@ -198,9 +197,11 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     }
 
     private fun leituraInicial(): Leitura {
-        val i = prefs.getInt("instrumento", 0).coerceIn(0, INSTRUMENTOS.size - 1)
-        val a = prefs.getInt("afinacao", 0).coerceIn(0, INSTRUMENTOS[i].afinacoes.size - 1)
-        return Leitura(instrumento = i, afinacao = a, livre = prefs.getInt("livre", 0) == 1)
+        val gravado = prefs.getInt("instrumento", 0)
+        // instrumento desligado (o cavaquinho, por enquanto) ou gravação estragada: abre no violão
+        val i = instrumentoValido(gravado)
+        val a = if (i == gravado) prefs.getInt("afinacao", 0) else prefs.getInt("afinacao_${INSTRUMENTOS[i].id}", 0)
+        return Leitura(instrumento = i, afinacao = a.coerceIn(0, INSTRUMENTOS[i].afinacoes.size - 1), livre = prefs.getInt("livre", 0) == 1)
     }
 
     /** Ajustes que vêm da tela (lá de referência, voz, escolha automática da corda). */
@@ -213,7 +214,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun escolher(instIdx: Int, afIdx: Int) {
-        val i = instIdx.coerceIn(0, INSTRUMENTOS.size - 1)
+        val i = instrumentoValido(instIdx)
         val a = afIdx.coerceIn(0, INSTRUMENTOS[i].afinacoes.size - 1)
         val l = _leitura.value
         if (l.instrumento == i && l.afinacao == a && !l.livre) return
@@ -243,7 +244,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     /** Afinação guardada para o instrumento [instIdx] (a última escolhida nele), para trocar de instrumento sem perdê-la. */
     fun afinacaoGuardada(instIdx: Int): Int {
-        val i = instIdx.coerceIn(0, INSTRUMENTOS.size - 1)
+        val i = instrumentoValido(instIdx)
         val l = _leitura.value
         val guardada = prefs.getInt("afinacao_${INSTRUMENTOS[i].id}", -1)
         val v = if (guardada >= 0) guardada else if (i == l.instrumento) l.afinacao else 0
@@ -317,20 +318,6 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         if (l.estado == Estado.GRAVE || l.estado == Estado.AGUDO || l.estado == Estado.QUASE || l.soando) {
             _leitura.value = l.copy(estado = if (l.estado == Estado.AFINADO || l.estado == Estado.TUDO) l.estado else Estado.OUVINDO, soando = false)
         }
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun abrirMicrofone(taxa: Int, bytes: Int, fontes: IntArray): AudioRecord? {
-        for (fonte in fontes) {
-            val rec = try {
-                AudioRecord(fonte, taxa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bytes)
-            } catch (e: Exception) {
-                null
-            } ?: continue
-            if (rec.state == AudioRecord.STATE_INITIALIZED) return rec
-            rec.release()
-        }
-        return null
     }
 
     /** Roda na thread de fundo: lê o microfone, filtra, detecta e manda a frequência (-1 sem nota, -2 ataque, NaN pausado). */

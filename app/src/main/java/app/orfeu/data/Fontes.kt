@@ -1,6 +1,7 @@
 package app.orfeu.data
 
 import app.orfeu.music.Acordes
+import app.orfeu.tuner.ligado
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -385,28 +386,40 @@ object Fontes {
     fun rotuloVisivel(v: Versao): String =
         if (v.rotulo.contains("simplificada", ignoreCase = true)) "Simplificada (fácil)" else v.rotulo
 
-    /** A versão é para o instrumento [id] ("viola" ou "cavaco")? Pelo nome ou pelo endereço. */
+    /** A versão é para o instrumento [id] ("viola", "cavaco" ou "ukulele")? Pelo nome ou pelo endereço. */
     fun versaoDoInstrumento(v: Versao, id: String): Boolean {
         val t = Texto.normalizar(v.rotulo + " " + v.url.substringAfterLast('/'))
         return when (id) {
             "cavaco" -> t.contains("cavaco") || t.contains("cavaquinho")
             "viola" -> t.contains("viola")
+            "ukulele" -> t.contains("ukulele")
             else -> false
         }
     }
 
     /**
-     * Versão da música para o instrumento escolhido (índice em INSTRUMENTOS: 1 viola, 2 cavaquinho),
+     * As versões sem as de instrumento desligado (o cavaquinho, com [app.orfeu.tuner.CAVACO_LIGADO] false).
+     * [manter] é a que a pessoa abriu: essa fica, mesmo sendo de cavaquinho (a tela precisa dela).
+     */
+    fun versoesVisiveis(versoes: List<Versao>, manter: String? = null): List<Versao> {
+        val desligados = app.orfeu.tuner.INSTRUMENTOS.filter { !it.ligado && it.id != "violao" }.map { it.id }
+        if (desligados.isEmpty()) return versoes
+        return versoes.filter { v -> v.url == manter || desligados.none { versaoDoInstrumento(v, it) } }
+    }
+
+    /**
+     * Versão da música para o instrumento escolhido (índice em INSTRUMENTOS: 1 viola, 2 cavaquinho, 3 ukulele),
      * que não esteja marcada como "não abre". Violão: null (a principal já é de violão).
      */
     fun versaoParaInstrumento(versoes: List<Versao>, instrumento: Int, estado: Map<String, Boolean>): Versao? {
-        val id = app.orfeu.tuner.INSTRUMENTOS.getOrNull(instrumento)?.id ?: return null
-        if (id == "violao") return null
+        val ins = app.orfeu.tuner.INSTRUMENTOS.getOrNull(instrumento) ?: return null
+        val id = ins.id
+        if (id == "violao" || !ins.ligado) return null
         return versoes.filter { versaoDoInstrumento(it, id) && estado[it.url] != false }
             .sortedBy { if (estado[it.url] == true) 0 else 1 }.firstOrNull()
     }
 
-    /** "Tem versão para cavaquinho" / "Tem versão para viola caipira", ou null. Para a página da música. */
+    /** "Tem versão para cavaquinho" / "Tem versão para viola caipira" / "Tem versão para ukulele", ou null. Para a página da música. */
     fun avisoVersaoInstrumento(versoes: List<Versao>, instrumento: Int, estado: Map<String, Boolean>): String? {
         versaoParaInstrumento(versoes, instrumento, estado) ?: return null
         val nome = app.orfeu.tuner.INSTRUMENTOS[instrumento].nome.replaceFirstChar { it.lowercase() }

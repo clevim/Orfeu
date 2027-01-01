@@ -12,6 +12,7 @@ import app.orfeu.music.Cifra
 import app.orfeu.music.Formas
 import app.orfeu.music.TipoLinha
 import app.orfeu.tuner.Falas
+import app.orfeu.tuner.CAVACO_LIGADO
 import app.orfeu.tuner.INSTRUMENTOS
 import app.orfeu.tuner.notaFalada
 import app.orfeu.tuner.notaVisivel
@@ -56,12 +57,14 @@ class CifraAfinadorTest {
     @Test fun instrumentoDosDesenhosVemDoAfinador() {
         assertEquals(0 to 0, DoAfinador.inicial(0, 0))
         assertEquals(1 to 2, DoAfinador.inicial(1, 2))
-        // a afinação só vale para a viola; violão e cavaquinho têm uma só
-        assertEquals(2 to 0, DoAfinador.inicial(2, 1))
-        // valores fora da faixa (gravação antiga ou estragada) não quebram
-        assertEquals(2 to 0, DoAfinador.inicial(7, 5))
+        // a afinação só vale para a viola; violão e cavaquinho têm uma só (cavaquinho desligado: cai no violão)
+        assertEquals((if (CAVACO_LIGADO) 2 else 0) to 0, DoAfinador.inicial(2, 1))
+        assertEquals(3 to 0, DoAfinador.inicial(3, 1))
+        // valores fora da faixa (gravação antiga ou estragada) não quebram: violão
+        assertEquals(0 to 0, DoAfinador.inicial(7, 5))
+        assertEquals(0 to 0, DoAfinador.inicial(-1, 0))
         assertEquals(1 to 2, DoAfinador.inicial(1, 9))
-        assertEquals(3, INSTRUMENTOS.size)
+        assertEquals(4, INSTRUMENTOS.size)
         assertEquals(3, INSTRUMENTOS[1].afinacoes.size)
     }
 

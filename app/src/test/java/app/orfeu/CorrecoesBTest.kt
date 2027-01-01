@@ -16,6 +16,7 @@ import app.orfeu.data.comAfinacao
 import app.orfeu.data.indiceAfinacao
 import app.orfeu.data.tituloDosAcordes
 import app.orfeu.music.Formas
+import app.orfeu.tuner.CAVACO_LIGADO
 import app.orfeu.tuner.INSTRUMENTOS
 import app.orfeu.tuner.afinacaoDe
 import kotlinx.coroutines.delay
@@ -204,13 +205,15 @@ class CorrecoesBTest {
         )
         assertEquals("Simplificada (fácil)", Fontes.rotuloVisivel(v[0]))
         assertEquals("Cavaquinho", Fontes.rotuloVisivel(v[1]))
-        assertEquals("Tem versão para cavaquinho", Fontes.avisoVersaoInstrumento(v, 2, emptyMap()))
+        // cavaquinho desligado pelo interruptor: nada de aviso nem de versão para ele
+        assertEquals(if (CAVACO_LIGADO) "Tem versão para cavaquinho" else null, Fontes.avisoVersaoInstrumento(v, 2, emptyMap()))
         assertEquals("Tem versão para viola caipira", Fontes.avisoVersaoInstrumento(v, 1, emptyMap()))
         assertNull(Fontes.avisoVersaoInstrumento(v, 0, emptyMap()))
         // a que o teste disse que não abre não conta
         assertNull(Fontes.avisoVersaoInstrumento(v, 2, mapOf(v[1].url to false)))
         // Cifras.com.br: "cifra-cavaco"
-        assertNotNull(Fontes.versaoParaInstrumento(listOf(Versao("cifrascombr", "https://www.cifras.com.br/cifra-cavaco/a/m", "Cavaquinho")), 2, emptyMap()))
+        val cifrasCavaco = Fontes.versaoParaInstrumento(listOf(Versao("cifrascombr", "https://www.cifras.com.br/cifra-cavaco/a/m", "Cavaquinho")), 2, emptyMap())
+        if (CAVACO_LIGADO) assertNotNull(cifrasCavaco) else assertNull(cifrasCavaco)
     }
 
     // ---------------------------------------------------------------- Cópias

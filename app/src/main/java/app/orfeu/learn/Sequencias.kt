@@ -47,6 +47,15 @@ object Sequencias {
             Sequencia("re", "Os três acordes do tom de Ré, no samba.", listOf("D", "G", "D", "A7"), "samba"),
             Sequencia("ciclo", "O caminho mais tocado no samba e no choro.", listOf("D", "B7", "Em", "A7"), "samba"),
         )
+        // ukulele: tons fáceis (Dó, Lá menor, Sol, Fá), do mais fácil para o mais difícil
+        "ukulele" -> listOf(
+            Sequencia("dois", "Dois acordes de um dedo só.", listOf("C", "Am"), "marcha"),
+            Sequencia("tres", "Os três acordes do tom de Dó.", listOf("C", "F", "C", "G7"), "marcha"),
+            Sequencia("pop", "A sequência de muitas músicas no ukulele.", listOf("C", "G", "Am", "F"), "pop"),
+            Sequencia("valsa", "Para valsas e serestas, em três tempos.", listOf("C", "Am", "Dm", "G7"), "valsa"),
+            Sequencia("menor", "Tom menor: Lá menor e Ré menor.", listOf("Am", "Dm", "Am", "E7"), "guarania"),
+            Sequencia("fa", "O tom de Fá, com o Si bemol.", listOf("F", "Bb", "F", "C7"), "pop"),
+        )
         else -> listOf(
             Sequencia("dois", "Os dois acordes mais fáceis do violão.", listOf("Em", "Am"), "marcha"),
             Sequencia("cantiga", "Dois acordes, como nas cantigas de roda.", listOf("G", "D7"), "marcha"),

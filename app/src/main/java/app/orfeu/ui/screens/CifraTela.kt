@@ -108,6 +108,8 @@ import app.orfeu.music.Cifra
 import app.orfeu.music.TipoLinha
 import app.orfeu.music.LinhaCifra
 import app.orfeu.tuner.INSTRUMENTOS
+import app.orfeu.tuner.INSTRUMENTOS_VISIVEIS
+import app.orfeu.tuner.instrumentoValido
 import app.orfeu.tuner.afinacaoDe
 import app.orfeu.data.afinacaoIndiceDosAcordes
 import app.orfeu.data.comAfinacao
@@ -287,9 +289,9 @@ fun CifraTela(
     var rolar by remember { mutableStateOf(false) }
     // Desenhos dos acordes, instrumento e afinação da viola ficam guardados nos Ajustes (valem para as próximas cifras).
     var verAcordes by remember(ajustes.verAcordes) { mutableStateOf(ajustes.verAcordes) }
-    var instDiag by remember(ajustes.instrumentoAcordes) { mutableIntStateOf(ajustes.instrumentoAcordes.coerceIn(0, INSTRUMENTOS.size - 1)) }
+    var instDiag by remember(ajustes.instrumentoAcordes) { mutableIntStateOf(instrumentoValido(ajustes.instrumentoAcordes)) }
     // afinação dos desenhos do instrumento escolhido (viola: Cebolão...; cavaquinho: Padrão ou Natural)
-    var afinDiag by remember(ajustes.instrumentoAcordes, ajustes.afinacaoViola, ajustes.afinacaoCavaco) { mutableIntStateOf(ajustes.afinacaoIndiceDosAcordes) }
+    var afinDiag by remember(ajustes.instrumentoAcordes, ajustes.afinacaoViola, ajustes.afinacaoCavaco, ajustes.afinacaoUkulele) { mutableIntStateOf(ajustes.afinacaoIndiceDosAcordes) }
     var confirmarTirar by remember { mutableStateOf(false) }
     val grande = letraGrande()
     // faixa de desenhos na tela compacta: fechada por padrão com a letra do celular a partir de 130%
@@ -335,7 +337,7 @@ fun CifraTela(
             salva != null && salva.texto.isNotEmpty() -> salva
             endereco != null -> try {
                 val b = Fontes.baixar(endereco)
-                versoes = b.versoes.filter { it.url != b.url && it.url != endereco }
+                versoes = Fontes.versoesVisiveis(b.versoes).filter { it.url != b.url && it.url != endereco }
                 if (b.copiaGuardada) aviso = AvisoCifra(Fontes.AVISO_COPIA, 6000, "copia")
                 salva?.copy(titulo = b.titulo, artista = b.artista, tom = b.tom, texto = b.texto)
                     ?: anterior?.copy(titulo = b.titulo, artista = b.artista, fonte = b.fonte, tom = b.tom, texto = b.texto)
@@ -1305,9 +1307,9 @@ private fun AjustadorCifra(
 }
 
 /**
- * Violão | Viola caipira | Cavaquinho em chips (pílula), três partes da mesma largura. O escolhido é bronze cheio
- * com ✓. Os nomes são sempre os inteiros (iguais ao resto do app): se não couberem lado a lado, com o ✓,
- * os três ficam um embaixo do outro.
+ * Os instrumentos ligados ([INSTRUMENTOS_VISIVEIS]: violão, viola caipira, ukulele) em chips (pílula), partes da
+ * mesma largura. O escolhido é bronze cheio com ✓. Os nomes são sempre os inteiros (iguais ao resto do app): se não
+ * couberem lado a lado, com o ✓, ficam um embaixo do outro.
  */
 @Composable
 internal fun SeletorInstrumentoCifra(atual: Int, escolher: (Int) -> Unit) {
@@ -1316,12 +1318,14 @@ internal fun SeletorInstrumentoCifra(atual: Int, escolher: (Int) -> Unit) {
     val estilo = Tipo.botao.copy(fontSize = spAte(16f, 1.3f), lineHeight = spAte(20f, 1.3f))
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val vao = 6.dp
-        val parte = (maxWidth - vao * 2) / 3
+        val visiveis = INSTRUMENTOS_VISIVEIS
+        val k = visiveis.size.coerceAtLeast(1)
+        val parte = (maxWidth - vao * (k - 1)) / k
         val dens = LocalDensity.current
         // largura de cada chip: texto + ✓ + 4 dp + 12 dp de margem interna + 4 dp de folga
         val check = medidor.measure("✓", estilo).size.width
         val folgaPx = with(dens) { (parte - 20.dp).toPx() } - check
-        val cabeLado = INSTRUMENTOS.all { medidor.measure(it.nome, estilo).size.width <= folgaPx }
+        val cabeLado = visiveis.all { medidor.measure(INSTRUMENTOS[it].nome, estilo).size.width <= folgaPx }
         @Composable
         fun Opcao(i: Int, mod: Modifier) {
             val ins = INSTRUMENTOS[i]
@@ -1344,11 +1348,11 @@ internal fun SeletorInstrumentoCifra(atual: Int, escolher: (Int) -> Unit) {
         }
         if (cabeLado) {
             Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(vao)) {
-                INSTRUMENTOS.indices.forEach { i -> Opcao(i, Modifier.weight(1f)) }
+                visiveis.forEach { i -> Opcao(i, Modifier.weight(1f)) }
             }
         } else {
             Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(vao)) {
-                INSTRUMENTOS.indices.forEach { i -> Opcao(i, Modifier.fillMaxWidth()) }
+                visiveis.forEach { i -> Opcao(i, Modifier.fillMaxWidth()) }
             }
         }
     }

@@ -34,7 +34,7 @@ data class Levada(
     val subdiv: Int,
     val golpes: List<Golpe>,
     val andamento: Int,
-    /** Instrumento em que a levada é mais comum (só para mostrar): "violao", "viola", "cavaco" ou null (qualquer). */
+    /** Instrumento em que a levada é mais comum (só para mostrar): "violao", "viola", "cavaco", "ukulele" ou null (qualquer). */
     val instrumento: String? = null,
     /** 1 fácil, 2 médio, 3 difícil: a lista vai da mais fácil para a mais difícil. */
     val nivel: Int = 1,

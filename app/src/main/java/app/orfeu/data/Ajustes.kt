@@ -5,6 +5,7 @@ import app.orfeu.tuner.Afinacao
 import app.orfeu.tuner.INSTRUMENTOS
 import app.orfeu.tuner.Instrumento
 import app.orfeu.tuner.afinacaoDe
+import app.orfeu.tuner.instrumentoValido
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -31,12 +32,17 @@ data class Ajustes(
     val letra: Int = 0,
     /** mostrar os desenhos dos acordes na cifra */
     val verAcordes: Boolean = false,
-    /** instrumento dos desenhos: 0 violão, 1 viola caipira, 2 cavaquinho (mesma ordem do afinador) */
+    /**
+     * instrumento dos desenhos: 0 violão, 1 viola caipira, 2 cavaquinho, 3 ukulele (índice em INSTRUMENTOS, a mesma
+     * ordem do afinador). Instrumento desligado (o cavaquinho, por enquanto) é lido como violão.
+     */
     val instrumentoAcordes: Int = 0,
     /** afinação da viola nos desenhos (índice nas afinações da viola do afinador) */
     val afinacaoViola: Int = 0,
     /** afinação do cavaquinho nos desenhos: 0 Padrão (Ré-Sol-Si-Ré), 1 Natural (Ré-Sol-Si-Mi) */
     val afinacaoCavaco: Int = 0,
+    /** afinação do ukulele nos desenhos: 0 Padrão (Sol agudo), 1 Sol grave (Low G); os desenhos são os mesmos */
+    val afinacaoUkulele: Int = 0,
     /** a dica "Vire o celular de lado" já apareceu uma vez (não aparece mais) */
     val dicaVirarVista: Boolean = false,
     /**
@@ -64,6 +70,7 @@ private object K {
     val instrumentoAcordes = intPreferencesKey("instrumentoAcordes")
     val afinacaoViola = intPreferencesKey("afinacaoViola")
     val afinacaoCavaco = intPreferencesKey("afinacaoCavaco")
+    val afinacaoUkulele = intPreferencesKey("afinacaoUkulele")
     val dicaVirarVista = booleanPreferencesKey("dicaVirarVista")
     val temaEscolhido = booleanPreferencesKey("temaEscolhido")
 }
@@ -74,10 +81,15 @@ private object K {
  * (prefs "afinador": instrumento e afinação, na mesma ordem). Sem nada gravado, violão.
  */
 internal object DoAfinador {
-    /** Quantos instrumentos e afinações de viola existem (iguais ao afinador: tuner/Instrumentos.kt). */
-    const val N_INSTRUMENTOS = 3
+    /** Quantos instrumentos e afinações existem (iguais ao afinador: tuner/Instrumentos.kt). */
+    val N_INSTRUMENTOS: Int get() = INSTRUMENTOS.size
     const val N_AFINACOES_VIOLA = 3
     const val N_AFINACOES_CAVACO = 2
+    const val N_AFINACOES_UKULELE = 2
+    /** Índices em INSTRUMENTOS (a ordem nunca muda). */
+    const val VIOLA = 1
+    const val CAVACO = 2
+    const val UKULELE = 3
 
     /**
      * Afinação guardada para cada instrumento: o afinador grava "afinacao_<id>" a cada troca; gravações
@@ -85,14 +97,15 @@ internal object DoAfinador {
      * [guardada] é o valor de "afinacao_<id>" (null se não houver).
      */
     fun afinacaoDoInstrumento(alvo: Int, instrumentoAtual: Int, afinacaoAtual: Int, guardada: Int?): Int {
-        val n = when (alvo) { 1 -> N_AFINACOES_VIOLA; 2 -> N_AFINACOES_CAVACO; else -> 1 }
+        val n = when (alvo) { VIOLA -> N_AFINACOES_VIOLA; CAVACO -> N_AFINACOES_CAVACO; UKULELE -> N_AFINACOES_UKULELE; else -> 1 }
         val v = guardada ?: if (alvo == instrumentoAtual) afinacaoAtual else 0
         return v.coerceIn(0, n - 1)
     }
 
+    /** Instrumento guardado pelo afinador (desligado ou fora da lista vira o violão) e a afinação da viola. */
     fun inicial(instrumento: Int, afinacao: Int): Pair<Int, Int> {
-        val i = instrumento.coerceIn(0, DoAfinador.N_INSTRUMENTOS - 1)
-        val a = if (i == 1) afinacao.coerceIn(0, DoAfinador.N_AFINACOES_VIOLA - 1) else 0
+        val i = instrumentoValido(instrumento)
+        val a = if (i == VIOLA) afinacao.coerceIn(0, N_AFINACOES_VIOLA - 1) else 0
         return i to a
     }
 }
@@ -107,8 +120,9 @@ class AjustesRepo(private val ctx: Context) {
     private val doAfinador: Pair<Int, Int>
         get() {
             val p = ctx.getSharedPreferences("afinador", Context.MODE_PRIVATE)
-            val i = p.getInt("instrumento", 0).coerceIn(0, DoAfinador.N_INSTRUMENTOS - 1)
-            val viola = DoAfinador.afinacaoDoInstrumento(1, i, p.getInt("afinacao", 0), p.getInt("afinacao_viola", -1).takeIf { it >= 0 })
+            val gravado = p.getInt("instrumento", 0)
+            val i = instrumentoValido(gravado)
+            val viola = DoAfinador.afinacaoDoInstrumento(DoAfinador.VIOLA, gravado, p.getInt("afinacao", 0), p.getInt("afinacao_viola", -1).takeIf { it >= 0 })
             return i to viola
         }
 
@@ -116,7 +130,14 @@ class AjustesRepo(private val ctx: Context) {
     private val cavacoDoAfinador: Int
         get() {
             val p = ctx.getSharedPreferences("afinador", Context.MODE_PRIVATE)
-            return DoAfinador.afinacaoDoInstrumento(2, p.getInt("instrumento", 0), p.getInt("afinacao", 0), p.getInt("afinacao_cavaco", -1).takeIf { it >= 0 })
+            return DoAfinador.afinacaoDoInstrumento(DoAfinador.CAVACO, p.getInt("instrumento", 0), p.getInt("afinacao", 0), p.getInt("afinacao_cavaco", -1).takeIf { it >= 0 })
+        }
+
+    /** Afinação do ukulele gravada pelo afinador. */
+    private val ukuleleDoAfinador: Int
+        get() {
+            val p = ctx.getSharedPreferences("afinador", Context.MODE_PRIVATE)
+            return DoAfinador.afinacaoDoInstrumento(DoAfinador.UKULELE, p.getInt("instrumento", 0), p.getInt("afinacao", 0), p.getInt("afinacao_ukulele", -1).takeIf { it >= 0 })
         }
 
     val fluxo: Flow<Ajustes> = ctx.dataStore.data
@@ -154,9 +175,11 @@ class AjustesRepo(private val ctx: Context) {
         velocidade = Tamanhos.velocidadeGravada(p[K.velocidade], p[K.velocidadeV2]),
         letra = (p[K.letra] ?: 0).coerceIn(0, Tamanhos.letraApp.size - 1),
         verAcordes = p[K.verAcordes] ?: false,
-        instrumentoAcordes = (p[K.instrumentoAcordes] ?: doAfinador.first).coerceIn(0, DoAfinador.N_INSTRUMENTOS - 1),
+        // cavaquinho guardado com o interruptor desligado: lido como violão (o valor gravado não é apagado)
+        instrumentoAcordes = instrumentoValido(p[K.instrumentoAcordes] ?: doAfinador.first),
         afinacaoViola = (p[K.afinacaoViola] ?: doAfinador.second).coerceIn(0, DoAfinador.N_AFINACOES_VIOLA - 1),
         afinacaoCavaco = (p[K.afinacaoCavaco] ?: cavacoDoAfinador).coerceIn(0, DoAfinador.N_AFINACOES_CAVACO - 1),
+        afinacaoUkulele = (p[K.afinacaoUkulele] ?: ukuleleDoAfinador).coerceIn(0, DoAfinador.N_AFINACOES_UKULELE - 1),
         dicaVirarVista = p[K.dicaVirarVista] ?: false,
         // quem já tinha ligado o modo claro numa versão antiga conta como escolha feita
         temaEscolhido = p[K.temaEscolhido] ?: (p[K.claro] == true),
@@ -179,12 +202,14 @@ class AjustesRepo(private val ctx: Context) {
         // Enquanto a pessoa não escolher, o instrumento dos desenhos segue o do afinador: só grava quando
         // já havia escolha ou quando é diferente do afinador (salvar outro ajuste não congela o instrumento).
         val (instAf, afinAf) = doAfinador
-        val inst = a.instrumentoAcordes.coerceIn(0, DoAfinador.N_INSTRUMENTOS - 1)
+        val inst = instrumentoValido(a.instrumentoAcordes)
         val afin = a.afinacaoViola.coerceIn(0, DoAfinador.N_AFINACOES_VIOLA - 1)
         if (K.instrumentoAcordes in p || inst != instAf) p[K.instrumentoAcordes] = inst
         if (K.afinacaoViola in p || afin != afinAf) p[K.afinacaoViola] = afin
         val cav = a.afinacaoCavaco.coerceIn(0, DoAfinador.N_AFINACOES_CAVACO - 1)
         if (K.afinacaoCavaco in p || cav != cavacoDoAfinador) p[K.afinacaoCavaco] = cav
+        val uke = a.afinacaoUkulele.coerceIn(0, DoAfinador.N_AFINACOES_UKULELE - 1)
+        if (K.afinacaoUkulele in p || uke != ukuleleDoAfinador) p[K.afinacaoUkulele] = uke
     }
 }
 
@@ -234,10 +259,11 @@ object Tamanhos {
 val Ajustes.instrumentoDosAcordes: Instrumento
     get() = INSTRUMENTOS[instrumentoAcordes.coerceIn(0, INSTRUMENTOS.size - 1)]
 
-/** Índice da afinação guardada para o instrumento [instrumento] (viola e cavaquinho têm mais de uma; violão, uma só). */
+/** Índice da afinação guardada para o instrumento [instrumento] (viola, cavaquinho e ukulele têm mais de uma; violão, uma só). */
 fun Ajustes.indiceAfinacao(instrumento: Int): Int = when (INSTRUMENTOS.getOrNull(instrumento)?.id) {
     "viola" -> afinacaoViola
     "cavaco" -> afinacaoCavaco
+    "ukulele" -> afinacaoUkulele
     else -> 0
 }
 
@@ -245,6 +271,7 @@ fun Ajustes.indiceAfinacao(instrumento: Int): Int = when (INSTRUMENTOS.getOrNull
 fun Ajustes.comAfinacao(instrumento: Int, indice: Int): Ajustes = when (INSTRUMENTOS.getOrNull(instrumento)?.id) {
     "viola" -> copy(afinacaoViola = indice)
     "cavaco" -> copy(afinacaoCavaco = indice)
+    "ukulele" -> copy(afinacaoUkulele = indice)
     else -> this
 }
 

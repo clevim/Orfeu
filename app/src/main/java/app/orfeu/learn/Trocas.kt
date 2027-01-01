@@ -59,6 +59,11 @@ object Trocas {
         // do mais fácil para o mais difícil: o Sol do cavaquinho é de cordas soltas; o Lá com sétima (Ré-Sol-Si-Ré) pede
         // pestana e o dedo mínimo na 5ª casa, por isso vai para o fim
         "cavaco" -> listOf(Par("D", "G"), Par("C", "G7"), Par("G", "D7"), Par("Em", "Am"), Par("D", "A7"), Par("A", "E7"))
+        // ukulele: primeiro os de um dedo (Dó e Lá menor), depois o Fá e o tom de Sol; o Si bemol (pestana) no fim
+        "ukulele" -> listOf(
+            Par("C", "Am"), Par("Am", "F"), Par("C", "F"), Par("C", "G7"), Par("F", "G"),
+            Par("G", "Em"), Par("Am", "Dm"), Par("G", "D7"), Par("F", "Bb"),
+        )
         else -> listOf(
             Par("Em", "Am"), Par("G", "C"), Par("D", "A7"), Par("A", "E"), Par("G", "D"),
             Par("Em", "C"), Par("Am", "E"), Par("C", "D7"), Par("C", "G7"),

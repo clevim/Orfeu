@@ -245,9 +245,12 @@ class AprenderR3Test {
             assertEquals(ex, p.proximo(10))
             p.marcar(ex, 10L + n)
         }
-        // todos feitos uma vez (dias 10 a 14): no dia 15, o que está há mais tempo sem treinar
+        // todos feitos uma vez (dias 10 a 15): no dia 15, o que está há mais tempo sem treinar
         assertEquals(Licoes.ACORDES, p.proximo(15))
         p.marcar(Licoes.ACORDES, 15)
+        // o "Tocar o acorde pedido" vem logo depois de conhecer os acordes
+        assertEquals(Licoes.TOCAR, p.proximo(15))
+        p.marcar(Licoes.TOCAR, 15)
         assertEquals(Licoes.TROCAS, p.proximo(15))
         for (ex in Licoes.CAMINHO) p.marcar(ex, 15)
         assertNull("tudo feito hoje", p.proximo(15))
@@ -262,6 +265,10 @@ class AprenderR3Test {
             assertEquals(Licoes.ACORDES, l.exercicio)
             assertTrue(l.texto, l.texto.contains(Quiz.nomeFalado(Quiz.paraConhecer(i, a, notas).first())))
             p.marcar(Licoes.ACORDES, 50)
+            val u = Sugestao.licao(p, r, 50, i, a, notas)!!
+            assertEquals(Licoes.TOCAR, u.exercicio)
+            assertTrue(u.texto, u.texto.contains(Quiz.nomeFalado(Quiz.paraConhecer(i, a, notas).first())))
+            p.marcar(Licoes.TOCAR, 50)
             val t = Sugestao.licao(p, r, 50, i, a, notas)!!
             assertEquals(Licoes.TROCAS, t.exercicio)
             assertEquals("0", t.detalhe)
@@ -276,7 +283,7 @@ class AprenderR3Test {
             val s = Sugestao.licao(p, r, 50, i, a, notas)!!
             assertEquals(Licoes.SEQUENCIA, s.exercicio)
             assertNotNull(Sequencias.porId(i, a, s.detalhe))
-            for (x in listOf(l, t, b, s)) {
+            for (x in listOf(l, u, t, b, s)) {
                 val (ex, det) = Licoes.ler(Licoes.rota(x.exercicio, x.detalhe))
                 assertEquals(x.exercicio, ex)
                 assertEquals(x.detalhe.orEmpty(), det)

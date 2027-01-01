@@ -254,6 +254,17 @@ class AfinadorTest {
         conferir("viola", notasViola, 44100, 0.3, 0.05)
     }
 
+    /** Ukulele: Sol agudo (G4-C4-E4-A4) e Sol grave (G3), as duas afinações no mesmo ouvido. */
+    private val notasUkulele = inst("ukulele").afinacoes.flatMap { af -> af.cordas.flatMap { it.alvos } }.toSet()
+
+    @Test fun ouvidoUkuleleLimpoEComRuido() {
+        assertEquals(setOf(67, 60, 64, 69, 55), notasUkulele)
+        conferir("ukulele", notasUkulele, 48000, 0.3, 0.0)
+        conferir("ukulele", notasUkulele, 48000, 0.3, 0.05)
+        conferir("ukulele", notasUkulele, 44100, 0.3, 0.05)
+        conferir("ukulele", notasUkulele, 48000, 0.01, 0.001)
+    }
+
     @Test fun ouvidoCavaquinhoLimpoEComRuido() {
         conferir("cavaco", notasCavaco, 48000, 0.3, 0.0)
         conferir("cavaco", notasCavaco, 48000, 0.3, 0.05)
@@ -269,7 +280,7 @@ class AfinadorTest {
     }
 
     @Test fun ouvidoSilencioERuidoNaoViramNota() {
-        for (id in listOf("violao", "viola", "cavaco")) {
+        for (id in listOf("violao", "viola", "cavaco", "ukulele")) {
             val o = Ouvido(48000, inst(id))
             assertTrue(ouvirTudo(o, FloatArray(48000)).isEmpty())
             val r = Random(3)

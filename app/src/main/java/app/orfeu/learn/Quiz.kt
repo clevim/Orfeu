@@ -21,6 +21,8 @@ object Quiz {
             listOf(t, g(5, ""), g(7, ""), g(7, "7"), g(9, "m"), g(2, "m"), g(0, "7"), g(4, "m"))
         }
         "cavaco" -> listOf("D", "G", "C", "A", "E", "Am", "Em", "Dm", "D7", "G7", "A7", "E7")
+        // ukulele: os tons fáceis são Dó, Sol, Fá e Lá menor
+        "ukulele" -> listOf("C", "Am", "F", "G", "G7", "C7", "A7", "Em", "Dm", "A", "D", "E7", "D7", "Bb")
         else -> listOf("C", "D", "E", "G", "A", "Am", "Em", "Dm", "D7", "G7", "A7", "E7", "B7", "F")
     }
 
@@ -37,10 +39,11 @@ object Quiz {
             .withIndex().sortedWith(compareBy<IndexedValue<Pair<String, Forma>>> { dificuldade(it.value.second).pontos }.thenBy { it.index })
             .map { it.value.first }
 
-    /** O acorde que soa nas batidas: o tom mais comum de cada instrumento (Sol no violão, o das cordas soltas na viola, Ré no cavaco). */
+    /** O acorde que soa nas batidas: o tom mais comum de cada instrumento (Sol no violão, o das cordas soltas na viola, Ré no cavaco, Dó no ukulele). */
     fun tonica(instrumento: Int, afinacao: Int): String = when (INSTRUMENTOS.getOrNull(instrumento)?.id) {
         "viola" -> Trocas.tomViola(afinacao)
         "cavaco" -> "D"
+        "ukulele" -> "C"
         else -> "G"
     }
 
