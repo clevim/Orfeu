@@ -541,7 +541,8 @@ private fun BatidasTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit, i
         Cota("Escolha a levada")
         Column(Modifier.selectableGroup()) {
             OpcaoLevada("Só o clique", "Metrônomo: um clique por tempo.", levadaId == null) { levadaId = null }
-            Levadas.TODAS.forEach { l ->
+            // sem as de instrumento desligado (o "Samba (cavaquinho)", por enquanto)
+            Sugestao.levadasLigadas().forEach { l ->
                 OpcaoLevada(l.nome, "${l.nomeNivel} · ${l.dica}", l.id == levadaId) {
                     levadaId = l.id
                     bpm = l.andamento
@@ -1588,6 +1589,8 @@ private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> 
     var nivel by remember { mutableStateOf(0f) }
     var toque by remember { mutableStateOf(false) }
     var mic by remember { mutableStateOf(MicAcorde.ESPERANDO) }
+    // "Tentar de novo" depois que o microfone falhou (antes só saindo e voltando para a tela)
+    var tentativa by remember { mutableIntStateOf(0) }
     fun temPermissao() = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
     var permitido by remember { mutableStateOf(temPermissao()) }
@@ -1644,7 +1647,8 @@ private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> 
     fun falar(frase: String) {
         tocador.parar()
         voz.falar(frase)
-        escuta.ficarSurdo(app.orfeu.tuner.duracaoDaFala(frase))
+        // sem voz neste celular nada sai pelo alto-falante: o microfone continua ouvindo
+        if (!voz.muda) escuta.ficarSurdo(app.orfeu.tuner.duracaoDaFala(frase))
     }
     fun ouvirComoSoa() {
         val f = forma ?: return
@@ -1669,8 +1673,9 @@ private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> 
     // acorde novo: fala o pedido
     LaunchedEffect(alvo, permitido) { if (permitido) falar(pedido) }
     val ativo = visivel && permitido
-    LaunchedEffect(ativo) {
-        if (!ativo) { mic = MicAcorde.ESPERANDO; return@LaunchedEffect }
+    LaunchedEffect(ativo, tentativa) {
+        mic = MicAcorde.ESPERANDO
+        if (!ativo) return@LaunchedEffect
         val canal = kotlinx.coroutines.channels.Channel<app.orfeu.learn.Ouvir>(64, kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
         kotlinx.coroutines.coroutineScope {
             launch(Dispatchers.IO) { escuta.ouvir(canal) }
@@ -1732,6 +1737,7 @@ private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> 
             val (texto, _) = julgamento?.let { j -> app.orfeu.learn.FrasesDoAcorde.frase(j, alvo, forma, cordas) { i -> nomeDaCorda(afinacao.cordas, i, emPares) } }
                 ?: ("" to "")
             PainelEscuta(fase, mic, nivel, toque, texto)
+            if (mic == MicAcorde.FALHOU) BotaoOuro("Tentar de novo", Modifier.fillMaxWidth(), icone = Icones.Microfone, descricao = "Tentar ligar o microfone de novo") { tentativa++ }
         }
         when (fase) {
             FaseAcorde.CERTO -> BotaoOuro("Próximo acorde", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Seta) { proximo(contar = false) }
@@ -1790,7 +1796,7 @@ private fun PainelEscuta(fase: FaseAcorde, mic: MicAcorde, nivel: Float, toque: 
         else -> "Ligando o microfone…"
     }
     val texto = when {
-        mic == MicAcorde.FALHOU -> "Feche outros apps que usam o microfone (gravador, chamada) e volte para esta tela."
+        mic == MicAcorde.FALHOU -> "Feche outros apps que usam o microfone (gravador, chamada) e toque em Tentar de novo."
         fase == FaseAcorde.OUVINDO -> if (toque) "Deixe as cordas soarem." else "Toque quando quiser."
         // o título já diz "Certo!", "Quase" ou "Não ouvi direito": o texto segue dali, sem repetir
         fase == FaseAcorde.CERTO -> resultado.removePrefix("Certo! ")

@@ -1,0 +1,99 @@
+name: Manter a chave
+
+# A chave que assina o Orfeu (enquanto não há os segredos ORFEU_CHAVE_*) mora no cache do Actions, e o GitHub
+# apaga o cache que fica 7 dias sem uso. Se ela sumir, nenhuma versão nova instala por cima da antiga.
+# Este workflow:
+# - a cada 3 dias lê o cache (ler conta como uso, então ele não expira) e confere a impressão digital com
+#   certificado.txt. Se a chave sumiu, falha (o GitHub manda e-mail) antes de alguém precisar lançar versão;
+# - "guardar-nos-segredos" (botão Run workflow): copia a chave do cache direto para os segredos ORFEU_CHAVE_B64,
+#   ORFEU_CHAVE_SENHA e ORFEU_CHAVE_ALIAS, sem ela aparecer em lugar nenhum. É a MESMA chave: ninguém precisa
+#   desinstalar, e o cache deixa de importar. Precisa do segredo ORFEU_TOKEN_SEGREDOS (token do GitHub com
+#   permissão "Secrets: Read and write" neste repositório), que pode ser apagado depois;
+# - "criar-chave-nova": só quando a chave se perdeu de vez e não há segredos. Cria outra chave no cache e mostra a
+#   impressão digital nova, que precisa ir para certificado.txt. Quem tem o Orfeu terá de desinstalar uma vez.
+on:
+  schedule:
+    - cron: '17 6 */3 * *'
+  workflow_dispatch:
+    inputs:
+      acao:
+        description: 'O que fazer'
+        type: choice
+        default: conferir
+        options:
+          - conferir
+          - guardar-nos-segredos
+          - criar-chave-nova
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chave
+  cancel-in-progress: false
+
+jobs:
+  chave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chave de teste (cache)
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/orfeu-teste.jks
+          key: orfeu-chave-teste-v1
+      - name: Conferir
+        id: conferir
+        env:
+          ACAO: ${{ github.event.inputs.acao || 'conferir' }}
+          TEM_SEGREDO: ${{ secrets.ORFEU_CHAVE_B64 != '' }}
+        run: |
+          ESPERADA="$(grep -Eo '([0-9A-F]{2}:){31}[0-9A-F]{2}' certificado.txt | head -1)"
+          echo "Esperada (certificado.txt): $ESPERADA"
+          if [ ! -f app/orfeu-teste.jks ]; then
+            if [ "$TEM_SEGREDO" = "true" ]; then
+              echo "A chave de teste não está no cache, mas há o segredo ORFEU_CHAVE_B64: o lançamento usa o segredo. Tudo certo."
+              echo "ok=segredo" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$ACAO" = "criar-chave-nova" ]; then echo "ok=criar" >> "$GITHUB_OUTPUT"; exit 0; fi
+            echo "::error title=A chave de assinatura sumiu::A chave de teste não está no cache e não há os segredos ORFEU_CHAVE_*. Nenhuma versão nova instalaria por cima da antiga. Se houver uma cópia da chave, ponha-a nos segredos ORFEU_CHAVE_B64/ORFEU_CHAVE_SENHA/ORFEU_CHAVE_ALIAS. Se ela se perdeu de vez, rode este workflow com \"criar-chave-nova\" e atualize certificado.txt (quem tem o Orfeu terá de desinstalar uma vez)."
+            exit 1
+          fi
+          ATUAL="$(keytool -list -v -keystore app/orfeu-teste.jks -storepass "${ORFEU_SENHA:-orfeuteste}" -alias orfeu 2>/dev/null | grep -Eo 'SHA256: *([0-9A-F]{2}:){31}[0-9A-F]{2}' | grep -Eo '([0-9A-F]{2}:){31}[0-9A-F]{2}' | head -1)"
+          echo "No cache: $ATUAL"
+          if [ "$ATUAL" != "$ESPERADA" ]; then
+            echo "::error title=Chave diferente::A chave do cache não é a de certificado.txt."
+            exit 1
+          fi
+          echo "A chave está no cache e confere com certificado.txt (o prazo de 7 dias recomeçou)."
+          echo "ok=cache" >> "$GITHUB_OUTPUT"
+      - name: Guardar a chave nos segredos
+        if: github.event.inputs.acao == 'guardar-nos-segredos' && steps.conferir.outputs.ok == 'cache'
+        env:
+          GH_TOKEN: ${{ secrets.ORFEU_TOKEN_SEGREDOS }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error title=Falta o token::Crie o segredo ORFEU_TOKEN_SEGREDOS (token do GitHub com permissão Secrets: Read and write neste repositório) e rode de novo."
+            exit 1
+          fi
+          # A chave vai do cache direto para o segredo (criptografada pelo gh); nada é mostrado no log.
+          base64 -w0 app/orfeu-teste.jks | gh secret set ORFEU_CHAVE_B64 -R "$GITHUB_REPOSITORY"
+          printf '%s' "${ORFEU_SENHA:-orfeuteste}" | gh secret set ORFEU_CHAVE_SENHA -R "$GITHUB_REPOSITORY"
+          printf '%s' orfeu | gh secret set ORFEU_CHAVE_ALIAS -R "$GITHUB_REPOSITORY"
+          echo "Pronto: os segredos ORFEU_CHAVE_B64/SENHA/ALIAS têm a mesma chave de sempre. Pode apagar o ORFEU_TOKEN_SEGREDOS."
+      - name: Criar chave nova
+        if: github.event.inputs.acao == 'criar-chave-nova' && steps.conferir.outputs.ok == 'criar'
+        run: |
+          keytool -genkeypair -keystore app/orfeu-teste.jks -alias orfeu -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass orfeuteste -keypass orfeuteste -dname "CN=Orfeu teste, O=Orfeu, C=BR"
+          NOVA="$(keytool -list -v -keystore app/orfeu-teste.jks -storepass orfeuteste -alias orfeu | grep -Eo 'SHA256: *([0-9A-F]{2}:){31}[0-9A-F]{2}' | grep -Eo '([0-9A-F]{2}:){31}[0-9A-F]{2}' | head -1)"
+          echo "::notice title=Chave nova criada::Troque a linha SHA256 de certificado.txt por: SHA256: $NOVA (e avise que é preciso desinstalar o Orfeu uma vez)."
+      - name: Guardar a chave nova no cache
+        if: github.event.inputs.acao == 'criar-chave-nova' && steps.conferir.outputs.ok == 'criar'
+        uses: actions/cache/save@v4
+        with:
+          path: app/orfeu-teste.jks
+          key: orfeu-chave-teste-v1

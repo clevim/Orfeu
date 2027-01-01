@@ -461,7 +461,7 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         }
         Text(
             when {
-                livre -> "Bom para bandolim, baixo, ukulele ou violino: toque uma nota de cada vez. O Orfeu mostra a nota mais perto, os hertz e quanto falta."
+                livre -> "Bom para bandolim, baixo ou violino: toque uma nota de cada vez. O Orfeu mostra a nota mais perto, os hertz e quanto falta."
                 auto -> "O Orfeu reconhece a corda sozinho. Para escolher uma, toque na tarraxa dela."
                 inst.emPares -> "O Orfeu passa sozinho para o próximo par. Para escolher um, toque na tarraxa dele."
                 else -> "Escolha a corda na tarraxa dela e toque só essa corda."

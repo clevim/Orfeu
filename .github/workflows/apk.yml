@@ -23,18 +23,27 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      # A chave de teste não vai para o repositório público: é criada uma vez e fica no cache do Actions.
-      - name: Chave de teste (cache)
-        uses: actions/cache@v4
+      # A chave de teste não vai para o repositório público: fica no cache do Actions e assina também as versões
+      # publicadas (lancamento.yml). Aqui o cache só é LIDO: se este workflow gravasse uma chave nova no lugar da
+      # que sumiu, o lançamento passaria a usá-la e a versão nova não instalaria por cima da antiga.
+      - name: Chave de teste (cache, só leitura)
+        uses: actions/cache/restore@v4
         with:
           path: app/orfeu-teste.jks
           key: orfeu-chave-teste-v1
-      - name: Criar a chave de teste (só na primeira vez)
+      - name: Conferir a chave de teste
         run: |
+          ESPERADA="$(grep -Eo '([0-9A-F]{2}:){31}[0-9A-F]{2}' certificado.txt | head -1)"
           if [ ! -f app/orfeu-teste.jks ]; then
-            keytool -genkeypair -v -keystore app/orfeu-teste.jks -alias orfeu -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass orfeuteste -keypass orfeuteste -dname "CN=Orfeu teste, O=Orfeu, C=BR"
+            # Sem a chave: este APK sai com uma chave provisória (não instala por cima do anterior) e nada é gravado.
+            echo "::warning title=Chave de teste sumiu::A chave de teste não está no cache. Este APK de teste sai com uma chave provisória e não instala por cima do anterior. Rode o workflow \"Manter a chave\" para ver o que fazer."
+            keytool -genkeypair -keystore app/orfeu-teste.jks -alias orfeu -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass orfeuteste -keypass orfeuteste -dname "CN=Orfeu teste provisoria, O=Orfeu, C=BR"
+            exit 0
           fi
+          ATUAL="$(keytool -list -v -keystore app/orfeu-teste.jks -storepass "${ORFEU_SENHA:-orfeuteste}" -alias orfeu 2>/dev/null | grep -Eo 'SHA256: *([0-9A-F]{2}:){31}[0-9A-F]{2}' | grep -Eo '([0-9A-F]{2}:){31}[0-9A-F]{2}' | head -1)"
+          echo "Chave de teste: $ATUAL"
+          if [ "$ATUAL" != "$ESPERADA" ]; then echo "::warning title=Chave de teste diferente::A chave do cache ($ATUAL) não é a de certificado.txt ($ESPERADA)."; fi
       - name: Testes de lógica
         run: chmod +x gradlew && ./gradlew testDebugUnitTest --stacktrace
       - name: Relatório dos testes (se falhar)

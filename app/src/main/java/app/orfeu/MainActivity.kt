@@ -49,6 +49,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.orfeu.data.Ajustes
 import app.orfeu.data.AjustesRepo
+import app.orfeu.data.Atualizador
 import app.orfeu.data.Musica
 import app.orfeu.data.NavegadorOculto
 import app.orfeu.data.Rede
@@ -87,6 +88,8 @@ class MainActivity : ComponentActivity() {
         val repo = AjustesRepo(applicationContext)
         // O navegador oculto (para sites de cifra que recusam pedidos diretos) usa o contexto do app.
         Rede.contexto = applicationContext
+        // Procura versão nova no GitHub em segundo plano (no máximo uma vez por dia; nunca segura a abertura).
+        Atualizador.aoAbrir(applicationContext, repo)
         // ...e fica preso na janela desta tela, por baixo do conteúdo (sem janela o Chrome segura o JavaScript).
         NavegadorOculto.usarJanela(this)
         setContent {
@@ -127,6 +130,12 @@ class MainActivity : ComponentActivity() {
     }
 
     // O app já estava aberto (singleTop) e chegou um PDF: abre por cima do que estiver na tela.
+    // Voltou da tela "Instalar apps desconhecidos": se a permissão foi dada, segue a instalação.
+    override fun onResume() {
+        super.onResume()
+        Atualizador.aoVoltar(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -297,7 +306,7 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
                     else if (cheia(initialState)) slideOutHorizontally(tween(t)) { it / 8 } + fadeOut(tween(t)) else fadeOut(tween(tAba))
                 },
             ) {
-                composable("inicio") { InicioTela(rotas) }
+                composable("inicio") { InicioTela(rotas, ajustes, mudar) }
                 composable("cifras?q={q}", arguments = listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" })) {
                     BuscaTela(it.arguments?.getString("q") ?: "", rotas)
                 }

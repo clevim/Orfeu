@@ -118,7 +118,45 @@ fun DockAjustador(
     }
 }
 
-/** A escada de trastes embaixo da velocidade: um traste aceso por degrau, cada vão ~0,84 do anterior. */
+/**
+ * Onde desenhar os [total] trastes da escada da velocidade numa faixa de [largura] px: a largura de cada traste e
+ * o x de cada um. Os vãos encolhem da esquerda para a direita como num braço de violão, mas o menor vão ainda
+ * deixa [folgaMin] px de fundo entre dois trastes. Com 16 velocidades, a conta antiga (traste de 3 dp e cada vão
+ * 0,94 do anterior, em 60 dp) deixava os últimos seis vãos menores que o próprio traste: eles se encostavam e a
+ * ponta da escada virava um bloco só, sem dar para contar os degraus.
+ */
+fun trastesDaEscada(total: Int, largura: Float, barraMax: Float, folgaMin: Float): Pair<Float, FloatArray> {
+    if (total <= 0 || largura <= 0f) return 0f to FloatArray(0)
+    if (total == 1) return minOf(barraMax, largura) to floatArrayOf(0f)
+    // traste fino o bastante para sobrar fundo entre todos (no máximo [barraMax])
+    val barra = minOf(barraMax, largura / (total * 2f)).coerceAtLeast(0.5f)
+    val util = largura - barra
+    // a razão mais perto de um braço de verdade (0,9) que ainda deixa o último vão com a folga
+    var razao = 0.9f
+    while (razao < 1f) {
+        var soma = 0f
+        var e = 1f
+        repeat(total - 1) { soma += e; e *= razao }
+        val ultimo = util / soma * e / razao
+        if (ultimo >= barra + folgaMin) break
+        razao += 0.005f
+    }
+    razao = razao.coerceAtMost(1f)
+    var soma = 0f
+    var e = 1f
+    repeat(total - 1) { soma += e; e *= razao }
+    val xs = FloatArray(total)
+    var x = 0f
+    var vao = util / soma
+    for (k in 0 until total) {
+        xs[k] = x
+        x += vao
+        vao *= razao
+    }
+    return barra to xs
+}
+
+/** A escada de trastes embaixo da velocidade: um traste aceso por degrau, os vãos encolhendo como no braço. */
 @Composable
 fun DockEscada(vel: Int) {
     val c = LocalCores.current
@@ -135,19 +173,8 @@ fun DockEscada(vel: Int) {
     }
     Canvas(Modifier.padding(top = 3.dp).width(60.dp).height(10.dp).clearAndSetSemantics { }) {
         val px = 1.dp.toPx()
-        // com 16 trastes os vãos encolhem menos que num braço de verdade, para o último não colar no vizinho
-        val razao = 0.94f
-        var soma = 0f
-        var e = 1f
-        repeat(total - 1) { soma += e; e *= razao }
-        val util = size.width - 3 * px
-        var x = 0f
-        var vao = util / soma
-        for (k in 0 until total) {
-            drawRect(cores[k], Offset(x, 0f), Size(3 * px, size.height))
-            x += vao
-            vao *= razao
-        }
+        val (barra, xs) = trastesDaEscada(total, size.width, 3 * px, px)
+        for (k in 0 until total) drawRect(cores[k], Offset(xs[k], 0f), Size(barra, size.height))
     }
 }
 

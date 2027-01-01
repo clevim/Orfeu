@@ -180,7 +180,7 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
     // Começa pela versão tocada na busca; se já se sabe que ela não abre, pela primeira que abre.
     val primeira = remember(url) {
         val est = Fontes.acessivel.value
-        if (est[url] == false) Fontes.ordenarVersoes(inicial.versoes, est).firstOrNull { est[it.url] != false }?.url ?: url else url
+        if (est[url] == false) Fontes.ordenarVersoes(Fontes.versoesVisiveis(inicial.versoes, manter = url), est).firstOrNull { est[it.url] != false }?.url ?: url else url
     }
     var escolhida by rememberSaveable(url) { mutableStateOf(primeira) }
     var aba by rememberSaveable(url) { mutableIntStateOf(0) }

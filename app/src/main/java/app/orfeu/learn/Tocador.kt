@@ -207,6 +207,14 @@ class Voz(private val ctx: Context) {
     @Volatile private var teto = 0L
 
     /**
+     * Este celular não tem voz em português (o motor não ligou ou não tem a língua). Sem isso, cada [falar]
+     * deixava a frase "pendente" para sempre e [ocupada] ficava true até o teto (4 s + o dobro da frase): o
+     * "Tocar o acorde pedido" ficava surdo uns 8 a 13 s depois de cada pedido ou dica.
+     */
+    @Volatile var muda = false
+        private set
+
+    /**
      * A voz está falando, vai falar (esperando o motor ligar) ou acabou de falar (o eco ainda está na sala, 0,4 s).
      * O "Tocar o acorde pedido" não ouve o microfone enquanto isso: a voz do app não vira toque.
      */
@@ -217,6 +225,7 @@ class Voz(private val ctx: Context) {
         }
 
     fun falar(texto: String, juntar: Boolean = false) {
+        if (muda) return
         // a frase leva ~85 ms por letra; o dobro de folga (e 4 s para o motor ligar na primeira vez)
         teto = android.os.SystemClock.elapsedRealtime() + 4000 + app.orfeu.tuner.duracaoDaFala(texto) * 2
         val t = tts
@@ -246,6 +255,7 @@ class Voz(private val ctx: Context) {
                     var r = t.setLanguage(Locale.forLanguageTag("pt-BR"))
                     if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) r = t.setLanguage(Locale.forLanguageTag("pt"))
                     pronta = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                    if (!pronta) muda = true
                     t.setSpeechRate(1.0f)
                     try {
                         t.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
@@ -261,10 +271,13 @@ class Voz(private val ctx: Context) {
                     if (p != null && pronta) falar(p)
                 } else {
                     // sem voz neste celular: nada fica esperando (e o microfone não fica surdo à toa)
+                    muda = true
                     pendente = null
                 }
             }
         } catch (e: Exception) {
+            muda = true
+            pendente = null
             null
         }
     }
@@ -285,5 +298,6 @@ class Voz(private val ctx: Context) {
         try { tts?.shutdown() } catch (_: Exception) { }
         tts = null
         pronta = false
+        muda = false
     }
 }

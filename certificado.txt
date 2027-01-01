@@ -1,0 +1,7 @@
+# Impressão digital (SHA-256) do certificado que assina as versões do Orfeu (app.orfeu).
+# Não é segredo: qualquer um lê esse número da APK publicada. Serve para o GitHub Actions
+# conferir, antes de publicar, que a versão nova foi assinada com a MESMA chave das anteriores
+# (senão ela não instala por cima e quem já tem o Orfeu teria de desinstalar, perdendo as músicas).
+# Tirada da orfeu-1.0.0.apk publicada na Release v1.0.0 (CN=Orfeu teste, O=Orfeu, C=BR).
+# Só troque esta linha se for trocar a chave de propósito (leia .github/workflows/lancamento.yml).
+SHA256: 0E:1D:73:00:4A:7F:30:46:59:18:E0:DB:07:E8:1E:9F:55:D5:26:FA:4D:08:4F:6A:82:A5:96:44:39:51:AA:0C

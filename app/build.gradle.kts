@@ -16,6 +16,9 @@ android {
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         // A versão vem da tag (v1.2.0 vira 1.2.0) no workflow de lançamento.
         versionName = System.getenv("ORFEU_VERSAO") ?: rootProject.file("versao.txt").takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null } ?: "0.1.0"
+        // Commit de onde o APK saiu (o GitHub Actions informa): o app de teste compara com o APK de teste publicado.
+        val commit = System.getenv("GITHUB_SHA").orEmpty().filter { it in '0'..'9' || it in 'a'..'f' }.take(40)
+        buildConfigField("String", "COMMIT", "\"$commit\"")
     }
 
     // Chave de teste: fica fora do repositório (ele é público). No GitHub Actions ela é criada uma vez
@@ -66,6 +69,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {

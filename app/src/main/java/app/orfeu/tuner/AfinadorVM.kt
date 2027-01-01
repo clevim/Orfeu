@@ -406,11 +406,13 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
                 val f = ouvido.ouvir(bloco, n, agora) ?: continue
                 saida.trySend(Ouvida(f, ouvido.firme, nivelNaTela(ouvido.ultima.nivel)))
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
+            // o microfone pode falhar de jeitos que não são Exception (biblioteca do aparelho): nunca fecha o app,
+            // como na escuta do "Tocar o acorde" (aqui não há ponto de suspensão, então não chega CancellationException)
             falhou = true
         } finally {
-            try { rec.stop() } catch (_: Exception) { }
-            rec.release()
+            try { rec.stop() } catch (_: Throwable) { }
+            try { rec.release() } catch (_: Throwable) { }
             if (!trocar) {
                 _mic.value = if (falhou) Microfone.FALHOU else Microfone.DESLIGADO
                 saida.close()

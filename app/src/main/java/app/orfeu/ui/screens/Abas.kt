@@ -276,7 +276,7 @@ fun CampoBusca(valor: String, aoMudar: (String) -> Unit, aoBuscar: () -> Unit, a
 }
 
 @Composable
-fun InicioTela(r: Rotas) {
+fun InicioTela(r: Rotas, ajustes: Ajustes? = null, mudar: (((Ajustes) -> Ajustes) -> Unit)? = null) {
     val c = LocalCores.current
     var q by rememberSaveable { mutableStateOf("") }
     val falar = lancadorVoz { q = it; r.buscar(it) }
@@ -300,6 +300,8 @@ fun InicioTela(r: Rotas) {
         if (!letraGrande()) Text("O que vamos tocar hoje?", style = Tipo.corpo, color = c.apoio)
         Spacer(Modifier.height(16.dp))
         CampoBusca(q, { q = it }, { if (q.isNotBlank()) r.buscar(q.trim()) }, falar)
+        // Versão nova do Orfeu (só quando a procura automática achou e a pessoa não tocou "Depois").
+        AvisoAtualizacao(ajustes, mudar, Modifier.padding(top = 20.dp))
         // A última música logo abaixo da busca: é o que a pessoa mais quer de volta no dia seguinte.
         ultima?.let { u ->
             Spacer(Modifier.height(28.dp))
@@ -1008,8 +1010,9 @@ fun AjustesTela(a: Ajustes, mudar: ((Ajustes) -> Ajustes) -> Unit, voltar: () ->
             )
             if (a.la != 440) BotaoCartao("Voltar para 440 Hz", Modifier.fillMaxWidth(), fonte = 17) { mudar { it.copy(la = 440) } }
         }
+        SecaoAtualizacao(a, mudar)
         Text(
-            zeroLimpo("Orfeu 0.1 · versão de teste. As cifras vêm de sites como Cifra Club, Cifras.com.br e Ultimate Guitar, e os vídeos do YouTube. Tudo fica guardado só neste celular."),
+            zeroLimpo("As cifras vêm de sites como Cifra Club, Cifras.com.br e Ultimate Guitar, e os vídeos do YouTube. Tudo fica guardado só neste celular."),
             style = Tipo.apoio, fontSize = 15.sp, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
     }

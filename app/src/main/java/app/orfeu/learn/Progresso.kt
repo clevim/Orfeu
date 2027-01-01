@@ -1,5 +1,7 @@
 package app.orfeu.learn
 
+import app.orfeu.tuner.ligado
+
 /** Os exercícios da aba Aprender (o que vai na rota "exercicio?q=<id>"), na ordem do caminho para quem começa. */
 object Licoes {
     const val ACORDES = "acordes"
@@ -127,6 +129,14 @@ object Sugestao {
     fun levadas(instrumento: Int): List<Levada> {
         val id = app.orfeu.tuner.INSTRUMENTOS.getOrNull(instrumento)?.id ?: "violao"
         return Levadas.TODAS.filter { it.instrumento == null || it.instrumento == id }
+    }
+
+    /**
+     * As levadas da lista das Batidas: todas, menos as feitas para um instrumento desligado (o "Samba
+     * (cavaquinho)" enquanto o cavaquinho está desligado, [app.orfeu.tuner.CAVACO_LIGADO]).
+     */
+    fun levadasLigadas(): List<Levada> = Levadas.TODAS.filter { l ->
+        l.instrumento == null || app.orfeu.tuner.INSTRUMENTOS.firstOrNull { it.id == l.instrumento }?.ligado != false
     }
 
     fun licao(prog: Progresso, recordes: Recordes, hoje: Long, instrumento: Int, afinacao: Int, notas: List<Int>): Licao? {

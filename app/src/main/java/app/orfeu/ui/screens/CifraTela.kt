@@ -1199,20 +1199,9 @@ private fun EscadaDeTrastes(vel: Int, anima: Boolean) {
     }
     Canvas(Modifier.padding(top = 3.dp).width(60.dp).height(10.dp).clearAndSetSemantics { }) {
         val px = 1.dp.toPx()
-        // espaços como numa escala de verdade: cada um ~0,84 do anterior
-        // com 16 trastes os vãos encolhem menos que num braço de verdade, para o último não colar no vizinho
-        val razao = 0.94f
-        var soma = 0f
-        var e = 1f
-        repeat(total - 1) { soma += e; e *= razao }
-        val util = size.width - 3 * px
-        var x = 0f
-        var vao = util / soma
-        for (k in 0 until total) {
-            drawRect(cores[k], Offset(x, 0f), Size(3 * px, size.height))
-            x += vao
-            vao *= razao
-        }
+        // os vãos encolhem como numa escala de verdade, sem os últimos trastes se encostarem
+        val (barra, xs) = app.orfeu.ui.components.trastesDaEscada(total, size.width, 3 * px, px)
+        for (k in 0 until total) drawRect(cores[k], Offset(xs[k], 0f), Size(barra, size.height))
     }
 }
 

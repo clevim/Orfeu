@@ -5,8 +5,12 @@ name: Lançar versão
 #   cria a tag e a Release. Para lançar uma versão nova, basta mudar versao.txt (ex.: 1.0.1) e enviar;
 # - ao enviar uma tag vX.Y.Z (git tag v1.0.0 && git push origin v1.0.0), ou
 # - pelo botão "Run workflow" no Actions, informando a versão (a tag é criada aqui).
-# Assinatura: se os segredos ORFEU_CHAVE_B64 e ORFEU_CHAVE_SENHA existirem, usa a chave final;
-# senão usa a mesma chave de teste do cache (instala por cima das versões anteriores deste workflow).
+# O app instalado procura a Release marcada como "latest" e se atualiza sozinho: por isso a versão nova
+# PRECISA sair com a mesma assinatura das anteriores (senão não instala por cima).
+# Assinatura: se os segredos ORFEU_CHAVE_B64 e ORFEU_CHAVE_SENHA existirem, usa essa chave; senão usa a chave
+# de teste guardada no cache do Actions. Este workflow NUNCA cria chave: se ela sumiu do cache, ele para com
+# um erro explicando o que fazer. Antes de publicar, confere a impressão digital do certificado com a de
+# certificado.txt (versionado; não é segredo).
 on:
   push:
     branches: [main]
@@ -34,8 +38,10 @@ jobs:
           fetch-depth: 0
       - name: Versão
         id: v
+        env:
+          VERSAO_PEDIDA: ${{ github.event.inputs.versao }}
         run: |
-          if [ -n "${{ github.event.inputs.versao }}" ]; then V="${{ github.event.inputs.versao }}"
+          if [ -n "$VERSAO_PEDIDA" ]; then V="$VERSAO_PEDIDA"
           elif [ "$GITHUB_REF_TYPE" = "tag" ]; then V="${GITHUB_REF_NAME#v}"
           else V="$(tr -d ' \r\n' < versao.txt)"; fi
           V="${V#v}"
@@ -43,7 +49,7 @@ jobs:
           echo "versao=$V" >> "$GITHUB_OUTPUT"
           echo "ORFEU_VERSAO=$V" >> "$GITHUB_ENV"
           # No push da main, só lança se essa versão ainda não foi lançada.
-          if [ "$GITHUB_REF_TYPE" = "branch" ] && [ -z "${{ github.event.inputs.versao }}" ] && git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+          if [ "$GITHUB_REF_TYPE" = "branch" ] && [ -z "$VERSAO_PEDIDA" ] && git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
             echo "A v$V já foi lançada; para lançar outra, mude versao.txt."
             echo "lancar=nao" >> "$GITHUB_OUTPUT"
           else
@@ -56,21 +62,16 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
         if: steps.v.outputs.lancar == 'sim'
-      - name: Chave de teste (cache)
+      # Só lê o cache (nunca grava): a chave de teste só é criada de propósito, pelo workflow "Manter a chave".
+      - name: Chave de teste (cache, só leitura)
         if: steps.v.outputs.lancar == 'sim'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: app/orfeu-teste.jks
           key: orfeu-chave-teste-v1
-      - name: Criar a chave de teste (só na primeira vez)
-        if: steps.v.outputs.lancar == 'sim'
-        run: |
-          if [ ! -f app/orfeu-teste.jks ]; then
-            keytool -genkeypair -v -keystore app/orfeu-teste.jks -alias orfeu -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass orfeuteste -keypass orfeuteste -dname "CN=Orfeu teste, O=Orfeu, C=BR"
-          fi
       - name: Chave final (se houver segredo)
         if: steps.v.outputs.lancar == 'sim'
+        id: final
         env:
           CHAVE_B64: ${{ secrets.ORFEU_CHAVE_B64 }}
           CHAVE_SENHA: ${{ secrets.ORFEU_CHAVE_SENHA }}
@@ -81,9 +82,33 @@ jobs:
             echo "ORFEU_CHAVE_FINAL=$RUNNER_TEMP/orfeu-final.jks" >> "$GITHUB_ENV"
             echo "ORFEU_CHAVE_SENHA=$CHAVE_SENHA" >> "$GITHUB_ENV"
             echo "ORFEU_CHAVE_ALIAS=${CHAVE_ALIAS:-orfeu}" >> "$GITHUB_ENV"
-            echo "Usando a chave final."
+            echo "tem=sim" >> "$GITHUB_OUTPUT"
+            echo "Usando a chave dos segredos."
           else
-            echo "Sem segredos da chave final: usando a chave de teste."
+            echo "tem=nao" >> "$GITHUB_OUTPUT"
+            echo "Sem segredos da chave final: usando a chave de teste do cache."
+          fi
+      - name: Conferir a chave antes de gerar
+        if: steps.v.outputs.lancar == 'sim'
+        env:
+          TEM_FINAL: ${{ steps.final.outputs.tem }}
+        run: |
+          ESPERADA="$(grep -Eo '([0-9A-F]{2}:){31}[0-9A-F]{2}' certificado.txt | head -1)"
+          if [ -z "$ESPERADA" ]; then echo "::error title=certificado.txt::Não achei a impressão digital SHA256 em certificado.txt."; exit 1; fi
+          if [ "$TEM_FINAL" = "sim" ]; then
+            KS="$ORFEU_CHAVE_FINAL"; SENHA="$ORFEU_CHAVE_SENHA"; ALIAS="$ORFEU_CHAVE_ALIAS"; DE="dos segredos ORFEU_CHAVE_*"
+          elif [ -f app/orfeu-teste.jks ]; then
+            KS=app/orfeu-teste.jks; SENHA="${ORFEU_SENHA:-orfeuteste}"; ALIAS=orfeu; DE="de teste (cache do Actions)"
+          else
+            echo "::error title=A chave de assinatura sumiu::A chave de teste não está mais no cache do Actions (o GitHub apaga o cache sem uso por 7 dias) e não há os segredos ORFEU_CHAVE_B64/ORFEU_CHAVE_SENHA. Este workflow NÃO cria chave nova: uma versão com outra chave não instalaria por cima e quem tem o Orfeu teria de desinstalar (perdendo as músicas). Se a chave antiga se perdeu de vez, crie uma chave nova, guarde-a nos segredos ORFEU_CHAVE_B64/ORFEU_CHAVE_SENHA/ORFEU_CHAVE_ALIAS e ponha a impressão digital dela em certificado.txt."
+            exit 1
+          fi
+          ATUAL="$(keytool -list -v -keystore "$KS" -storepass "$SENHA" -alias "$ALIAS" 2>/dev/null | grep -Eo 'SHA256: *([0-9A-F]{2}:){31}[0-9A-F]{2}' | grep -Eo '([0-9A-F]{2}:){31}[0-9A-F]{2}' | head -1)"
+          if [ -z "$ATUAL" ]; then echo "::error title=Chave ilegível::Não consegui ler a chave $DE (senha ou alias errados?)."; exit 1; fi
+          echo "Chave $DE: $ATUAL"
+          if [ "$ATUAL" != "$ESPERADA" ]; then
+            echo "::error title=Chave diferente::A chave $DE ($ATUAL) não é a que assinou as versões anteriores ($ESPERADA, em certificado.txt). A versão nova não instalaria por cima. Se a troca de chave for de propósito, atualize certificado.txt (e avise que é preciso desinstalar uma vez)."
+            exit 1
           fi
       - name: Testes de lógica
         if: steps.v.outputs.lancar == 'sim'
@@ -94,11 +119,42 @@ jobs:
       - name: Renomear
         if: steps.v.outputs.lancar == 'sim'
         run: cp app/build/outputs/apk/release/app-release.apk "orfeu-${{ steps.v.outputs.versao }}.apk"
+      - name: Conferir a assinatura do APK
+        if: steps.v.outputs.lancar == 'sim'
+        run: |
+          ESPERADA="$(grep -Eo '([0-9A-F]{2}:){31}[0-9A-F]{2}' certificado.txt | head -1 | tr -d ':' | tr 'A-F' 'a-f')"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/ 2>/dev/null | sort -V | tail -1)apksigner"
+          if [ ! -x "$APKSIGNER" ]; then echo "::warning::apksigner não encontrado; a chave já foi conferida antes de gerar."; exit 0; fi
+          "$APKSIGNER" verify --print-certs "orfeu-${{ steps.v.outputs.versao }}.apk" | tee "$RUNNER_TEMP/certs.txt"
+          # Um único assinante, e ele tem de ser o de certificado.txt.
+          N="$(grep -c 'certificate SHA-256 digest' "$RUNNER_TEMP/certs.txt" || true)"
+          ATUAL="$(grep -m1 'certificate SHA-256 digest' "$RUNNER_TEMP/certs.txt" | grep -Eo '[0-9a-f]{64}' | head -1)"
+          if [ "$N" != "1" ] || [ "$ATUAL" != "$ESPERADA" ]; then
+            echo "::error title=APK com outra assinatura::O APK gerado não está assinado só com o certificado de certificado.txt. Não publiquei."
+            exit 1
+          fi
+          echo "Assinatura confere com certificado.txt."
       - uses: actions/upload-artifact@v4
         if: steps.v.outputs.lancar == 'sim'
         with:
           name: orfeu-${{ steps.v.outputs.versao }}
           path: orfeu-*.apk
+      # Novidades em texto simples (o app mostra este texto): os títulos dos commits desde a versão anterior.
+      - name: Novidades
+        if: steps.v.outputs.lancar == 'sim'
+        run: |
+          TAG="v${{ steps.v.outputs.versao }}"
+          ANTERIOR="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -vx "$TAG" | head -1 || true)"
+          {
+            echo "Novidades do Orfeu ${{ steps.v.outputs.versao }}:"
+            echo
+            if [ -n "$ANTERIOR" ]; then
+              git log --no-merges --pretty='- %s' "$ANTERIOR..$GITHUB_SHA" | head -15
+            else
+              git log --no-merges --pretty='- %s' -n 10 "$GITHUB_SHA"
+            fi
+          } > "$RUNNER_TEMP/novidades.txt"
+          cat "$RUNNER_TEMP/novidades.txt"
       - name: Publicar a versão
         if: steps.v.outputs.lancar == 'sim'
         env:
@@ -106,4 +162,4 @@ jobs:
         run: |
           TAG="v${{ steps.v.outputs.versao }}"
           gh release delete "$TAG" -y || true
-          gh release create "$TAG" orfeu-*.apk --target "$GITHUB_SHA" --title "Orfeu ${{ steps.v.outputs.versao }}" --generate-notes --latest
+          gh release create "$TAG" orfeu-*.apk --target "$GITHUB_SHA" --title "Orfeu ${{ steps.v.outputs.versao }}" --notes-file "$RUNNER_TEMP/novidades.txt" --latest

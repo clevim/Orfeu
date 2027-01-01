@@ -12,6 +12,8 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -50,6 +52,13 @@ data class Ajustes(
      * do Android (claro/escuro do sistema)
      */
     val temaEscolhido: Boolean = false,
+    /** procurar versão nova sozinho (uma vez por dia) e, no Wi-Fi, já baixar; instalar sempre pede confirmação */
+    val atualizarSozinho: Boolean = true,
+    /** quando procurou versão nova pela última vez (ms desde 1970); 0 = nunca */
+    val ultimaChecagem: Long = 0L,
+    /** versão em que a pessoa tocou "Depois" no aviso do Início (Lancamento.chave) e quando */
+    val adiadaChave: String = "",
+    val adiadaEm: Long = 0L,
 )
 
 
@@ -73,6 +82,10 @@ private object K {
     val afinacaoUkulele = intPreferencesKey("afinacaoUkulele")
     val dicaVirarVista = booleanPreferencesKey("dicaVirarVista")
     val temaEscolhido = booleanPreferencesKey("temaEscolhido")
+    val atualizarSozinho = booleanPreferencesKey("atualizarSozinho")
+    val ultimaChecagem = longPreferencesKey("ultimaChecagem")
+    val adiadaChave = stringPreferencesKey("adiadaChave")
+    val adiadaEm = longPreferencesKey("adiadaEm")
 }
 
 
@@ -183,6 +196,10 @@ class AjustesRepo(private val ctx: Context) {
         dicaVirarVista = p[K.dicaVirarVista] ?: false,
         // quem já tinha ligado o modo claro numa versão antiga conta como escolha feita
         temaEscolhido = p[K.temaEscolhido] ?: (p[K.claro] == true),
+        atualizarSozinho = p[K.atualizarSozinho] ?: true,
+        ultimaChecagem = (p[K.ultimaChecagem] ?: 0L).coerceAtLeast(0L),
+        adiadaChave = p[K.adiadaChave] ?: "",
+        adiadaEm = (p[K.adiadaEm] ?: 0L).coerceAtLeast(0L),
     )
 
     private fun escrever(p: MutablePreferences, a: Ajustes) {
@@ -199,6 +216,10 @@ class AjustesRepo(private val ctx: Context) {
         p[K.verAcordes] = a.verAcordes
         p[K.dicaVirarVista] = a.dicaVirarVista
         p[K.temaEscolhido] = a.temaEscolhido
+        p[K.atualizarSozinho] = a.atualizarSozinho
+        p[K.ultimaChecagem] = a.ultimaChecagem.coerceAtLeast(0L)
+        p[K.adiadaChave] = a.adiadaChave.take(80)
+        p[K.adiadaEm] = a.adiadaEm.coerceAtLeast(0L)
         // Enquanto a pessoa não escolher, o instrumento dos desenhos segue o do afinador: só grava quando
         // já havia escolha ou quando é diferente do afinador (salvar outro ajuste não congela o instrumento).
         val (instAf, afinAf) = doAfinador
