@@ -1,12 +1,15 @@
 name: Lançar versão
 
 # Publica uma versão do Orfeu sozinho:
+# - a cada push na main: lê a versão em versao.txt e, se a tag vX.Y.Z ainda não existe, gera o APK,
+#   cria a tag e a Release. Para lançar uma versão nova, basta mudar versao.txt (ex.: 1.0.1) e enviar;
 # - ao enviar uma tag vX.Y.Z (git tag v1.0.0 && git push origin v1.0.0), ou
 # - pelo botão "Run workflow" no Actions, informando a versão (a tag é criada aqui).
 # Assinatura: se os segredos ORFEU_CHAVE_B64 e ORFEU_CHAVE_SENHA existirem, usa a chave final;
 # senão usa a mesma chave de teste do cache (instala por cima das versões anteriores deste workflow).
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -32,27 +35,42 @@ jobs:
       - name: Versão
         id: v
         run: |
-          if [ -n "${{ github.event.inputs.versao }}" ]; then V="${{ github.event.inputs.versao }}"; else V="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "${{ github.event.inputs.versao }}" ]; then V="${{ github.event.inputs.versao }}"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then V="${GITHUB_REF_NAME#v}"
+          else V="$(tr -d ' \r\n' < versao.txt)"; fi
           V="${V#v}"
+          if ! echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "Versão inválida: '$V'"; exit 1; fi
           echo "versao=$V" >> "$GITHUB_OUTPUT"
           echo "ORFEU_VERSAO=$V" >> "$GITHUB_ENV"
+          # No push da main, só lança se essa versão ainda não foi lançada.
+          if [ "$GITHUB_REF_TYPE" = "branch" ] && [ -z "${{ github.event.inputs.versao }}" ] && git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "A v$V já foi lançada; para lançar outra, mude versao.txt."
+            echo "lancar=nao" >> "$GITHUB_OUTPUT"
+          else
+            echo "lancar=sim" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@v4
+        if: steps.v.outputs.lancar == 'sim'
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.v.outputs.lancar == 'sim'
       - name: Chave de teste (cache)
+        if: steps.v.outputs.lancar == 'sim'
         uses: actions/cache@v4
         with:
           path: app/orfeu-teste.jks
           key: orfeu-chave-teste-v1
       - name: Criar a chave de teste (só na primeira vez)
+        if: steps.v.outputs.lancar == 'sim'
         run: |
           if [ ! -f app/orfeu-teste.jks ]; then
             keytool -genkeypair -v -keystore app/orfeu-teste.jks -alias orfeu -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass orfeuteste -keypass orfeuteste -dname "CN=Orfeu teste, O=Orfeu, C=BR"
           fi
       - name: Chave final (se houver segredo)
+        if: steps.v.outputs.lancar == 'sim'
         env:
           CHAVE_B64: ${{ secrets.ORFEU_CHAVE_B64 }}
           CHAVE_SENHA: ${{ secrets.ORFEU_CHAVE_SENHA }}
@@ -68,16 +86,21 @@ jobs:
             echo "Sem segredos da chave final: usando a chave de teste."
           fi
       - name: Testes de lógica
+        if: steps.v.outputs.lancar == 'sim'
         run: chmod +x gradlew && ./gradlew testDebugUnitTest --stacktrace
       - name: Gerar APK da versão
+        if: steps.v.outputs.lancar == 'sim'
         run: ./gradlew assembleRelease --stacktrace
       - name: Renomear
+        if: steps.v.outputs.lancar == 'sim'
         run: cp app/build/outputs/apk/release/app-release.apk "orfeu-${{ steps.v.outputs.versao }}.apk"
       - uses: actions/upload-artifact@v4
+        if: steps.v.outputs.lancar == 'sim'
         with:
           name: orfeu-${{ steps.v.outputs.versao }}
           path: orfeu-*.apk
       - name: Publicar a versão
+        if: steps.v.outputs.lancar == 'sim'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -15,7 +15,7 @@ android {
         // No GitHub Actions cada APK novo ganha um número maior (instala por cima do anterior).
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         // A versão vem da tag (v1.2.0 vira 1.2.0) no workflow de lançamento.
-        versionName = System.getenv("ORFEU_VERSAO") ?: "0.1.0"
+        versionName = System.getenv("ORFEU_VERSAO") ?: rootProject.file("versao.txt").takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null } ?: "0.1.0"
     }
 
     // Chave de teste: fica fora do repositório (ele é público). No GitHub Actions ela é criada uma vez
