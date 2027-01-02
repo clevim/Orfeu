@@ -62,7 +62,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,6 +85,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -143,6 +145,12 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import app.orfeu.ui.theme.LocalCores
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import app.orfeu.ui.components.LinhaDoPlayer
+import app.orfeu.ui.components.playerPodeTocar
+import app.orfeu.ui.components.tamanhoDoPlayer
+import app.orfeu.ui.components.vigiarVisibilidade
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
@@ -312,7 +320,7 @@ fun MusicaTela(url: String, titulo: String, artista: String, ajustes: Ajustes, r
                         escolherVersao = { u -> automatico = false; if (escolhida != u) escolhida = u },
                     )
                     1 -> ConteudoLetra(cifra, erro)
-                    2 -> Ouvir(if (nomeArtista.isNotBlank()) "$nomeMusica $nomeArtista" else nomeMusica, cifra?.youtubeId.orEmpty()) {
+                    2 -> Ouvir(if (nomeArtista.isNotBlank()) "$nomeMusica $nomeArtista" else nomeMusica, cifra?.youtubeId.orEmpty(), coberto = perguntarRemover) {
                         val b = cifra
                         if (b != null) {
                             // Uma Musica só (cada comoMusica() nova ganhava outro id).
@@ -681,11 +689,19 @@ private fun ConteudoSobre(titulo: String, artista: String, composicao: String, a
 }
 
 /** Um jeito de ouvir a música sem sair da página: o player do YouTube e outras versões. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: () -> Unit) {
+private fun Ouvir(consulta: String, videoDaCifra: String = "", coberto: Boolean = false, tocarComCifra: () -> Unit) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val dono = LocalLifecycleOwner.current
+    val escopo = rememberCoroutineScope()
+    // Regras do YouTube: o player está numa página que rola; com menos da metade dele à vista ele pausa, e só
+    // toca de novo num toque da pessoa (que antes traz o player para a tela).
+    var visivel by remember { mutableFloatStateOf(0f) }
+    val trazer = remember { BringIntoViewRequester() }
+    // o ouvinte do player é criado uma vez: lê o "coberto" de agora por aqui
+    val cobertoAgora by rememberUpdatedState(coberto)
     // Sem chave de propósito: o ouvinte do player (criado uma vez) lê e escreve estes mesmos estados.
     // Com remember(consulta), ao mudar o nome da música o ouvinte ficava preso aos estados antigos
     // e o "passar para a próxima gravação" deixava de funcionar. A troca de consulta zera tudo abaixo.
@@ -744,6 +760,12 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
         object : AbstractYouTubePlayerListener() {
             override fun onReady(youTubePlayer: YouTubePlayer) { player = youTubePlayer }
             override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
+                // fora da tela (ou coberto) não toca, nem o que começou sozinho ao carregar a próxima gravação
+                if (state == PlayerConstants.PlayerState.PLAYING && (!playerPodeTocar(visivel) || cobertoAgora)) {
+                    youTubePlayer.pause()
+                    tocando = false
+                    return
+                }
                 tocando = state == PlayerConstants.PlayerState.PLAYING || state == PlayerConstants.PlayerState.BUFFERING
             }
             // Qualquer erro (inclusive o do HTML5) passa para a próxima gravação.
@@ -753,6 +775,8 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
     DisposableEffect(dono) {
         val obs = LifecycleEventObserver { origem, evento ->
             if (evento == Lifecycle.Event.ON_RESUME || evento == Lifecycle.Event.ON_STOP) vista[0]?.onStateChanged(origem, evento)
+            // no fundo nada toca (o player da biblioteca já pausa no onStop; aqui garante)
+            if (evento == Lifecycle.Event.ON_STOP) player?.pause()
         }
         dono.lifecycle.addObserver(obs)
         onDispose { dono.lifecycle.removeObserver(obs) }
@@ -764,6 +788,16 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
         val v = atual ?: return@LaunchedEffect
         val p = player ?: return@LaunchedEffect
         if (pedidoTocar > 0) p.loadVideo(v.id, 0f) else p.cueVideo(v.id, 0f)
+    }
+    // Saiu da tela rolando a página (ou um aviso cobriu o player): pausa.
+    val podeTocar = playerPodeTocar(visivel) && !coberto
+    LaunchedEffect(podeTocar) { if (!podeTocar && tocando) { player?.pause(); tocando = false } }
+    /** Traz o player para a tela (se a página rolou) e só então [acao]: tocar, ou trocar de gravação (que toca). */
+    fun naTela(acao: () -> Unit) {
+        escopo.launch {
+            if (!playerPodeTocar(visivel)) runCatching { trazer.bringIntoView() }
+            acao()
+        }
     }
     // Tocou "Tocar o vídeo" e em 10 s ele não começou (vídeo travado ou bloqueado sem erro): próxima gravação.
     LaunchedEffect(pedidoTocar) {
@@ -784,8 +818,16 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
             }
             return@Column
         }
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(RAIO_ETIQUETA)).background(c.ilha().boca).border(BORDA, c.filete, RoundedCornerShape(RAIO_ETIQUETA))) {
-            key(vidaPlayer) {
+        // Regras do YouTube: no mínimo 200 × 200 dp (em 320 dp a página dá 288 de largura: 288 × 200, não 288 × 162),
+        // nada do Orfeu por cima (sem borda nem canto cortado; o "Preparando" fica embaixo).
+        Box(
+            Modifier.fillMaxWidth().bringIntoViewRequester(trazer).tamanhoDoPlayer().background(c.ilha().boca)
+                .vigiarVisibilidade { visivel = it },
+        ) {
+            // Sem gravação ainda, o quadro mostra o aviso no lugar do player (não por cima dele).
+            if (atual == null) {
+                AvisoPlayer("Procurando a música…", Modifier.fillMaxSize())
+            } else key(vidaPlayer) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { contexto ->
@@ -810,15 +852,10 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
                     },
                 )
             }
-            if (atual == null) {
-                AvisoPlayer("Procurando a música…", Modifier.fillMaxSize())
-            } else if (atual?.id !in falhos && (player == null || (pedidoTocar > 0 && !tocando))) {
-                // Dentro do quadro até o player ficar pronto (ou o vídeo pedido começar): antes era um quadro preto.
-                Box(Modifier.fillMaxSize().background(c.ilha().boca), contentAlignment = Alignment.Center) {
-                    CarregandoOrfeu("Preparando o vídeo…", compacto = true, corTexto = c.ilha().texto)
-                }
-            }
         }
+        // Embaixo do player, fora dele, até ele ficar pronto (ou o vídeo pedido começar); depois a linha fica vazia.
+        val preparando = atual != null && atual?.id !in falhos && (player == null || (pedidoTocar > 0 && !tocando && podeTocar))
+        LinhaDoPlayer(if (preparando) "Preparando o vídeo…" else null, listOf("Preparando o vídeo…"), Modifier.fillMaxWidth())
         atual?.let { v ->
             Text(zeroLimpo(v.titulo), style = Tipo.corpoForte, color = c.texto)
             val sub = juntarInfo(listOf(v.canal, v.duracao))
@@ -835,8 +872,10 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
                     if (tocando) {
                         p.pause()
                     } else {
-                        p.play()
-                        pedidoTocar++
+                        naTela {
+                            p.play()
+                            pedidoTocar++
+                        }
                     }
                 }
             BotaoCartao("Vídeo com a cifra", Modifier.fillMaxWidth(), 58.dp, 17, icone = Icones.Video, maxLinhas = 1, onClick = { player?.pause(); tocarComCifra() })
@@ -852,7 +891,7 @@ private fun Ouvir(consulta: String, videoDaCifra: String = "", tocarComCifra: ()
                 EntradaSuave(atraso = i * PASSO_CASCATA) {
                     Column(
                         Modifier.fillMaxWidth().heightIn(min = 64.dp).toqueVivo().fileteEmbaixo(c.filete)
-                            .clickable(role = Role.Button, onClickLabel = "Tocar esta gravação") { atual = v; pedidoTocar++ }.padding(vertical = 12.dp),
+                            .clickable(role = Role.Button, onClickLabel = "Tocar esta gravação") { naTela { atual = v; pedidoTocar++ } }.padding(vertical = 12.dp),
                     ) {
                         Text(zeroLimpo(v.titulo), style = Tipo.corpoForte, fontSize = 18.sp, color = c.texto, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val sub = juntarInfo(listOf(v.canal, if (v.aoVivo) "ao vivo" else v.duracao))

@@ -907,10 +907,15 @@ fun RolarSozinho(ativo: Boolean, rolagem: ScrollState, pxPorSegundo: Float, aoCh
 
 /** Botão redondo de 52 dp com um sinal ("−" / "+"), para o tom e a velocidade. */
 @Composable
-fun BotaoRedondo(sinal: String, descricao: String, habilitado: Boolean, onClick: () -> Unit) {
+fun BotaoRedondo(sinal: String, descricao: String, habilitado: Boolean, onClick: () -> Unit) =
+    BotaoRedondo(sinal, descricao, habilitado, ALVO_MIN, onClick)
+
+/** O mesmo, com o lado [tamanho] (o dock da cifra usa 56 dp nos −/+ que se tocam com a cifra rolando). */
+@Composable
+fun BotaoRedondo(sinal: String, descricao: String, habilitado: Boolean, tamanho: Dp, onClick: () -> Unit) {
     val c = LocalCores.current
     Box(
-        Modifier.size(ALVO_MIN).toqueVivo().clip(CircleShape)
+        Modifier.size(tamanho).toqueVivo().clip(CircleShape)
             .border(BORDA, if (habilitado) c.filete else c.filete.copy(alpha = 0.5f), CircleShape)
             .clickable(enabled = habilitado, role = Role.Button, onClick = onClick)
             .clearAndSetSemantics {

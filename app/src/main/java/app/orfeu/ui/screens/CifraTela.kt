@@ -131,6 +131,7 @@ import app.orfeu.ui.components.BotaoRedondo
 import app.orfeu.ui.components.CaixaAviso
 import app.orfeu.ui.components.PecaTexto
 import app.orfeu.ui.components.AlturaDoMaior
+import app.orfeu.ui.components.DockBotaoRolar
 import app.orfeu.ui.components.ReservaDeTexto
 import app.orfeu.ui.components.TextoEstavel
 import app.orfeu.ui.components.CarregandoOrfeu
@@ -766,7 +767,9 @@ fun CifraTela(
                     }
                 }
                 // Dock perto do polegar, em duas faixas separadas por filete: TOM [−] G [+] e Opções; depois Rolar (bronze)
-                // e VELOCIDADE [−] 2 [+] com a escada de trastes. Rolando: uma faixa só, "Pausar" e o tom.
+                // e VELOCIDADE [−] 2 [+] com a escada de trastes. Rolando: uma faixa só, "Pausar" e a velocidade
+                // (o tom se troca parado; a velocidade se acerta enquanto a cifra desce). A faixa de baixo é a
+                // mesma nos dois: ao começar a rolar só a de cima sai, e o Pausar e o −/+ ficam no mesmo lugar.
                 val tom: @Composable () -> Unit = {
                     AjustadorCifra(
                         if (capo > 0) "Soa em" else "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
@@ -782,41 +785,50 @@ fun CifraTela(
                         }) else null,
                     )
                 }
+                val velocidade: @Composable () -> Unit = {
+                    AjustadorCifra(
+                        "Velocidade", "$vel", descricao = "Velocidade ${textoVelocidade(vel)}",
+                        menos = "Mais devagar", mais = "Mais rápido",
+                        podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
+                        aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+                        possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" },
+                        embaixo = { EscadaDeTrastes(vel, anima) }, alvo = ALVO_DOCK,
+                    )
+                }
+                val descRolar = if (rolar) "Pausar a rolagem" else "Rolar a cifra sozinha"
+                // a largura do VELOCIDADE [−] 16 [+]: os dois botões, os vãos e a coluna do número (ou a escada)
+                val larguraVelocidade = ALVO_DOCK * 2 + 8.dp +
+                    maxOf(app.orfeu.ui.components.larguraMinimaDoValor((Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" }), 60.dp)
                 Column(
                     Modifier.fillMaxWidth().background(c.sup)
                         .drawBehind { drawLine(c.filete, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-                        .then(if (anima) Modifier.animateContentSize(tween(220)) else Modifier)
+                        // a altura anima presa embaixo: a faixa que fica (Rolar/Pausar) não sobe nem desce no meio
+                        .then(if (anima) Modifier.animateContentSize(tween(220), alignment = Alignment.BottomCenter) else Modifier)
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (compacta) {
-                        // Uma faixa só: Rolar/Pausar e Opções (o tom e a velocidade ficam no painel; o tom também no cabeçalho).
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            BotaoRolar(rolar, Modifier.weight(1.1f)) { alternarRolagem() }
-                            BotaoOpcoes(Modifier.weight(1f)) { ajustesAbertos = true }
-                        }
-                    } else if (rolar) {
-                        // Pausar e o tom afastados 20 dp: o polegar que procura o Pausar não muda o tom sem querer.
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            BotaoRolar(true, Modifier.weight(1f)) { alternarRolagem() }
-                            tom()
+                        // Uma faixa só. Parado: Rolar e Opções (o tom e a velocidade ficam no painel; o tom também no
+                        // cabeçalho). Rolando: Pausar e a velocidade. Tudo preso embaixo: rolando, a faixa cresce para
+                        // cima (o nome da velocidade), e o Pausar fica onde estava o Rolar, debaixo do dedo.
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            DockBotaoRolar(rolar, descRolar, Modifier.weight(1f)) { alternarRolagem() }
+                            // parado, o Opções tem a largura da velocidade: o Rolar e o Pausar têm a mesma largura
+                            if (rolar) velocidade() else BotaoOpcoes(Modifier.width(larguraVelocidade).padding(bottom = 4.dp)) { ajustesAbertos = true }
                         }
                     } else {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            tom()
-                            BotaoOpcoes(Modifier.weight(1f)) { ajustesAbertos = true }
+                        if (!rolar) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                tom()
+                                BotaoOpcoes(Modifier.weight(1f)) { ajustesAbertos = true }
+                            }
+                            Filete()
                         }
-                        Filete()
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            BotaoRolar(false, Modifier.weight(1f)) { alternarRolagem() }
-                            AjustadorCifra(
-                                "Velocidade", "$vel", descricao = "Velocidade ${textoVelocidade(vel)}",
-                                menos = "Mais devagar", mais = "Mais rápido",
-                                podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
-                                aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
-                                possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" },
-                                embaixo = { EscadaDeTrastes(vel, anima) },
-                            )
+                        // Rolar/Pausar e a velocidade afastados 14 dp: o polegar que procura o Pausar não muda a
+                        // velocidade sem querer.
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            DockBotaoRolar(rolar, descRolar, Modifier.weight(1f)) { alternarRolagem() }
+                            velocidade()
                         }
                     }
                 }
@@ -1371,6 +1383,8 @@ private fun AjustadorCifra(
     /** os valores que podem aparecer ("G", "F#m", "16"): a coluna do número tem a largura do maior e o + não anda de lado */
     possiveis: List<String> = emptyList(),
     embaixo: (@Composable () -> Unit)? = null,
+    /** lado dos botões −/+ */
+    alvo: Dp = ALVO_MIN,
 ) {
     val c = LocalCores.current
     val anima = animacoesLigadas()
@@ -1382,7 +1396,7 @@ private fun AjustadorCifra(
             maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 2.dp, bottom = 2.dp).clearAndSetSemantics { },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            BotaoRedondo("−", menos, podeMenos) { subiu = false; aoMenos() }
+            BotaoRedondo("−", menos, podeMenos, alvo) { subiu = false; aoMenos() }
             Column(
                 Modifier.widthIn(min = larguraValor).clearAndSetSemantics { contentDescription = descricao },
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1407,10 +1421,13 @@ private fun AjustadorCifra(
                 }
                 embaixo?.invoke()
             }
-            BotaoRedondo("+", mais, podeMais) { subiu = true; aoMais() }
+            BotaoRedondo("+", mais, podeMais, alvo) { subiu = true; aoMais() }
         }
     }
 }
+
+/** Os −/+ da velocidade no dock da cifra: usados com a cifra rolando, maiores que o mínimo do app. */
+internal val ALVO_DOCK = 56.dp
 
 /**
  * Os instrumentos ligados ([INSTRUMENTOS_VISIVEIS]: violão, viola caipira, ukulele) em chips (pílula), partes da
@@ -1509,32 +1526,6 @@ private fun BotaoBarra(
 @Composable
 private fun RotuloPainel(texto: String) {
     Cota(texto, Modifier.padding(top = 8.dp))
-}
-
-/** Botão principal da barra de baixo: "Rolar" / "Pausar". O rótulo cresce com a letra do celular só até 130%. */
-@Composable
-private fun BotaoRolar(rolando: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val c = LocalCores.current
-    val fonteToque = remember { MutableInteractionSource() }
-    Button(
-        onClick = onClick,
-        modifier = modifier.toqueVivo(fonteToque).heightIn(min = 60.dp)
-            .clearAndSetSemantics {
-                contentDescription = if (rolando) "Pausar a rolagem" else "Rolar a cifra sozinha"
-                onClick { onClick(); true }
-            },
-        shape = RoundedCornerShape(RAIO_BOTAO),
-        colors = ButtonDefaults.buttonColors(containerColor = c.bronze, contentColor = c.sobreBronze),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-        interactionSource = fonteToque,
-    ) {
-        Icon(if (rolando) Icones.Pausar else Icones.Tocar, contentDescription = null, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(
-            if (rolando) "Pausar" else "Rolar", style = Tipo.botao.copy(fontSize = spAte(19f, 1.3f), lineHeight = spAte(23f, 1.3f)),
-            maxLines = 1, softWrap = false,
-        )
-    }
 }
 
 /** "Opções" com o ícone de controles deslizantes (a engrenagem confundia com os Ajustes do app). */

@@ -215,7 +215,8 @@ fun DockBotaoRolar(rolando: Boolean, descricao: String, modifier: Modifier = Mod
     val nome = if (rolando) "Pausar" else "Rolar"
     val medidor = rememberTextMeasurer()
     BoxWithConstraints(modifier) {
-        val precisa = remember(nome, estilo) { medidor.measure(nome, estilo, maxLines = 1, softWrap = false).size.width } +
+        // mede com o mais largo dos dois nomes: trocar Rolar por Pausar não muda o botão de jeito (nem de altura)
+        val precisa = remember(estilo) { listOf("Pausar", "Rolar").maxOf { medidor.measure(it, estilo, maxLines = 1, softWrap = false).size.width } } +
             with(LocalDensity.current) { (22 + 6 + 16 + 4).dp.toPx() }
         val empilhado = precisa > constraints.maxWidth
         Button(
