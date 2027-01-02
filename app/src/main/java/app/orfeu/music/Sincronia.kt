@@ -435,3 +435,116 @@ object Alinhador {
         return t
     }
 }
+
+// =============================================================================================
+// A cifra no tempo do vídeo (etapas 3 e 4): o que não depende da tela, para ter teste.
+// =============================================================================================
+
+/**
+ * O tempo do vídeo entre duas chegadas do player. O player do YouTube manda o segundo a cada ~100 ms
+ * (onCurrentSecond); entre uma chegada e outra o tempo anda pelo relógio do celular, para a cifra descer suave
+ * quadro a quadro. Nunca passa [FOLGA_MS] à frente da última chegada (se o player engasgar, a cifra espera).
+ */
+class RelogioDoVideo {
+    var segundo = -1f
+        private set
+    private var chegouEm = 0L
+
+    /** O vídeo está tocando de verdade (PLAYING): só assim o tempo anda entre as chegadas. */
+    var andando = false
+
+    /** O player mandou [seg] no instante [agoraNanos] (System.nanoTime ou o relógio do quadro). */
+    fun chegou(seg: Float, agoraNanos: Long) {
+        segundo = seg
+        chegouEm = agoraNanos
+    }
+
+    /** -1 enquanto o player não mandou nenhum tempo. */
+    fun tempoMs(agoraNanos: Long): Long {
+        if (segundo < 0f) return -1
+        val base = (segundo * 1000f).toLong()
+        if (!andando) return base
+        val passou = ((agoraNanos - chegouEm) / 1_000_000L).coerceIn(0L, FOLGA_MS)
+        return base + passou
+    }
+
+    companion object {
+        const val FOLGA_MS = 400L
+    }
+}
+
+/**
+ * Onde pôr a rolagem para que a altura [y] (dentro da cifra) fique na linha de leitura. A cifra acende a linha
+ * que está em `rolagem + min(rolagem, 30% da tela)`: no começo a linha de leitura desce do topo até 30% da
+ * tela; esta é a conta ao contrário.
+ */
+fun rolagemParaLeitura(y: Float, janela: Float): Float =
+    if (janela <= 0f) y.coerceAtLeast(0f) else if (y <= 0.6f * janela) (y / 2f).coerceAtLeast(0f) else y - 0.3f * janela
+
+/**
+ * A altura da cifra que deve estar na linha de leitura agora (letra com tempo). [pecaDaLinha]: a peça da tela de
+ * cada linha de [Alinhamento.linhas]; [topo]: onde a peça começa. Entre a linha atual e a próxima (descendo), a
+ * altura anda pela fração do tempo: a cifra desce suave. Quando a próxima volta (refrão) ou pula, fica na atual
+ * até a hora dela (e aí salta direto).
+ */
+fun alturaDaLetra(pos: Posicao, pecaDaLinha: IntArray, topo: (Int) -> Float): Float {
+    val a = pecaDaLinha.getOrElse(pos.linha) { -1 }
+    val yA = if (a >= 0) topo(a) else 0f
+    val b = pecaDaLinha.getOrElse(pos.proxima) { -1 }
+    if (b < 0 || !pos.continua) return yA
+    val yB = topo(b)
+    if (yB < yA) return yA
+    return yA + (yB - yA) * pos.fracao.coerceIn(0f, 1f)
+}
+
+/**
+ * Uma marca do "Acertar" (ou da troca de velocidade) no plano B: em [tempoMs] do vídeo a cifra estava em [px]
+ * (rolagem). [peca] é a peça que a pessoa tocou como "a que está tocando agora" (-1: marca da velocidade).
+ * Com a peça, a altura é medida de novo a cada vez (a letra maior ou o tom não desmancham a marca).
+ */
+data class MarcaNoTempo(val tempoMs: Long, val peca: Int, val px: Float)
+
+/**
+ * Plano B: sem letra com tempo, a cifra desce do começo ao fim no tempo da gravação (a altura da cifra pela
+ * duração do vídeo) e para e volta junto com ele. O "Acertar" põe uma marca (tempo, linha): uma marca corrige
+ * o atraso dali para a frente; duas marcas (com 3 s ou mais entre elas) corrigem também a velocidade. Trocar a
+ * velocidade no −/+ usa a velocidade escolhida a partir do ponto em que a cifra está.
+ */
+object NoTempoDaGravacao {
+    const val ENTRE_MARCAS_MS = 3_000L
+
+    /** Quanto a cifra desce por ms do vídeo. [escolhida] > 0: a velocidade do −/+ (px/ms). */
+    fun inclinacao(marcas: List<MarcaNoTempo>, px: (MarcaNoTempo) -> Float, duracaoMs: Long, fimPx: Float, escolhida: Float): Float {
+        if (escolhida > 0f) return escolhida
+        val deLinha = marcas.filter { it.peca >= 0 }
+        if (deLinha.size >= 2) {
+            val (a, b) = deLinha.takeLast(2).sortedBy { it.tempoMs }
+            val dt = b.tempoMs - a.tempoMs
+            val dp = px(b) - px(a)
+            if (dt >= ENTRE_MARCAS_MS && dp > 0f) return dp / dt
+        }
+        return if (duracaoMs > 0 && fimPx > 0f) fimPx / duracaoMs else 0f
+    }
+
+    /** A rolagem em [tMs]: a reta que passa pela última marca (sem marca, pelo começo) com a [inclinacao]. */
+    fun posicao(tMs: Long, marcas: List<MarcaNoTempo>, px: (MarcaNoTempo) -> Float, duracaoMs: Long, fimPx: Float, escolhida: Float, maximo: Float): Float {
+        val k = inclinacao(marcas, px, duracaoMs, fimPx, escolhida)
+        val base = marcas.lastOrNull()
+        val t0 = base?.tempoMs ?: 0L
+        val y0 = base?.let(px) ?: 0f
+        return (y0 + (tMs - t0) * k).coerceIn(0f, maximo.coerceAtLeast(0f))
+    }
+
+    /** A marca nova entra no fim; ficam as duas últimas de linha e, depois delas, a última de velocidade. */
+    fun juntar(marcas: List<MarcaNoTempo>, nova: MarcaNoTempo): List<MarcaNoTempo> {
+        val todas = marcas + nova
+        val ultimaLinha = todas.indexOfLast { it.peca >= 0 }
+        val ultimaVel = todas.indexOfLast { it.peca < 0 }
+        val linhas = todas.withIndex().filter { it.value.peca >= 0 }.takeLast(2).map { it.index }
+        val fica = (linhas + listOfNotNull(ultimaVel.takeIf { it > ultimaLinha })).sorted()
+        return fica.map { todas[it] }
+    }
+
+    /** O valor de [faixa] cujo [f] fica mais perto de [alvo] (a velocidade de 1 a 16 que mais se parece com a da gravação). */
+    fun maisPerto(alvo: Float, faixa: IntRange, f: (Int) -> Float): Int = faixa.minByOrNull { kotlin.math.abs(f(it) - alvo) } ?: faixa.first
+}

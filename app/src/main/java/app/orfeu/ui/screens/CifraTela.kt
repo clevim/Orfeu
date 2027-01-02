@@ -188,6 +188,30 @@ import app.orfeu.ui.theme.RAIO_CHIP
 import app.orfeu.ui.theme.Tipo
 import app.orfeu.ui.theme.Literata
 import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import app.orfeu.data.BuscaLetra
+import app.orfeu.data.Lrclib
+import app.orfeu.music.Alinhador
+import app.orfeu.music.Alinhamento
+import app.orfeu.music.MarcaNoTempo
+import app.orfeu.music.NoTempoDaGravacao
+import app.orfeu.music.alturaDaLetra
+import app.orfeu.music.rolagemParaLeitura
+import app.orfeu.ui.components.BarrinhaDoVideo
+import app.orfeu.ui.components.EstadoLetra
+import app.orfeu.ui.components.FaixaVideoEscondido
+import app.orfeu.ui.components.LinhaDeEstado
+import app.orfeu.ui.components.PLAYER_MIN
+import app.orfeu.ui.components.PlayerDaCifra
+import app.orfeu.ui.components.VideoDaCifra
+import app.orfeu.ui.components.alturaDoPlayer
+import app.orfeu.ui.components.textoTempoVideo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Abaixo de tantas letras por linha a cifra quebra demais: aparece (uma vez) a dica de virar o celular. */
 private const val COLUNAS_APERTADAS = 24
@@ -212,7 +236,12 @@ private val MARGEM_REGUA = 28.dp
  * [marcavel]: pode ser a "linha atual" (tem letra: o que se canta; não as partes, os acordes soltos da introdução,
  * os espaços e a tablatura).
  */
-internal class ItemCifra(val linhas: List<LinhaCifra>) {
+internal class ItemCifra(
+    val linhas: List<LinhaCifra>,
+    /** de que linhas da cifra sem quebrar ([Cifra.montar] com colunas 0) a peça veio: [origem] até [origem] + [nOrigem] − 1 */
+    val origem: Int = -1,
+    val nOrigem: Int = 0,
+) {
     val marcavel: Boolean = linhas.any { it.tipo == TipoLinha.LETRA }
 }
 
@@ -224,16 +253,39 @@ internal class ItemCifra(val linhas: List<LinhaCifra>) {
 internal fun montarPecas(texto: String, transposicao: Int, bemol: Boolean, colunas: Int): List<ItemCifra> {
     val col = if (colunas <= 0) Int.MAX_VALUE else colunas.coerceAtLeast(8)
     val inteiras = Cifra.agrupar(Cifra.montar(texto, transposicao, bemol, 0))
+    var k = 0
     return juntarPares(inteiras).map { item ->
         val t = item.linhas.first().tipo
-        when {
-            t == TipoLinha.ACORDES && item.linhas.size == 2 -> ItemCifra(Cifra.quebrar(item.linhas[0].texto, item.linhas[1].texto, col))
-            t == TipoLinha.ACORDES -> ItemCifra(Cifra.quebrar(item.linhas[0].texto, "", col))
-            t == TipoLinha.LETRA -> ItemCifra(Cifra.quebrar("", item.linhas[0].texto, col))
-            else -> item
+        val ini = k
+        k += item.linhas.size
+        val linhas = when {
+            t == TipoLinha.ACORDES && item.linhas.size == 2 -> Cifra.quebrar(item.linhas[0].texto, item.linhas[1].texto, col)
+            t == TipoLinha.ACORDES -> Cifra.quebrar(item.linhas[0].texto, "", col)
+            t == TipoLinha.LETRA -> Cifra.quebrar("", item.linhas[0].texto, col)
+            else -> item.linhas
         }
+        ItemCifra(linhas, ini, item.linhas.size)
     }.filter { it.linhas.isNotEmpty() }
 }
+
+/**
+ * Para cada linha da cifra sem quebrar (as linhas de [app.orfeu.music.Alinhamento.linhas], o mesmo índice em
+ * qualquer tom), a peça da tela em que ela está (-1: nenhuma). Liga a letra com tempo às peças da tela.
+ */
+internal fun pecaDeCadaLinha(itens: List<ItemCifra>, total: Int): IntArray {
+    val out = IntArray(total.coerceAtLeast(0)) { -1 }
+    itens.forEachIndexed { i, it ->
+        for (r in it.origem until it.origem + it.nOrigem) if (r in out.indices) out[r] = i
+    }
+    return out
+}
+
+/**
+ * A linha tocada na cifra em [tempoMs] do vídeo (com a letra com tempo): das vezes em que alguma linha da peça
+ * [linhas] toca, a mais perto de [tempoMs] (o refrão cantado duas vezes acerta a vez certa). -1: nunca toca.
+ */
+internal fun tempoDaPecaPerto(marcas: List<app.orfeu.music.Marca>, linhas: IntRange, tempoMs: Long): Long =
+    marcas.filter { it.linha in linhas }.minByOrNull { kotlin.math.abs(it.tempoMs - tempoMs) }?.tempoMs ?: -1L
 
 /** Junta cada linha de acordes com a letra logo embaixo dela; o resto fica como veio de [Cifra.agrupar]. */
 internal fun juntarPares(blocos: List<List<LinhaCifra>>): List<ItemCifra> {
@@ -277,10 +329,15 @@ fun CifraTela(
     id: String?,
     ajustes: Ajustes,
     voltar: () -> Unit,
-    ouvir: (Musica) -> Unit,
     inicio: () -> Unit = voltar,
     /** grava nos Ajustes (tamanho da letra, desenhos dos acordes, dica vista: valem para as próximas cifras) */
     mudarAjustes: ((Ajustes) -> Ajustes) -> Unit = {},
+    /** "Tocar com a música": abre já com o vídeo do YouTube em cima da cifra */
+    comMusica: Boolean = false,
+    /** a gravação escolhida no Ouvir junto da página da música ("" = a indicada pela cifra ou a da busca) */
+    videoId: String = "",
+    /** onde a pessoa parou de ouvir essa gravação na página (segundos): continua dali */
+    videoEm: Float = 0f,
 ) {
     val c = LocalCores.current
     val ctx = LocalContext.current
@@ -291,6 +348,8 @@ fun CifraTela(
     // Versão aberta agora: "Trocar versão" no painel troca sem sair da tela.
     var alvoUrl by remember(url, id) { mutableStateOf(url) }
     var alvoId by remember(url, id) { mutableStateOf(id) }
+    // a gravação que o site da cifra indica (vem com a cifra baixada; a salva não guarda)
+    var youtubeDaCifra by remember(url, id) { mutableStateOf("") }
     var versoes by remember(url, id) { mutableStateOf<List<Versao>>(emptyList()) }
     var musica by remember { mutableStateOf<Musica?>(null) }
     var erro by remember { mutableStateOf<String?>(null) }
@@ -311,6 +370,7 @@ fun CifraTela(
     // a versão aberta agora (o nome que o Ajustar mostra) e a lista das outras, aberta ou não, no Ajustar
     var rotuloVersaoAberta by remember(url, id) { mutableStateOf(rotuloPeloEndereco(url)) }
     var verOutrasVersoes by remember { mutableStateOf(false) }
+    var verOutrasGravacoes by remember { mutableStateOf(false) }
     val grande = letraGrande()
     // faixa de desenhos na tela compacta: fechada por padrão com a letra do celular a partir de 130%
     var faixaAberta by remember { mutableStateOf(densidade.fontScale < 1.3f) }
@@ -344,6 +404,140 @@ fun CifraTela(
     val rolagem = rememberScrollState()
     val vel = (if (velMusica > 0) velMusica else ajustes.velocidade).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX)
 
+    // ---- Tocar com a música: o vídeo em cima da cifra, a mesma gravação escolhida na página da música.
+    // A cifra segue a letra com tempo (LRCLIB) quando há; sem ela, desce no tempo da gravação (plano B, "Acertar").
+    var video by remember { mutableStateOf<VideoDaCifra?>(null) }
+    var pedirVideo by remember { mutableStateOf(comMusica) }
+    var estadoLetra by remember { mutableStateOf(EstadoLetra.PROCURANDO) }
+    var alinhamento by remember { mutableStateOf<Alinhamento?>(null) }
+    /** "Acertar" com a letra com tempo: quanto somar ao tempo do vídeo (ms) */
+    var ajusteLetraMs by remember { mutableLongStateOf(0L) }
+    /** "Acertar" no plano B e as trocas de velocidade (as marcas da reta da cifra no tempo da gravação) */
+    var marcasNoTempo by remember { mutableStateOf<List<MarcaNoTempo>>(emptyList()) }
+    /** velocidade escolhida no −/+ com o vídeo (0: no tempo da gravação) e a que mais se parece com a descida de agora */
+    var velVideo by remember { mutableIntStateOf(0) }
+    val velEquivalente = remember { mutableIntStateOf(vel) }
+    /** tocou em Acertar: o próximo toque numa linha diz "é esta que está tocando" */
+    var acertando by remember { mutableStateOf(false) }
+    /** a peça da tela que está tocando agora (com a letra com tempo); lida só ao desenhar */
+    val linhaAcesa = remember { mutableIntStateOf(-1) }
+    /** para que gravação (e duração) o aviso do plano B já apareceu */
+    var avisoPlanoB by remember { mutableStateOf("") }
+    /** celular deitado (pouca altura): o aviso do vídeo escondido não aparece (a cifra ficava sem lugar) */
+    var telaBaixaCifra by remember { mutableStateOf(false) }
+    val comVideo = video?.let { !it.escondido } == true
+    val seguindoLetra = comVideo && alinhamento != null
+
+    fun consultaDe(m: Musica): String = if (m.artista.isNotBlank() && m.fonte != "pdf") "${m.titulo} ${m.artista}" else m.titulo
+
+    /** Liga o vídeo em cima da cifra com a gravação [escolhida] (ou a indicada pela cifra), de [em] segundos. */
+    fun ligarVideo(m: Musica, escolhida: String, em: Float) {
+        rolar = false
+        acertando = false
+        alinhamento = null
+        ajusteLetraMs = 0L
+        marcasNoTempo = emptyList()
+        velVideo = 0
+        estadoLetra = EstadoLetra.PROCURANDO
+        video = VideoDaCifra(escolhida, em, consultaDe(m), youtubeDaCifra, m.titulo)
+    }
+
+    /** Guarda onde a música parou (a página da música e o próximo "Tocar com a música" continuam dali). */
+    fun guardarGravacao(v: VideoDaCifra) {
+        val m = musica ?: return
+        val a = v.atual ?: return
+        val seg = v.segundo.floatValue
+        GravacaoEscolhida.guardar(m.titulo, m.artista, GravacaoEscolhida.Escolha(a, if (seg >= 3f) seg else 0f))
+    }
+
+    /** Fecha o vídeo de vez (desliga o Ouvir junto): a cifra volta a ser a de sempre. */
+    fun desligarVideo() {
+        val v = video ?: return
+        v.pausar()
+        guardarGravacao(v)
+        acertando = false
+        video = null
+    }
+
+    // Veio da página da música com "Tocar com a música": liga o vídeo assim que a cifra abrir.
+    LaunchedEffect(musica != null, pedirVideo) {
+        val m = musica ?: return@LaunchedEffect
+        if (pedirVideo && video == null) {
+            pedirVideo = false
+            ligarVideo(m, videoId, videoEm)
+        }
+    }
+    // Saindo da cifra, a gravação fica guardada com o segundo em que parou.
+    DisposableEffect(video) {
+        val v = video
+        onDispose { if (v != null) guardarGravacao(v) }
+    }
+    // Avisos do vídeo ("Passei para outra gravação") e do vídeo escondido, no mesmo lugar dos outros avisos.
+    LaunchedEffect(video?.aviso) {
+        val v = video ?: return@LaunchedEffect
+        val a = v.aviso ?: return@LaunchedEffect
+        aviso = AvisoCifra(a, 5000, "video")
+        v.aviso = null
+    }
+    LaunchedEffect(video, video?.escondido) {
+        val v = video ?: return@LaunchedEffect
+        if (v.escondido) {
+            acertando = false
+            if (!telaBaixaCifra) aviso = AvisoCifra("Com o vídeo escondido a música para. A cifra pode rolar sozinha, como sempre.", 6000, "video")
+        } else {
+            // o vídeo manda na cifra: a rolagem por velocidade para
+            rolar = false
+        }
+    }
+    // A letra com tempo da gravação (em segundo plano, quando se sabe a duração do vídeo): LRCLIB e, achando,
+    // o alinhamento com as linhas da cifra (fora da thread da tela). Não achou, não casou ou sem internet: plano B.
+    val videoAgora = video
+    val duracaoVideo = videoAgora?.duracao ?: 0f
+    val segundosVideo = duracaoVideo.roundToInt()
+    LaunchedEffect(videoAgora, videoAgora?.atual?.id, segundosVideo, musica?.texto) {
+        val v = videoAgora ?: return@LaunchedEffect
+        val m = musica ?: return@LaunchedEffect
+        alinhamento = null
+        ajusteLetraMs = 0L
+        marcasNoTempo = emptyList()
+        linhaAcesa.intValue = -1
+        estadoLetra = EstadoLetra.PROCURANDO
+        // sem saber a duração ainda: a cifra já desce (plano B) enquanto espera
+        if (segundosVideo <= 0 || m.titulo.isBlank()) return@LaunchedEffect
+        val artista = m.artista.takeIf { m.fonte != "pdf" && m.fonte != "texto" }.orEmpty()
+        val r = try {
+            Lrclib.buscar(artista, m.titulo, duracaoVideo.toDouble())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            BuscaLetra.Falhou(0)
+        }
+        val achou = (r as? BuscaLetra.Achou)?.escolha
+        val al = if (achou == null) null else try {
+            withContext(Dispatchers.Default) { Alinhador.alinhar(m.texto, achou.registro.linhas, (duracaoVideo * 1000f).toLong()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null
+        }
+        if (al != null && al.usar) {
+            alinhamento = al
+            estadoLetra = EstadoLetra.SEGUINDO
+        } else {
+            estadoLetra = if (r is BuscaLetra.SemInternet) EstadoLetra.SEM_INTERNET else EstadoLetra.NO_TEMPO
+            val chave = "${v.atual?.id}:$segundosVideo"
+            if (avisoPlanoB != chave) {
+                avisoPlanoB = chave
+                val dur = textoTempoVideo(duracaoVideo)
+                aviso = AvisoCifra(
+                    (if (r is BuscaLetra.SemInternet) "Sem internet para a letra com tempo" else "Esta gravação não tem a letra com tempo") +
+                        ": a cifra desce no tempo da música ($dur). Adiantou ou atrasou? Toque em Acertar.",
+                    9000, "planoB",
+                )
+            }
+        }
+    }
+
     // Tela sempre acesa enquanto a cifra está aberta (as mãos estão no instrumento). Fica em Midia.kt.
     ManterTelaAcesa()
 
@@ -358,6 +552,7 @@ fun CifraTela(
             salva != null && salva.texto.isNotEmpty() -> salva
             endereco != null -> try {
                 val b = Fontes.baixar(endereco)
+                youtubeDaCifra = b.youtubeId
                 versoes = Fontes.versoesVisiveis(b.versoes).filter { it.url != b.url && it.url != endereco }
                 if (b.copiaGuardada) aviso = AvisoCifra(Fontes.AVISO_COPIA, 6000, "copia")
                 salva?.copy(titulo = b.titulo, artista = b.artista, tom = b.tom, texto = b.texto)
@@ -453,6 +648,15 @@ fun CifraTela(
         mudarAjustes { it.copy(fonte = nova) }
     }
 
+    /** −/+ da velocidade com o vídeo, no plano B: a cifra passa a descer nessa velocidade (no tempo do vídeo), dali. */
+    fun mudarVelocidadeVideo(d: Int) {
+        val v = video ?: return
+        val base = if (velVideo > 0) velVideo else velEquivalente.intValue
+        val t = v.relogio.tempoMs(System.nanoTime()).coerceAtLeast(0L)
+        marcasNoTempo = NoTempoDaGravacao.juntar(marcasNoTempo, MarcaNoTempo(t, -1, rolagem.value.toFloat()))
+        velVideo = (base + d).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX)
+    }
+
     fun alternarRolagem() {
         pausadoPorToque = false
         if (aviso?.tipo == "rolagem") aviso = null
@@ -492,6 +696,19 @@ fun CifraTela(
     }
 
     fun segurouNaCifra() {
+        // Com o vídeo: segurar pausa a música e a cifra juntas (e segurar de novo continua).
+        val v = video
+        if (v != null && !v.escondido) {
+            haptico.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (v.tocando) {
+                v.pausar()
+                aviso = AvisoCifra("Música parada. Toque em Continuar para seguir.", 3000, "rolagem")
+            } else if (v.pronto) {
+                v.tocar()
+                if (aviso?.tipo == "rolagem") aviso = null
+            }
+            return
+        }
         if (rolar) {
             rolar = false
             pausadoPorToque = true
@@ -509,7 +726,8 @@ fun CifraTela(
     // Tamanho de verdade na tela: o dos Ajustes, com o aumento do celular só até 130% (ver spCifra).
     val tam = spCifra(tamSp)
     val pxPorSegundo = with(densidade) { (tam * 1.3f).toPx() } * linhasPorMinuto(vel) / 60f
-    RolarCifra(rolar, rolagem, pxPorSegundo, rampa = anima, esperar = arrastandoRegua) {
+    // com o vídeo à vista quem manda na cifra é o tempo da música (a rolagem por velocidade fica parada)
+    RolarCifra(rolar && !comVideo, rolagem, pxPorSegundo, rampa = anima, esperar = arrastandoRegua) {
         fimEm = rolagem.value
         rolar = false
     }
@@ -541,30 +759,168 @@ fun CifraTela(
     // Tela baixa ou letra grande: uma faixa só embaixo (Rolar e Ajustar; tom e velocidade no painel), cabeçalho
     // que some enquanto rola (fica só o Voltar) e desenhos recolhidos. Em 320 × 600 dp com letra 2.0 a cifra
     // tinha 3 linhas à vista; assim passa de 6.
-    val compacta = densidade.fontScale >= 1.3f || maxHeight < 640.dp
-    Column(Modifier.fillMaxSize()) {
-        val m = musica
-        // Rolando, a barra de cima some inteira (a cifra ganha a tela); volta ao pausar ou num toque na cifra
-        // (por 4 s, sem parar a rolagem).
-        LaunchedEffect(topoAberto, rolar, toqueVez) {
-            if (topoAberto && rolar) { delay(4000); topoAberto = false }
-            if (!rolar) topoAberto = false
+    val compactaBase = densidade.fontScale >= 1.3f || maxHeight < 640.dp
+    val v = video
+    // Deitado, com o vídeo à vista: o vídeo à esquerda (no mínimo das regras) com a barrinha, e a cifra à direita.
+    val deitado = comVideo && maxWidth > maxHeight && maxWidth >= 520.dp
+    val compacta = compactaBase || deitado
+    val telaBaixa = maxHeight < 480.dp
+    val telaEstreita = maxWidth < 480.dp
+    SideEffect { telaBaixaCifra = telaBaixa }
+    val larguraVideo = (maxWidth * 0.46f).coerceIn(PLAYER_MIN, 360.dp)
+    val alturaVideo = alturaDoPlayer(larguraVideo.value).dp
+    // o dock cabe embaixo do vídeo (como na proposta) ou vai para baixo da cifra
+    // (só com o vídeo largo: estreito, o Pausar ficava espremido ao lado do Ajustar)
+    val dockNaEsquerda = deitado && larguraVideo >= 340.dp &&
+        maxHeight >= alturaVideo + 68.dp + (if (densidade.fontScale >= 1.3f) 92.dp else 80.dp)
+    // O player muda de lugar (em pé ↔ deitado) sem ser recriado: o vídeo não recomeça do zero ao virar o celular.
+    val playerMovel = remember(v) { v?.let { vv -> movableContentOf { mod: Modifier -> PlayerDaCifra(vv, mod) } } }
+    val m = musica
+    // Rolando, a barra de cima some inteira (a cifra ganha a tela); volta ao pausar ou num toque na cifra
+    // (por 4 s, sem parar a rolagem).
+    LaunchedEffect(topoAberto, rolar, toqueVez) {
+        if (topoAberto && rolar) { delay(4000); topoAberto = false }
+        if (!rolar) topoAberto = false
+    }
+
+    // Dock perto do polegar, em duas faixas separadas por filete: TOM [−] G [+] e Ajustar; depois Rolar (bronze)
+    // e VELOCIDADE [−] 2 [+] com a escada de trastes. Rolando: uma faixa só, "Pausar" e a velocidade
+    // (o tom se troca parado; a velocidade se acerta enquanto a cifra desce). A faixa de baixo é a
+    // mesma nos dois: ao começar a rolar só a de cima sai, e o Pausar e o −/+ ficam no mesmo lugar.
+    val tom: @Composable () -> Unit = {
+        AjustadorCifra(
+            if (capo > 0) "Soa em" else "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
+            descricao = (if (tomAtual.isNotEmpty()) (if (capo > 0) "Soa em $tomAtual" else rotuloTom(tomAtual)) + (descTransp?.let { ", $it" } ?: "") else "Tom") +
+                (if (capo > 0) ", ${Capotraste.descrever(capo)}" else ""),
+            menos = "Baixar meio tom", mais = "Subir meio tom", corValor = c.bronze,
+            aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) }, possiveis = tomValores,
+            embaixo = if (capo > 0) ({
+                Text(
+                    "capotraste $capo", style = Tipo.apoio.copy(fontSize = spAte(13f, 1.15f), lineHeight = spAte(16f, 1.15f)),
+                    color = c.apoio, maxLines = 1, softWrap = false,
+                )
+            }) else null,
+        )
+    }
+    val velocidade: @Composable () -> Unit = {
+        AjustadorCifra(
+            "Velocidade", "$vel", descricao = "Velocidade ${textoVelocidade(vel)}",
+            menos = "Mais devagar", mais = "Mais rápido",
+            podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
+            aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+            possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" },
+            embaixo = { EscadaDeTrastes(vel, anima) }, alvo = ALVO_DOCK,
+        )
+    }
+    val descRolar = if (rolar) "Pausar a rolagem" else "Rolar a cifra sozinha"
+    // a largura do VELOCIDADE [−] 16 [+]: os dois botões, os vãos e a coluna do número (ou a escada)
+    val larguraVelocidade = ALVO_DOCK * 2 + 8.dp +
+        maxOf(app.orfeu.ui.components.larguraMinimaDoValor((Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" }), 60.dp)
+    val estiloDock = Modifier.fillMaxWidth().background(c.sup)
+        .drawBehind { drawLine(c.filete, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+        // a altura anima presa embaixo: a faixa que fica (Rolar/Pausar) não sobe nem desce no meio
+        .then(if (anima) Modifier.animateContentSize(tween(220), alignment = Alignment.BottomCenter) else Modifier)
+        .padding(horizontal = 14.dp, vertical = 8.dp)
+    val dockSemVideo: @Composable () -> Unit = {
+        Column(estiloDock, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (compacta) {
+                // Uma faixa só. Parado: Rolar e Ajustar (o tom e a velocidade ficam no painel; o tom também no
+                // cabeçalho). Rolando: Pausar e a velocidade. Tudo preso embaixo: rolando, a faixa cresce para
+                // cima (o nome da velocidade), e o Pausar fica onde estava o Rolar, debaixo do dedo.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    DockBotaoRolar(rolar, descRolar, Modifier.weight(1f)) { alternarRolagem() }
+                    // parado, o Ajustar tem a largura da velocidade: o Rolar e o Pausar têm a mesma largura
+                    if (rolar) velocidade() else BotaoAjustar(Modifier.width(larguraVelocidade).padding(bottom = 4.dp)) { ajustesAbertos = true }
+                }
+            } else {
+                if (!rolar) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        tom()
+                        BotaoAjustar(Modifier.weight(1f)) { ajustesAbertos = true }
+                    }
+                    Filete()
+                }
+                // Rolar/Pausar e a velocidade afastados 14 dp: o polegar que procura o Pausar não muda a
+                // velocidade sem querer.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    DockBotaoRolar(rolar, descRolar, Modifier.weight(1f)) { alternarRolagem() }
+                    velocidade()
+                }
+            }
         }
-        AnimatedVisibility(
-            m == null || !rolar || topoAberto,
-            enter = if (anima) expandVertically(tween(220)) + fadeIn(tween(220)) else EnterTransition.None,
-            exit = if (anima) shrinkVertically(tween(220)) + fadeOut(tween(160)) else ExitTransition.None,
-        ) {
-            Cabecalho(
-                m?.titulo, m?.artista.orEmpty().takeIf { m?.fonte != "pdf" && m?.fonte != "texto" }.orEmpty(), textoTom, extra, voltar, inicio,
-                compacta = compacta, recolhido = false, anima = anima,
-                // na tela compacta o tom só muda no painel (que cobre a cifra): não precisa reservar
-                possiveis = if (compacta) emptyList() else cabecalhosPossiveis.map { it.first to it.second },
-                // Salvar na barra de cima, como na página da música (antes ficava no painel de opções)
-                salva = m?.let { salvaDe(it) != null },
-                aoSalvar = { salvarOuTirar() },
+    }
+    // Com o vídeo: o botão grande é da música ("Começar", "Pausar", "Continuar": vídeo e cifra juntos). Parado,
+    // o tom e o Ajustar em cima (o tom se troca parado). Tocando: o Pausar e, no tempo da gravação (sem letra com
+    // tempo), a velocidade da descida (ajustada enquanto toca); seguindo a letra, o Ajustar.
+    val dockComVideo: @Composable () -> Unit = {
+        val vv = video
+        if (vv != null) {
+            val tocandoV = vv.tocando
+            val planoB = alinhamento == null
+            val velV = if (velVideo > 0) velVideo else velEquivalente.intValue
+            val rotulo = when {
+                tocandoV -> "Pausar"
+                vv.jaTocou -> "Continuar"
+                else -> "Começar"
+            }
+            val botao: @Composable (Modifier) -> Unit = { mod ->
+                DockBotaoRolar(
+                    tocandoV, if (tocandoV) "Pausar a música e a cifra" else "$rotulo: a música e a cifra juntas", mod,
+                    nome = rotulo, reservar = listOf("Pausar", "Começar", "Continuar"), habilitado = vv.pronto,
+                ) { vv.alternar() }
+            }
+            val velocidadeVideo: @Composable () -> Unit = {
+                AjustadorCifra(
+                    "Velocidade", "$velV", descricao = "Velocidade da cifra com a música: ${textoVelocidade(velV)}",
+                    menos = "Cifra mais devagar", mais = "Cifra mais rápido",
+                    podeMenos = velV > Tamanhos.VEL_MIN, podeMais = velV < Tamanhos.VEL_MAX,
+                    aoMenos = { mudarVelocidadeVideo(-1) }, aoMais = { mudarVelocidadeVideo(1) },
+                    possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" },
+                    embaixo = { EscadaDeTrastes(velV, anima) }, alvo = ALVO_DOCK,
+                )
+            }
+            Column(estiloDock, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (compacta) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        botao(Modifier.weight(1f))
+                        if (tocandoV && planoB) velocidadeVideo() else BotaoAjustar(Modifier.width(larguraVelocidade).padding(bottom = 4.dp)) { ajustesAbertos = true }
+                    }
+                } else {
+                    if (!tocandoV) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            tom()
+                            BotaoAjustar(Modifier.weight(1f)) { ajustesAbertos = true }
+                        }
+                        Filete()
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        botao(Modifier.weight(1f))
+                        when {
+                            planoB -> velocidadeVideo()
+                            tocandoV -> BotaoAjustar(Modifier.width(larguraVelocidade)) { ajustesAbertos = true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val dock: @Composable () -> Unit = { if (comVideo) dockComVideo() else dockSemVideo() }
+    val estado: @Composable () -> Unit = {
+        val vv = video
+        if (vv != null) {
+            LinhaDeEstado(
+                vv, estadoLetra, acertando,
+                aoAcertar = {
+                    acertando = !acertando
+                    aviso = if (acertando) AvisoCifra("Toque na linha que está tocando agora.", 8000, "acertar") else aviso?.takeIf { it.tipo != "acertar" }
+                },
+                aoFechar = { desligarVideo() },
             )
         }
+    }
+
+    /** A cifra (e o que fica logo embaixo dela: avisos, desenhos e, com [comDock], o dock). */
+    val corpo: @Composable ColumnScope.(Boolean) -> Unit = { comDock ->
         when {
             erro != null -> EntradaSuave {
                 CaixaAviso(erro.orEmpty(), Modifier.padding(18.dp)) {
@@ -591,7 +947,6 @@ fun CifraTela(
                 // margem: 16 dp à esquerda e 28 dp à direita (lá fica a régua)
                 val margemPx = with(densidade) { (MARGEM_CIFRA + MARGEM_REGUA).toPx() }
                 val segurar by rememberUpdatedState<() -> Unit>({ segurouNaCifra() })
-                val tocar by rememberUpdatedState<(Offset) -> Unit>({ p -> tocouNaCifra(p) })
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     // a cifra aparece com um fade curto ao abrir (uma vez; nada anima enquanto ela rola)
                     EntradaSuave(modifier = Modifier.fillMaxSize()) {
@@ -640,9 +995,141 @@ fun CifraTela(
                                     itens.indices.firstOrNull { topos[it] + alturas[it] > v } ?: 0
                                 }
                             }
+                            // ---- A cifra no tempo da música (com o vídeo à vista)
+                            val pecaDaLinha = remember(itens) { pecaDeCadaLinha(itens, itens.lastOrNull()?.let { it.origem + it.nOrigem } ?: 0) }
+                            val ultimaCantada = remember(itens) { itens.indexOfLast { it.marcavel } }
+                            /** A peça acesa: seguindo a letra, a que está tocando; senão, a da linha de leitura. */
+                            fun acesa(): Int = if (seguindoLetra) linhaAcesa.intValue else atual
+                            fun pecaEm(y: Float): Int = itens.indices.firstOrNull { y >= topos[it] - 4f && y < topos[it] + alturas[it] + 4f } ?: -1
+                            fun linhasDa(peca: Int): IntRange = itens[peca].let { it.origem until it.origem + it.nOrigem }
+                            /** "Acertar" e depois o toque em [peca]: é ela que está tocando agora. */
+                            fun acertarEm(peca: Int) {
+                                val vv = video ?: return
+                                val t = vv.relogio.tempoMs(System.nanoTime()).coerceAtLeast(0L)
+                                val al = alinhamento
+                                if (al != null) {
+                                    val tp = tempoDaPecaPerto(al.marcas, linhasDa(peca), t + ajusteLetraMs)
+                                    if (tp >= 0) ajusteLetraMs = tp - t
+                                } else {
+                                    val px = rolagemParaLeitura(topos[peca], janela)
+                                    val antes = marcasNoTempo.filter { it.peca >= 0 }
+                                    marcasNoTempo = NoTempoDaGravacao.juntar(marcasNoTempo, MarcaNoTempo(t, peca, px))
+                                    // a segunda marca acerta também a velocidade (a do −/+ sai)
+                                    if (antes.any { kotlin.math.abs(it.tempoMs - t) >= NoTempoDaGravacao.ENTRE_MARCAS_MS }) velVideo = 0
+                                }
+                                acertando = false
+                                haptico.performHapticFeedback(HapticFeedbackType.LongPress)
+                                aviso = AvisoCifra("Pronto: a cifra segue a música a partir desta linha.", 3000, "acertar")
+                            }
+                            /** Seguindo a letra, um toque numa linha oferece pular a música para ela (nada pula sem querer). */
+                            fun oferecerIr(peca: Int) {
+                                val vv = video ?: return
+                                val al = alinhamento ?: return
+                                val t = vv.relogio.tempoMs(System.nanoTime()).coerceAtLeast(0L)
+                                val tp = tempoDaPecaPerto(al.marcas, linhasDa(peca), t + ajusteLetraMs)
+                                if (tp < 0) return
+                                val seg = ((tp - ajusteLetraMs - 300L) / 1000f).coerceAtLeast(0f)
+                                aviso = AvisoCifra("Pular a música para esta linha (${textoTempoVideo(seg)})?", 5000, "ir", "Ir") {
+                                    vv.irPara(seg)
+                                    aviso = null
+                                }
+                            }
+                            val tocar by rememberUpdatedState<(Offset) -> Unit>({ p ->
+                                val vv = video
+                                val peca = pecaEm(p.y)
+                                when {
+                                    vv == null || vv.escondido -> tocouNaCifra(p)
+                                    acertando -> if (peca >= 0 && itens[peca].marcavel) acertarEm(peca)
+                                    mapaAcordes.achar(p, alvoMinPx, folgaPx) != null || balao != null -> tocouNaCifra(p)
+                                    seguindoLetra && peca >= 0 && itens[peca].marcavel -> oferecerIr(peca)
+                                    else -> tocouNaCifra(p)
+                                }
+                            })
+                            // Segue o tempo do vídeo, quadro a quadro: a letra com tempo (linha acesa, rolagem suave,
+                            // salto direto na volta ao refrão) ou, sem ela, a reta no tempo da gravação. Nada recompõe:
+                            // só a rolagem anda e a linha acesa se redesenha. Mexeu com o dedo: para de seguir por 4 s.
+                            val alinhamentoAgora by rememberUpdatedState(alinhamento)
+                            val ajusteAgora by rememberUpdatedState(ajusteLetraMs)
+                            val marcasAgora by rememberUpdatedState(marcasNoTempo)
+                            val velEscolhida by rememberUpdatedState(velVideo)
+                            val pxPorVel by rememberUpdatedState<(Int) -> Float>({ k -> with(densidade) { (tam * 1.3f).toPx() } * linhasPorMinuto(k) / 60f })
+                            val reguaAgora by rememberUpdatedState(arrastandoRegua)
+                            val seguir = video?.takeIf { !it.escondido }
+                            LaunchedEffect(seguir, itens, janela) {
+                                val vv = seguir ?: return@LaunchedEffect
+                                var tAntes = Long.MIN_VALUE
+                                var soltoEm = 0L
+                                var antesQuadro = withFrameNanos { it }
+                                var linhaAntes = -2
+                                var continuaAntes = true
+                                var primeiro = true
+                                // letra com tempo que chegou, "Acertar", velocidade nova: reposiciona mesmo parado
+                                var modoAntes: Any? = null
+                                while (isActive) {
+                                    val quadro = withFrameNanos { it }
+                                    val dt = ((quadro - antesQuadro) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                                    antesQuadro = quadro
+                                    val agoraN = System.nanoTime()
+                                    val t = vv.relogio.tempoMs(agoraN)
+                                    if (t < 0) continue
+                                    val al = alinhamentoAgora
+                                    val maximo = rolagem.maxValue.toFloat()
+                                    var salto = false
+                                    val y = if (al != null) {
+                                        val pos = al.posicao(t + ajusteAgora, 500)
+                                        val peca = pecaDaLinha.getOrElse(pos.linha) { -1 }
+                                        if (linhaAcesa.intValue != peca) linhaAcesa.intValue = peca
+                                        if (pos.linha != linhaAntes) {
+                                            salto = !continuaAntes
+                                            linhaAntes = pos.linha
+                                        }
+                                        continuaAntes = pos.continua
+                                        rolagemParaLeitura(alturaDaLetra(pos, pecaDaLinha) { k -> topos[k] }, janela)
+                                    } else {
+                                        val fim = if (ultimaCantada >= 0) rolagemParaLeitura(topos[ultimaCantada], janela) else maximo
+                                        val durMs = (vv.duracao * 1000f).toLong()
+                                        val escolhida = if (velEscolhida > 0) pxPorVel(velEscolhida) / 1000f else 0f
+                                        val pxDe: (MarcaNoTempo) -> Float = { mk -> if (mk.peca in topos.indices) rolagemParaLeitura(topos[mk.peca], janela) else mk.px }
+                                        // sem a duração ainda, desce na velocidade da música até ela chegar
+                                        val k = NoTempoDaGravacao.inclinacao(marcasAgora, pxDe, durMs, fim, escolhida).takeIf { it > 0f }
+                                            ?: (pxPorVel(vel) / 1000f)
+                                        val eq = NoTempoDaGravacao.maisPerto(k * 1000f, Tamanhos.VEL_MIN..Tamanhos.VEL_MAX) { pxPorVel(it) }
+                                        if (velEquivalente.intValue != eq) velEquivalente.intValue = eq
+                                        NoTempoDaGravacao.posicao(t, marcasAgora, pxDe, durMs, fim, k, maximo)
+                                    }
+                                    val andando = vv.relogio.andando
+                                    if (rolagem.isScrollInProgress || reguaAgora) {
+                                        soltoEm = agoraN
+                                        continue
+                                    }
+                                    // parado: só vai atrás quando o tempo muda (pulo no player, voltar 10 s);
+                                    // tocando: 4 s depois do dedo sair da cifra
+                                    val modo = listOf(al, marcasAgora, ajusteAgora, velEscolhida)
+                                    val mudouModo = modo != modoAntes
+                                    modoAntes = modo
+                                    if (!andando && !primeiro && !mudouModo && kotlin.math.abs(t - tAntes) < 300L) continue
+                                    if (andando && agoraN - soltoEm < 4_000_000_000L) continue
+                                    val pulo = primeiro || !andando || kotlin.math.abs(t - tAntes) > 1500L
+                                    tAntes = t
+                                    primeiro = false
+                                    val alvo = y.coerceIn(0f, maximo)
+                                    val d = alvo - rolagem.value
+                                    try {
+                                        if (salto || pulo || kotlin.math.abs(d) > janela * 0.75f) {
+                                            rolagem.scrollTo(alvo.roundToInt())
+                                        } else {
+                                            rolagem.scrollBy(d * minOf(1f, dt * 10f))
+                                        }
+                                    } catch (e: CancellationException) {
+                                        // o dedo tomou a rolagem: só seguimos se a tela ainda está aberta
+                                        if (!isActive) throw e
+                                    }
+                                }
+                            }
                             val cedro = c.sup2
                             val bronze = c.bronze
-                            val margemEsq = with(densidade) { MARGEM_CIFRA.toPx() }
+                            // Passadas apagadas (com o vídeo, como nas letras de música), sem mexer no tamanho de nada.
+                            val apagarPassadas = comVideo
                             Column(
                                 Modifier.fillMaxSize().verticalScroll(rolagem)
                                     // o mapa dos acordes mede as linhas a partir daqui (o mesmo lugar em que o toque chega)
@@ -666,7 +1153,7 @@ fun CifraTela(
                                         }
                                     }
                                     .semantics {
-                                        if (rolar) {
+                                        if (rolar && !comVideo) {
                                             onClick(label = "Parar a rolagem") {
                                                 segurouNaCifra()
                                                 true
@@ -675,6 +1162,14 @@ fun CifraTela(
                                     }
                                     .padding(end = MARGEM_REGUA, top = 10.dp),
                             ) {
+                                // Leitor de tela: com o vídeo, cada frase da letra atende ao toque duplo (Acertar nela ou
+                                // pular a música para ela), como o toque na tela.
+                                val acaoNaLinha: String? = when {
+                                    !comVideo -> null
+                                    acertando -> "Acertar nesta linha"
+                                    seguindoLetra -> "Pular a música para esta linha"
+                                    else -> null
+                                }
                                 itens.forEachIndexed { ii, item ->
                                     val l = item.linhas.first()
                                     Column(
@@ -689,13 +1184,29 @@ fun CifraTela(
                                                 }
                                             }
                                             .then(
+                                                if (apagarPassadas) Modifier.graphicsLayer {
+                                                    val a = acesa()
+                                                    alpha = if (a >= 0 && ii < a) 0.6f else 1f
+                                                } else Modifier,
+                                            )
+                                            .then(
                                                 if (item.marcavel) {
                                                     Modifier.drawBehind {
                                                         // Linha atual: fundo Cedro e barra de bronze de 5 dp na esquerda (não depende só da cor).
-                                                        if (atual == ii) {
+                                                        if (acesa() == ii) {
                                                             val folga = 3.dp.toPx()
                                                             drawRect(cedro, Offset(0f, -folga), Size(size.width, size.height + folga * 2))
                                                             drawRect(bronze, Offset(0f, -folga), Size(5.dp.toPx(), size.height + folga * 2))
+                                                        }
+                                                    }
+                                                } else Modifier,
+                                            )
+                                            .then(
+                                                if (acaoNaLinha != null && item.marcavel) {
+                                                    Modifier.semantics {
+                                                        onClick(label = acaoNaLinha) {
+                                                            if (acertando) acertarEm(ii) else oferecerIr(ii)
+                                                            true
                                                         }
                                                     }
                                                 } else Modifier,
@@ -745,6 +1256,8 @@ fun CifraTela(
                                 }
                                 FimDaMusica {
                                     fimEm = -1
+                                    // com o vídeo, a música volta ao começo também
+                                    video?.takeIf { !it.escondido }?.irPara(0f)
                                     escopo.launch { if (anima) rolagem.animateScrollTo(0) else rolagem.scrollTo(0) }
                                 }
                             }
@@ -755,10 +1268,11 @@ fun CifraTela(
                             )
                             // Tom, capotraste ou tamanho mudaram: os acordes mudaram de nome ou de lugar, o balão fecha.
                             LaunchedEffect(itens, tam) { balao = null }
+                            val andandoAgora = rolar || video?.let { !it.escondido && it.tocando } == true
                             balao?.let { b ->
                                 BalaoDoAcorde(
                                     b, rolagem, constraints.maxWidth, constraints.maxHeight, instDiag, afinDiag, capo,
-                                    bemolSom = Acordes.bemolPara(tomBase, transp), preferirAcima = !rolar, ajustarRolagem = !rolar,
+                                    bemolSom = Acordes.bemolPara(tomBase, transp), preferirAcima = !andandoAgora, ajustarRolagem = !andandoAgora,
                                 ) { balao = null }
                             }
                         }
@@ -784,87 +1298,84 @@ fun CifraTela(
                         FaixaAcordes(acordes, instDiag, afinDiag, Modifier.background(c.barra).padding(horizontal = 8.dp, vertical = 4.dp))
                     }
                 }
-                // Dock perto do polegar, em duas faixas separadas por filete: TOM [−] G [+] e Ajustar; depois Rolar (bronze)
-                // e VELOCIDADE [−] 2 [+] com a escada de trastes. Rolando: uma faixa só, "Pausar" e a velocidade
-                // (o tom se troca parado; a velocidade se acerta enquanto a cifra desce). A faixa de baixo é a
-                // mesma nos dois: ao começar a rolar só a de cima sai, e o Pausar e o −/+ ficam no mesmo lugar.
-                val tom: @Composable () -> Unit = {
-                    AjustadorCifra(
-                        if (capo > 0) "Soa em" else "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
-                        descricao = (if (tomAtual.isNotEmpty()) (if (capo > 0) "Soa em $tomAtual" else rotuloTom(tomAtual)) + (descTransp?.let { ", $it" } ?: "") else "Tom") +
-                            (if (capo > 0) ", ${Capotraste.descrever(capo)}" else ""),
-                        menos = "Baixar meio tom", mais = "Subir meio tom", corValor = c.bronze,
-                        aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) }, possiveis = tomValores,
-                        embaixo = if (capo > 0) ({
-                            Text(
-                                "capotraste $capo", style = Tipo.apoio.copy(fontSize = spAte(13f, 1.15f), lineHeight = spAte(16f, 1.15f)),
-                                color = c.apoio, maxLines = 1, softWrap = false,
-                            )
-                        }) else null,
-                    )
-                }
-                val velocidade: @Composable () -> Unit = {
-                    AjustadorCifra(
-                        "Velocidade", "$vel", descricao = "Velocidade ${textoVelocidade(vel)}",
-                        menos = "Mais devagar", mais = "Mais rápido",
-                        podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
-                        aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
-                        possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" },
-                        embaixo = { EscadaDeTrastes(vel, anima) }, alvo = ALVO_DOCK,
-                    )
-                }
-                val descRolar = if (rolar) "Pausar a rolagem" else "Rolar a cifra sozinha"
-                // a largura do VELOCIDADE [−] 16 [+]: os dois botões, os vãos e a coluna do número (ou a escada)
-                val larguraVelocidade = ALVO_DOCK * 2 + 8.dp +
-                    maxOf(app.orfeu.ui.components.larguraMinimaDoValor((Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" }), 60.dp)
-                Column(
-                    Modifier.fillMaxWidth().background(c.sup)
-                        .drawBehind { drawLine(c.filete, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-                        // a altura anima presa embaixo: a faixa que fica (Rolar/Pausar) não sobe nem desce no meio
-                        .then(if (anima) Modifier.animateContentSize(tween(220), alignment = Alignment.BottomCenter) else Modifier)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (compacta) {
-                        // Uma faixa só. Parado: Rolar e Ajustar (o tom e a velocidade ficam no painel; o tom também no
-                        // cabeçalho). Rolando: Pausar e a velocidade. Tudo preso embaixo: rolando, a faixa cresce para
-                        // cima (o nome da velocidade), e o Pausar fica onde estava o Rolar, debaixo do dedo.
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            DockBotaoRolar(rolar, descRolar, Modifier.weight(1f)) { alternarRolagem() }
-                            // parado, o Ajustar tem a largura da velocidade: o Rolar e o Pausar têm a mesma largura
-                            if (rolar) velocidade() else BotaoAjustar(Modifier.width(larguraVelocidade).padding(bottom = 4.dp)) { ajustesAbertos = true }
-                        }
-                    } else {
-                        if (!rolar) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                tom()
-                                BotaoAjustar(Modifier.weight(1f)) { ajustesAbertos = true }
-                            }
-                            Filete()
-                        }
-                        // Rolar/Pausar e a velocidade afastados 14 dp: o polegar que procura o Pausar não muda a
-                        // velocidade sem querer.
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            DockBotaoRolar(rolar, descRolar, Modifier.weight(1f)) { alternarRolagem() }
-                            velocidade()
-                        }
-                    }
+                if (comDock) dock()
+            }
+        }
+    }
+
+    if (deitado && v != null && playerMovel != null) {
+        // Deitado (tela 9 da proposta): o vídeo à esquerda, no mínimo das regras, com a barrinha (e o dock, se couber)
+        // embaixo dele; a cifra ocupa a direita, com a linha de estado e o Acertar em cima.
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.width(larguraVideo).fillMaxHeight()) {
+                playerMovel(Modifier)
+                BarrinhaDoVideo(v)
+                if (dockNaEsquerda) {
+                    Spacer(Modifier.weight(1f))
+                    dock()
                 }
             }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(c.filete))
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                estado()
+                corpo(!dockNaEsquerda)
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxSize()) {
+            // Em pé (telas 5, 7 e 8): o vídeo em cima na largura toda (360 × 203 dp), a barrinha logo embaixo, fora
+            // dele, e a linha de estado; escondido, a faixa "Mostrar e ouvir" e a cifra de sempre.
+            if (v != null && playerMovel != null) {
+                playerMovel(Modifier)
+                if (v.escondido) FaixaVideoEscondido(v, fechar = { desligarVideo() }, estreita = telaEstreita) else {
+                    BarrinhaDoVideo(v)
+                    estado()
+                }
+            }
+            AnimatedVisibility(
+                !comVideo && (m == null || !rolar || topoAberto),
+                enter = if (anima) expandVertically(tween(220)) + fadeIn(tween(220)) else EnterTransition.None,
+                exit = if (anima) shrinkVertically(tween(220)) + fadeOut(tween(160)) else ExitTransition.None,
+            ) {
+                Cabecalho(
+                    m?.titulo, m?.artista.orEmpty().takeIf { m?.fonte != "pdf" && m?.fonte != "texto" }.orEmpty(), textoTom, extra, voltar, inicio,
+                    // vídeo escondido com o celular deitado: só o Voltar (a faixa "Mostrar e ouvir" já ocupa o alto)
+                    compacta = compacta, recolhido = v?.escondido == true && telaBaixa, anima = anima,
+                    // na tela compacta o tom só muda no painel (que cobre a cifra): não precisa reservar
+                    possiveis = if (compacta) emptyList() else cabecalhosPossiveis.map { it.first to it.second },
+                    // Salvar na barra de cima, como na página da música (antes ficava no painel de opções)
+                    salva = m?.let { salvaDe(it) != null },
+                    aoSalvar = { salvarOuTirar() },
+                )
+            }
+            corpo(true)
         }
     }
     }
 
     // Balão do acorde: rolando, some sozinho em 6 s (parado, fica até fechar); o Ajustar fecha o balão;
     // o voltar do celular fecha o balão antes de sair da cifra.
-    LaunchedEffect(balao, rolar) {
-        if (balao != null && rolar) {
+    val musicaTocando = video?.let { !it.escondido && it.tocando } == true
+    LaunchedEffect(balao, rolar, musicaTocando) {
+        if (balao != null && (rolar || musicaTocando)) {
             delay(6000)
             balao = null
         }
     }
-    LaunchedEffect(ajustesAbertos) { if (ajustesAbertos) balao = null }
+    LaunchedEffect(ajustesAbertos) {
+        if (ajustesAbertos) {
+            balao = null
+            // o painel sobe por cima do player: as regras do YouTube não deixam nada por cima dele tocando
+            video?.takeIf { !it.escondido && it.tocando }?.pausar()
+            acertando = false
+        }
+    }
     BackHandler(enabled = balao != null) { balao = null }
+    // "Acertar" esperando o toque na linha: o voltar do celular cancela (não sai da cifra)
+    BackHandler(enabled = acertando && balao == null) {
+        acertando = false
+        if (aviso?.tipo == "acertar") aviso = null
+    }
 
     // Ajustar: sobe por baixo com uma linha por ajuste (− valor + ou pílulas), e a cifra atrás muda na hora.
     // Fecha tocando fora, com o voltar do celular ou no Pronto. Tom, capotraste e velocidade ficam guardados na
@@ -1081,13 +1592,63 @@ fun CifraTela(
                 FileteAjuste()
                 // ---- OUVIR JUNTO: a cifra com o vídeo do YouTube (a gravação escolhida na página da música)
                 RotuloAjuste("Ouvir junto")
-                BotaoCartao(
-                    "Tocar com a música", Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17, icone = Icones.Video,
-                    descricao = "Tocar com a música: o vídeo do YouTube com a cifra embaixo",
-                ) {
-                    rolar = false
-                    ajustesAbertos = false
-                    ouvir(mp.copy(transposicao = transp, velocidade = velMusica, capotraste = capo))
+                val vv = video
+                if (vv == null) {
+                    // liga o vídeo aqui mesmo, em cima da cifra (a gravação escolhida na página da música, se houver)
+                    BotaoCartao(
+                        "Tocar com a música", Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17, icone = Icones.Video,
+                        descricao = "Tocar com a música: o vídeo do YouTube em cima da cifra",
+                    ) {
+                        ajustesAbertos = false
+                        val g = GravacaoEscolhida.de(mp.titulo, mp.artista)
+                        ligarVideo(mp, g?.video?.id.orEmpty(), g?.segundo ?: 0f)
+                    }
+                } else {
+                    vv.atual?.let { a ->
+                        Text(zeroLimpo(a.titulo), style = Tipo.corpoForte, color = c.texto)
+                        val sub = juntarInfo(listOf(a.canal, if (a.aoVivo) "ao vivo" else a.duracao))
+                        if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = Tipo.apoio, color = c.apoio)
+                    }
+                    Text(
+                        when (estadoLetra) {
+                            EstadoLetra.SEGUINDO -> "A letra acompanha a música: a linha que está tocando acende."
+                            EstadoLetra.PROCURANDO -> "Procurando a letra com tempo desta gravação…"
+                            EstadoLetra.SEM_INTERNET -> "Sem internet para achar a letra com tempo: a cifra desce no tempo da música."
+                            EstadoLetra.NO_TEMPO -> "Esta gravação não tem a letra com tempo: a cifra desce no tempo da música."
+                        },
+                        fontSize = spAte(16f, 1.3f), lineHeight = spAte(21f, 1.3f), color = c.apoio,
+                    )
+                    val outras = vv.videos.filter { it.id != vv.atual?.id && it.id !in vv.falhos }.take(5)
+                    if (outras.isNotEmpty()) {
+                        BotaoCartao(
+                            if (verOutrasGravacoes) "Esconder as outras gravações" else "Trocar a gravação (${outras.size})", Modifier.fillMaxWidth(),
+                            altura = ALVO_DOCK, fonte = 17, icone = Icones.Trocar, maxLinhas = 2,
+                        ) { verOutrasGravacoes = !verOutrasGravacoes }
+                        if (verOutrasGravacoes) {
+                            outras.forEach { g ->
+                                BotaoCartao(
+                                    juntarInfo(listOf(g.titulo, if (g.aoVivo) "ao vivo" else g.duracao)), Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17,
+                                    descricao = "Tocar com a gravação ${g.titulo}",
+                                ) {
+                                    verOutrasGravacoes = false
+                                    ajustesAbertos = false
+                                    vv.pausar()
+                                    vv.trocar(g)
+                                }
+                            }
+                        }
+                    }
+                    BotaoCartao("Abrir no app do YouTube", Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17, icone = Icones.Video, maxLinhas = 2) {
+                        vv.pausar()
+                        abrirNoYouTube(ctx, vv.atual?.id, consultaDe(mp))
+                    }
+                    BotaoCartao(
+                        "Fechar o vídeo", Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17, icone = Icones.Xis, maxLinhas = 2,
+                        descricao = "Fechar o vídeo: a cifra fica sem a música",
+                    ) {
+                        ajustesAbertos = false
+                        desligarVideo()
+                    }
                 }
                 if (grande) {
                     Spacer(Modifier.height(8.dp))

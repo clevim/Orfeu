@@ -116,6 +116,10 @@ import app.orfeu.data.SobreMusica
 import app.orfeu.data.Tamanhos
 import app.orfeu.data.Versao
 import app.orfeu.data.Video
+import app.orfeu.data.Casamento
+import app.orfeu.data.Lrclib
+import androidx.compose.ui.text.TextStyle
+import app.orfeu.data.RegistroLrclib
 import app.orfeu.data.afinacaoIndiceDosAcordes
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -326,6 +330,28 @@ fun MusicaTela(
     fun carregarVideos() {
         if (videos == null) pedidoVideos++
     }
+    // Letras com tempo (LRCLIB) da música, para marcar com ✓ as gravações cuja duração casa com uma delas ("a letra
+    // acompanha"). Só com o Ouvir junto ligado ou aberto (sai do celular só o nome, o cantor e, depois, a duração);
+    // o ✓ aparece quando a resposta chega, sem segurar nada.
+    var letrasComTempo by remember(url) { mutableStateOf<List<RegistroLrclib>?>(null) }
+    val querLetra = (ouvirJunto || verOuvir) && cifra != null && cifra?.fonte != "pdf"
+    LaunchedEffect(querLetra, nomeMusica, nomeArtista) {
+        if (!querLetra || letrasComTempo != null || nomeMusica.isBlank()) return@LaunchedEffect
+        letrasComTempo = try {
+            Lrclib.candidatos(nomeArtista, nomeMusica)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null
+        }
+    }
+    /** A gravação [v] tem letra com tempo que casa com ela? null: ainda não se sabe (ou sem a duração). */
+    fun letraAcompanha(v: Video?): Boolean? {
+        val l = letrasComTempo ?: return null
+        val d = Lrclib.segundosDe(v?.duracao.orEmpty())
+        if (v == null || d <= 0.0) return null
+        return Lrclib.casamento(l, d) == Casamento.ACOMPANHA
+    }
     val indicada = cifra?.youtubeId?.takeIf { it.isNotBlank() }
     val gravacao: Video? = escolhaVideo?.video ?: videos?.firstOrNull()
         ?: indicada?.let { Video(it, "Gravação indicada pela cifra", "") }
@@ -407,6 +433,7 @@ fun MusicaTela(
                     },
                     gravacao = gravacao,
                     ouvirJunto = ouvirJunto,
+                    letraAcompanha = letraAcompanha(gravacao) == true,
                     procurando = ouvirJunto && gravacao == null && erroVideos == null,
                     erroOuvir = erroVideos?.takeIf { gravacao == null },
                     ligarOuvir = { ligar ->
@@ -459,6 +486,7 @@ fun MusicaTela(
     if (verOuvir) {
         PainelOuvirJunto(
             videos = videos, erro = erroVideos, videoDaCifra = indicada.orEmpty(), escolhida = gravacao?.id, ligado = ouvirJunto,
+            acompanha = { v -> letraAcompanha(v) },
             consulta = consulta, coberto = perguntarRemover,
             ligar = { ligar -> ouvirJunto = ligar },
             tentar = { videos = null; pedidoVideos++ },
@@ -641,6 +669,8 @@ private fun ParaTocar(
     trocarAfinacao: () -> Unit,
     gravacao: Video?,
     ouvirJunto: Boolean,
+    /** a gravação tem letra com tempo que casa com ela (o ✓ "A letra acompanha a música") */
+    letraAcompanha: Boolean,
     procurando: Boolean,
     erroOuvir: String?,
     ligarOuvir: (Boolean) -> Unit,
@@ -721,6 +751,7 @@ private fun ParaTocar(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = apoio, color = if (erroOuvir != null) c.texto else c.apoio)
+                    if (ouvirJunto && letraAcompanha && erroOuvir == null) LetraComTempo("A letra acompanha a música", apoio)
                 }
                 Spacer(Modifier.width(8.dp))
                 Box(
@@ -953,6 +984,8 @@ private fun PainelOuvirJunto(
     videoDaCifra: String,
     escolhida: String?,
     ligado: Boolean,
+    /** a gravação tem letra com tempo (o ✓); null: ainda não se sabe */
+    acompanha: (Video) -> Boolean?,
     consulta: String,
     coberto: Boolean,
     ligar: (Boolean) -> Unit,
@@ -1131,6 +1164,11 @@ private fun PainelOuvirJunto(
                             modifier = Modifier.border(FILETE, c.filete, RoundedCornerShape(2.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
                         )
                     }
+                    when (acompanha(v)) {
+                        true -> LetraComTempo("Tem letra com tempo: a cifra acompanha", Tipo.apoio.copy(fontSize = spAte(16f, 1.3f), lineHeight = spAte(21f, 1.3f)))
+                        false -> Text("Sem letra com tempo: a cifra desce no tempo da música", style = Tipo.apoio, color = c.apoio)
+                        null -> Unit
+                    }
                 }
                 aviso?.let { Text(it, style = Tipo.apoio, color = c.apoio) }
                 BotaoCartao(
@@ -1154,6 +1192,7 @@ private fun PainelOuvirJunto(
                                 Text(zeroLimpo(v.titulo), style = Tipo.corpoForte.copy(fontSize = spAte(18f, 1.3f), lineHeight = spAte(24f, 1.3f)), color = c.texto, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                 val sub = juntarInfo(listOf(v.canal, if (v.aoVivo) "ao vivo" else v.duracao))
                                 if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = Tipo.apoio, color = c.apoio)
+                                if (acompanha(v) == true) LetraComTempo("Letra com tempo", Tipo.apoio)
                                 if (v.aoVivo) Peca("AO VIVO", Modifier.padding(top = 4.dp))
                             }
                         }
@@ -1181,5 +1220,16 @@ private fun PainelOuvirJunto(
                 }
             }
         }
+    }
+}
+
+/** "✓ A letra acompanha a música": o ✓ verde (marchetaria) e a frase; lido como uma coisa só. */
+@Composable
+private fun LetraComTempo(texto: String, estilo: TextStyle) {
+    val c = LocalCores.current
+    Row(Modifier.padding(top = 2.dp).semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icones.Check, contentDescription = null, tint = c.afinado, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(texto, style = estilo, color = c.afinado)
     }
 }

@@ -130,10 +130,16 @@ class FluxoMusicaTest {
         val midia = fonte("orfeu/ui/screens/Midia.kt")
         assumeTrue(main != null && midia != null)
         main!!; midia!!
-        assertTrue(main.contains("\"youtube?q={q}&id={id}&v={v}&t={t}\""))
+        // "Tocar com a música" abre a própria cifra com o vídeo, a gravação escolhida (v) e o segundo em que parou (t)
+        assertTrue(main.contains("\"cifra?url={url}&id={id}&m={m}&v={v}&t={t}\""))
         assertTrue(main.contains("GravacaoEscolhida.de("))
-        // a escolhida vem primeiro na lista do vídeo (antes tocava o primeiro resultado da busca)
+        // a tela do YouTube (só ouvir) continua aceitando uma gravação escolhida
+        assertTrue(main.contains("\"youtube?q={q}&v={v}&t={t}\""))
         assertTrue(midia.contains("LaunchedEffect(consulta, videoId) { if (consulta.isNotBlank() || videoId.isNotBlank()) buscar(videoId) }"))
+        // no vídeo da cifra, a escolhida (ou a indicada pela cifra) vem primeiro, antes da busca
+        val video = fonte("orfeu/ui/components/VideoDaCifra.kt")
+        assumeTrue(video != null)
+        assertTrue(video!!.contains("val primeiro = escolhida.ifBlank { indicada }"))
     }
 
     @Test fun ajustarNaCifraTemTudoQueOOpcoesTinha() {

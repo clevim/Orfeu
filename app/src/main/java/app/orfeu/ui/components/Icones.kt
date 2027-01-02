@@ -40,6 +40,15 @@ object Icones {
     /** Círculo como caminho (o PathParser não tem <circle>). */
     private fun circulo(cx: Float, cy: Float, r: Float) = "M${cx - r} ${cy}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0"
 
+    /** Mira: "Acertar" (a cifra acerta o passo com a música na linha tocada). */
+    val Alvo = icone("alvo", circulo(12f, 12f, 6.5f), cheio(circulo(12f, 12f, 1.8f)), "M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5")
+
+    /** Seta para baixo: "Esconder" o vídeo (ele recolhe para cima e some). */
+    val Abaixo = icone("abaixo", "M6 9.5l6 6 6-6")
+
+    /** Seta para cima: "Mostrar e ouvir" (o vídeo volta). */
+    val Acima = icone("acima", "M6 14.5l6-6 6 6")
+
     /** Casa: Início. */
     val Casa = icone("casa", "M4 11.5L12 5l8 6.5V20h-5.5v-5.5h-5V20H4z")
 

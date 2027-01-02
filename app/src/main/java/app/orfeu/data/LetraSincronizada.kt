@@ -208,6 +208,19 @@ object Lrclib {
     fun casamento(candidatos: List<RegistroLrclib>, duracaoVideoSeg: Double): Casamento =
         escolherPorDuracao(candidatos, duracaoVideoSeg)?.casamento ?: Casamento.NAO
 
+    /**
+     * A duração que a busca do YouTube mostra ("3:12", "1:02:03") em segundos; 0 quando não dá para ler
+     * ("", "ao vivo"). Serve antes de o player dizer a duração exata (onVideoDuration).
+     */
+    fun segundosDe(duracao: String): Double {
+        val p = duracao.trim().split(':')
+        if (p.size !in 2..3 || p.any { it.isEmpty() || !it.all { c -> c in '0'..'9' } }) return 0.0
+        if (p[0].length > 3 || p.drop(1).any { it.length != 2 }) return 0.0
+        val n = p.map { it.toLong() }
+        if (n.drop(1).any { it > 59 }) return 0.0
+        return n.fold(0L) { s, x -> s * 60 + x }.toDouble()
+    }
+
     // ---------- leitura das respostas ----------
 
     /** Um registro da resposta (objeto do /api/get ou item do /api/search); null se faltar o essencial. */

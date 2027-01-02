@@ -241,18 +241,22 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
     val rotaAtual = entrada?.destination?.route?.substringBefore('?')
     val rotas = remember(nav, trava) {
         Rotas(
-            abrirCifra = { url, id -> nav.abrir(trava, "cifra?url=${enc(url ?: "")}&id=${enc(id ?: "")}") },
+            abrirCifra = { url, id -> nav.abrir(trava, "cifra?url=${enc(url ?: "")}&id=${enc(id ?: "")}&m=&v=&t=") },
             abrirPdf = { m -> nav.abrir(trava, "pdf?id=${enc(m.id)}&url=${enc(m.url)}&titulo=${enc(m.titulo)}") },
             buscar = { q -> irAba(nav, "cifras?q=${enc(q)}") },
             afinar = { irAba(nav, "afinar") },
-            ouvir = { q -> nav.abrir(trava, "youtube?q=${enc(q)}&id=&v=&t=") },
+            ouvir = { q -> nav.abrir(trava, "youtube?q=${enc(q)}&v=&t=") },
             ajustes = { nav.abrir(trava, "ajustes") },
             voltar = { nav.voltarUma(trava) },
             detalhe = { a ->
                 val v = a.versoes.firstOrNull()
                 if (v != null) nav.abrir(trava, "musica?url=${enc(v.url)}&t=${enc(a.titulo)}&a=${enc(a.artista)}")
             },
-            ouvirCifra = { m -> nav.abrir(trava, rotaTocarJunto(m)) },
+            // a cifra com o vídeo em cima; um PDF (sem cifra do Orfeu) só ouve
+            ouvirCifra = { m ->
+                if (m.fonte == "pdf" || m.texto.isBlank() && m.url.isBlank()) nav.abrir(trava, "youtube?q=${enc(m.titulo)}&v=&t=")
+                else nav.abrir(trava, rotaTocarJunto(m))
+            },
             inicio = { nav.irInicio(trava) },
         )
     }
@@ -328,19 +332,24 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
                 composable("repertorio") { RepertorioTela(rotas) }
                 composable("ajustes") { AjustesTela(ajustes, mudar, { nav.voltarUma(trava) }, inicio = rotas.inicio) }
                 composable(
-                    "cifra?url={url}&id={id}",
+                    "cifra?url={url}&id={id}&m={m}&v={v}&t={t}",
                     arguments = listOf(
                         navArgument("url") { type = NavType.StringType; defaultValue = "" },
                         navArgument("id") { type = NavType.StringType; defaultValue = "" },
+                        // "Tocar com a música": a cifra abre com o vídeo em cima (a gravação v, do segundo t)
+                        navArgument("m") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("v") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("t") { type = NavType.StringType; defaultValue = "" },
                     ),
                 ) { e ->
                     val url = e.arguments?.getString("url").orEmpty().ifEmpty { null }
                     val id = e.arguments?.getString("id").orEmpty().ifEmpty { null }
                     CifraTela(
                         url, id, ajustes, voltar = { nav.voltarUma(trava) },
-                        // a cifra com o vídeo: a gravação escolhida na página da música, se houver
-                        ouvir = { m -> nav.abrir(trava, rotaTocarJunto(m)) },
                         inicio = rotas.inicio, mudarAjustes = mudar,
+                        comMusica = e.arguments?.getString("m") == "1",
+                        videoId = e.arguments?.getString("v").orEmpty().takeIf { RE_VIDEO.matches(it) }.orEmpty(),
+                        videoEm = e.arguments?.getString("t")?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 0f,
                     )
                 }
                 composable(
@@ -367,19 +376,16 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
                     )
                 }
                 composable(
-                    "youtube?q={q}&id={id}&v={v}&t={t}",
+                    "youtube?q={q}&v={v}&t={t}",
                     arguments = listOf(
                         navArgument("q") { type = NavType.StringType; defaultValue = "" },
-                        navArgument("id") { type = NavType.StringType; defaultValue = "" },
                         navArgument("v") { type = NavType.StringType; defaultValue = "" },
                         navArgument("t") { type = NavType.StringType; defaultValue = "" },
                     ),
                 ) { e ->
-                    val id = e.arguments?.getString("id").orEmpty()
-                    // achar() já olha o repertório e, se não estiver salva, a última cifra aberta.
-                    val m = if (id.isEmpty()) null else Repertorio.achar(id)
+                    // só ouvir (do Início): a cifra com o vídeo agora é a própria tela da cifra
                     YouTubeTela(
-                        e.arguments?.getString("q").orEmpty(), m, ajustes, { nav.voltarUma(trava) }, inicio = rotas.inicio,
+                        e.arguments?.getString("q").orEmpty(), { nav.voltarUma(trava) }, inicio = rotas.inicio,
                         videoId = e.arguments?.getString("v").orEmpty().takeIf { RE_VIDEO.matches(it) }.orEmpty(),
                         inicioEm = e.arguments?.getString("t")?.toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: 0f,
                     )
@@ -393,16 +399,17 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
 private val RE_VIDEO = Regex("^[A-Za-z0-9_-]{11}$")
 
 /**
- * Rota do Tocar junto (o vídeo com a cifra embaixo) para [m], com a gravação escolhida no Ouvir junto da página da
- * música (e onde a pessoa parou de ouvir). Guarda a cifra que está na tela para o vídeo mostrar a mesma (salva ou não).
+ * Rota do "Tocar com a música" para [m]: a própria tela da cifra, com o vídeo em cima (uma cifra só, com ou sem
+ * vídeo), a gravação escolhida no Ouvir junto da página da música e onde a pessoa parou de ouvir. A cifra não salva
+ * abre pelo endereço (a mesma versão, com as outras versões no Ajustar); a salva, pelo id.
  */
 private fun rotaTocarJunto(m: Musica): String {
-    Repertorio.ultima.value = m
-    val busca = if (m.artista.isNotEmpty()) "${m.titulo} ${m.artista}" else m.titulo
+    val salva = Repertorio.lista.value.firstOrNull { it.id == m.id }
     val g = GravacaoEscolhida.de(m.titulo, m.artista)
     val v = g?.video?.id.orEmpty()
     val t = g?.segundo?.takeIf { it > 0f }?.let { "%.1f".format(java.util.Locale.ROOT, it) }.orEmpty()
-    return "youtube?q=${enc(busca)}&id=${enc(m.id)}&v=${enc(v)}&t=${enc(t)}"
+    val url = salva?.url ?: m.url
+    return "cifra?url=${enc(url)}&id=${enc(salva?.id.orEmpty())}&m=1&v=${enc(v)}&t=${enc(t)}"
 }
 
 /** Vai para uma aba guardando o estado das outras (cada aba volta como estava). */

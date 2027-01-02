@@ -51,6 +51,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.foundation.BorderStroke
+import app.orfeu.ui.theme.BORDA
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import app.orfeu.data.Tamanhos
@@ -206,28 +209,42 @@ fun DockEscada(vel: Int) {
 /**
  * Botão principal do dock: "▶ Rolar" / "⏸ Pausar" em bronze. Nunca vira "R…": se o nome com o ícone ao lado
  * não couber na largura, o ícone vai para cima e o nome embaixo. [descricao] é o que o leitor de tela lê.
+ * Com o vídeo na cifra: [nome] "Começar", "Continuar" ou "Pausar" ([reservar]: todos os nomes que ele pode ter).
  */
 @Composable
-fun DockBotaoRolar(rolando: Boolean, descricao: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun DockBotaoRolar(
+    rolando: Boolean,
+    descricao: String,
+    modifier: Modifier = Modifier,
+    nome: String = if (rolando) "Pausar" else "Rolar",
+    reservar: List<String> = listOf("Pausar", "Rolar"),
+    habilitado: Boolean = true,
+    onClick: () -> Unit,
+) {
     val c = LocalCores.current
     val fonteToque = remember { MutableInteractionSource() }
     val estilo = Tipo.botao.copy(fontSize = spAte(19f, 1.3f), lineHeight = spAte(23f, 1.3f))
-    val nome = if (rolando) "Pausar" else "Rolar"
     val medidor = rememberTextMeasurer()
     BoxWithConstraints(modifier) {
-        // mede com o mais largo dos dois nomes: trocar Rolar por Pausar não muda o botão de jeito (nem de altura)
-        val precisa = remember(estilo) { listOf("Pausar", "Rolar").maxOf { medidor.measure(it, estilo, maxLines = 1, softWrap = false).size.width } } +
+        // mede com o mais largo dos nomes: trocar Rolar por Pausar não muda o botão de jeito (nem de altura)
+        val precisa = remember(estilo, reservar) { (reservar + nome).maxOf { medidor.measure(it, estilo, maxLines = 1, softWrap = false).size.width } } +
             with(LocalDensity.current) { (22 + 6 + 16 + 4).dp.toPx() }
         val empilhado = precisa > constraints.maxWidth
         Button(
             onClick = onClick,
+            enabled = habilitado,
             modifier = Modifier.toqueVivo(fonteToque).heightIn(min = 60.dp).then(if (constraints.hasBoundedWidth) Modifier.width(maxWidth) else Modifier)
                 .clearAndSetSemantics {
                     contentDescription = descricao
+                    if (!habilitado) disabled()
                     onClick { onClick(); true }
                 },
             shape = RoundedCornerShape(RAIO_BOTAO),
-            colors = ButtonDefaults.buttonColors(containerColor = c.bronze, contentColor = c.sobreBronze),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = c.bronze, contentColor = c.sobreBronze,
+                disabledContainerColor = Color.Transparent, disabledContentColor = c.apoio.copy(alpha = 0.6f),
+            ),
+            border = if (habilitado) null else BorderStroke(BORDA, c.linha),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
             interactionSource = fonteToque,
         ) {

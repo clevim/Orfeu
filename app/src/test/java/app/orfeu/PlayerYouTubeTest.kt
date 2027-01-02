@@ -81,8 +81,12 @@ class PlayerYouTubeTest {
             assertFalse("\"Preparando\" dentro do quadro do player", Regex("""CarregandoOrfeu\("Preparando o vídeo""").containsMatchIn(t))
             assertFalse("aspectRatio no player deixava 288 × 162 em 320 dp", t.contains("aspectRatio(16f / 9f)"))
         }
-        // escondido = pausado; a página da música pausa o player que sai da tela
-        assertTrue(midia.contains("fun esconder()") && Regex("""fun esconder\(\) \{\s+player\?\.pause\(\)""").containsMatchIn(midia))
+        // escondido = pausado (o vídeo da cifra, VideoDaCifra.kt); a página da música pausa o player que sai da tela
+        val video = fonte("orfeu/ui/components/VideoDaCifra.kt")
+        assumeTrue(video != null)
+        assertTrue(Regex("""fun esconder\(\) \{\s+player\?\.pause\(\)""").containsMatchIn(video!!))
+        assertTrue(video.contains("tamanhoDoPlayer("))
+        assertFalse(video.contains("aspectRatio(16f / 9f)"))
         assertTrue(musica.contains("vigiarVisibilidade"))
         assertTrue(musica.contains("playerPodeTocar(visivel)"))
     }

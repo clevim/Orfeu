@@ -907,26 +907,24 @@ private class CaixaPlayer {
     var vista: YouTubePlayerView? = null
 }
 
+/**
+ * "Ouvir no YouTube" (do Início): procurar um vídeo por texto ou voz e só ouvir, com Tocar, Do começo, outras
+ * gravações e Abrir no app. A cifra com o vídeo agora é a própria tela da cifra ("Tocar com a música"), com tudo
+ * dela (ver VideoDaCifra.kt); aqui não há cifra.
+ */
 @Composable
 fun YouTubeTela(
     consulta: String,
-    musica: Musica?,
-    ajustes: Ajustes,
     voltar: () -> Unit,
     inicio: () -> Unit = voltar,
-    /** a gravação escolhida no Ouvir junto da página da música: toca ela (e não o primeiro resultado da busca) */
+    /** uma gravação já escolhida: toca ela (e não o primeiro resultado da busca) */
     videoId: String = "",
-    /** onde a pessoa parou de ouvir essa gravação na página (segundos): continua dali */
+    /** onde a pessoa parou de ouvir essa gravação (segundos): continua dali */
     inicioEm: Float = 0f,
 ) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val dono = LocalLifecycleOwner.current
-    val densidade = LocalDensity.current
-    val ultima by Repertorio.ultima.collectAsState()
-    // A última cifra aberta traz a transposição que a pessoa estava usando, mesmo sem salvar.
-    val cifra = ultima?.takeIf { musica != null && it.id == musica.id } ?: musica
-    val comCifra = cifra != null && cifra.texto.isNotEmpty()
     // Saveable: ao girar o celular, o que a pessoa escreveu na busca do YouTube continua no campo.
     var q by rememberSaveable { mutableStateOf(consulta) }
     var videos by remember { mutableStateOf<List<Video>>(emptyList()) }
@@ -942,30 +940,10 @@ fun YouTubeTela(
     var comecou by remember { mutableStateOf(false) }
     var busca by remember { mutableStateOf<Job?>(null) }
     val caixa = remember { CaixaPlayer() }
-    // Regras do YouTube: o player não toca escondido. "Esconder" pausa e guarda onde parou; "Mostrar e ouvir"
-    // devolve o player inteiro e só então continua. [segundo]: o tempo do vídeo, a cada 100 ms.
-    var escondido by remember { mutableStateOf(false) }
-    var segundo by remember { mutableFloatStateOf(0f) }
-    var paradoEm by remember { mutableFloatStateOf(0f) }
-    var tocarAoMostrar by remember { mutableStateOf(false) }
     /** Muda quando o WebView do player cai: a vista é trocada por uma nova (ver [tratarQuedaDoWebView]). */
     var vidaPlayer by remember { mutableIntStateOf(0) }
     val escopo = rememberCoroutineScope()
-    // Cifra embaixo do vídeo: tom e rolagem automática, como na tela da cifra.
-    var transp by remember(cifra?.id) { mutableIntStateOf(Acordes.normalizarTransposicao(cifra?.transposicao ?: 0)) }
-    var rolar by remember { mutableStateOf(false) }
-    val rolagem = rememberScrollState()
     ManterTelaAcesa()
-    // Balão do acorde tocado na cifra (o mesmo da tela da cifra): não para a rolagem; rolando, some em 6 s.
-    var balao by remember { mutableStateOf<AcordeTocado?>(null) }
-    val mapaAcordes = remember { MapaDeAcordes() }
-    LaunchedEffect(balao, rolar) {
-        if (balao != null && rolar) {
-            delay(6000)
-            balao = null
-        }
-    }
-    BackHandler(enabled = balao != null) { balao = null }
 
     fun tocar(v: Video) {
         atual = v
@@ -1005,9 +983,9 @@ fun YouTubeTela(
                 Result.failure(e)
             }
             buscando = false
-            // A escolhida na página vem primeiro: sem internet para a busca, ela sozinha ainda toca.
+            // A escolhida vem primeiro: sem internet para a busca, ela sozinha ainda toca.
             val achados = if (primeiro.isBlank()) r.getOrNull()
-            else listOf(r.getOrNull()?.firstOrNull { it.id == primeiro } ?: Video(primeiro, musica?.titulo?.ifBlank { null } ?: "Gravação escolhida", "Gravação escolhida")) +
+            else listOf(r.getOrNull()?.firstOrNull { it.id == primeiro } ?: Video(primeiro, "Gravação escolhida", "Gravação escolhida")) +
                 r.getOrNull().orEmpty().filter { it.id != primeiro }
             when {
                 achados == null -> erro = "Não consegui falar com o YouTube. Confira a internet e tente buscar de novo."
@@ -1030,10 +1008,7 @@ fun YouTubeTela(
 
             override fun onStateChange(youTubePlayer: YouTubePlayer, state: PlayerConstants.PlayerState) {
                 when (state) {
-                    // escondido o player não toca (nem o que começou sozinho ao carregar)
-                    PlayerConstants.PlayerState.PLAYING -> if (escondido) {
-                        youTubePlayer.pause()
-                    } else {
+                    PlayerConstants.PlayerState.PLAYING -> {
                         tocando = true
                         comecou = true
                     }
@@ -1049,8 +1024,6 @@ fun YouTubeTela(
             // com "Confira a internet"). Os erros novos do YouTube (152, 153: "Este vídeo não está
             // disponível" dentro de apps) chegam como UNKNOWN.
             override fun onError(youTubePlayer: YouTubePlayer, error: PlayerConstants.PlayerError) = pularAtual()
-
-            override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) { segundo = second }
         }
     }
 
@@ -1069,7 +1042,7 @@ fun YouTubeTela(
         onDispose { dono.lifecycle.removeObserver(obs) }
     }
 
-    // A gravação escolhida na página continua de onde a pessoa parou (uma vez só; as outras começam do zero).
+    // A gravação escolhida continua de onde a pessoa parou (uma vez só; as outras começam do zero).
     var inicioPendente by remember { mutableStateOf(videoId.isNotBlank() && inicioEm > 0f) }
     LaunchedEffect(consulta, videoId) { if (consulta.isNotBlank() || videoId.isNotBlank()) buscar(videoId) }
     LaunchedEffect(atual, carga, player) {
@@ -1078,11 +1051,6 @@ fun YouTubeTela(
         comecou = false
         val de = if (inicioPendente && v.id == videoId) inicioEm else 0f
         inicioPendente = false
-        // escondido, só deixa pronto (sem tocar); toca ao mostrar
-        if (escondido) {
-            p.cueVideo(v.id, de)
-            return@LaunchedEffect
-        }
         p.loadVideo(v.id, de)
         // Carregou e em 10 s não começou a tocar (travado, ou bloqueado sem avisar): próxima versão.
         delay(10_000)
@@ -1090,61 +1058,9 @@ fun YouTubeTela(
     }
     val falar = lancadorVoz { q = it; buscar() }
 
-    // ---- Tom e rolagem da cifra
-    val tomBase = cifra?.let { m -> m.tom.ifEmpty { Acordes.acordesDoTexto(m.texto, 0).firstOrNull().orEmpty() } }.orEmpty()
-    // Capotraste da música (o mesmo da tela da cifra): a cifra mostra o desenho tocado (tom − capo);
-    // o tom escrito continua sendo o que soa.
-    val capo = (cifra?.capotraste ?: 0).coerceIn(0, 11)
-    val transpForma = Acordes.normalizarTransposicao(transp - capo)
-    val bemol = Acordes.bemolPara(tomBase, transpForma)
-    val tomAtual = if (cifra != null && cifra.tom.isNotEmpty()) Acordes.transpor(cifra.tom, transp, Acordes.bemolPara(cifra.tom, transp)) else ""
-    val tamSp = Tamanhos.cifraSp[ajustes.fonte.coerceIn(0, Tamanhos.cifraSp.size - 1)]
-    var vel by remember(cifra?.id, ajustes.velocidade) {
-        mutableIntStateOf((cifra?.velocidade?.takeIf { it in Tamanhos.VEL_MIN..Tamanhos.VEL_MAX } ?: ajustes.velocidade).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX))
-    }
-    val tam = spCifra(tamSp)
-    val pxPorSegundo = with(densidade) { (tam * 1.3f).toPx() } * linhasPorMinuto(vel) / 60f
-    RolarSozinho(rolar, rolagem, pxPorSegundo) { rolar = false }
-
-    /** Muda o tom e guarda (no repertório, se salva; e na última aberta, para a tela da cifra voltar igual). */
-    fun mudarTom(d: Int) {
-        val m = cifra ?: return
-        transp = Acordes.normalizarTransposicao(transp + d)
-        val nova = m.copy(transposicao = transp)
-        if (Repertorio.ultima.value?.id == m.id) Repertorio.ultima.value = Repertorio.ultima.value?.copy(transposicao = transp)
-        val salva = Repertorio.lista.value.firstOrNull { it.id == m.id || (m.url.isNotEmpty() && it.url == m.url) }
-        if (salva != null) escopo.launch { Repertorio.salvar(salva.copy(transposicao = nova.transposicao)) }
-    }
-
-    /** Muda a velocidade da rolagem e, se a música está no repertório, guarda só para ela. */
-    fun mudarVelocidade(d: Int) {
-        vel = (vel + d).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX)
-        val nova = vel
-        val m = cifra ?: return
-        val salva = Repertorio.lista.value.firstOrNull { it.id == m.id || (m.url.isNotEmpty() && it.url == m.url) } ?: return
-        escopo.launch { Repertorio.salvar(salva.copy(velocidade = nova)) }
-    }
-
-    /** Esconde o vídeo: a música para junto (as regras do YouTube não deixam tocar com o player escondido). */
-    fun esconder() {
-        player?.pause()
-        tocando = false
-        paradoEm = segundo
-        tocarAoMostrar = false
-        escondido = true
-    }
-
-    /** Mostra o vídeo inteiro de novo e, com [ouvir], continua de onde parou quando ele já estiver todo à vista. */
-    fun mostrar(ouvir: Boolean) {
-        tocarAoMostrar = ouvir
-        escondido = false
-    }
-
     fun tocarOuPausar() {
         val p = player
-        if (escondido) {
-            mostrar(true)
-        } else if (p != null && atual != null) {
+        if (p != null && atual != null) {
             if (tocando) p.pause() else p.play()
             tocando = !tocando
         }
@@ -1192,35 +1108,18 @@ fun YouTubeTela(
         }
     }
 
-    val anima = animacoesLigadas()
-    // o quanto do player está à mostra (1 = inteiro; 0 = escondido, pausado)
-    val mostra by animateFloatAsState(if (escondido && comCifra) 0f else 1f, tween(if (anima) 220 else 0), label = "mostraVideo")
-    LaunchedEffect(escondido) {
-        if (!escondido && tocarAoMostrar) {
-            // espera o player aparecer inteiro antes de tocar
-            delay(if (anima) 260 else 0)
-            tocarAoMostrar = false
-            player?.let { p -> if (atual != null) { p.play(); tocando = true } }
-        }
-    }
     val grande = letraGrande()
-    val letra130 = densidade.fontScale >= 1.3f
-    val preparando = atual != null && !comecou && atual?.id !in falhos && !escondido && erro == null
+    val preparando = atual != null && !comecou && atual?.id !in falhos && erro == null
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BarraVoltarInicio(voltar, inicio, textoVoltar = if (musica != null) "Voltar à cifra" else "Voltar")
-            if (!comCifra) {
-                TituloTela("Ouvir no YouTube")
-                CampoBusca(q, { q = it }, { buscar() }, falar, ajuda = "Nome da música no YouTube")
-            }
+            BarraVoltarInicio(voltar, inicio)
+            TituloTela("Ouvir no YouTube")
+            CampoBusca(q, { q = it }, { buscar() }, falar, ajuda = "Nome da música no YouTube")
         }
-        // O vídeo fica parado em cima; só o que está embaixo dele rola (a cifra não leva o vídeo embora).
-        // Regras do YouTube: no mínimo 200 × 200 dp (com a cifra, a largura toda: 360 × 203), nada do Orfeu por cima
-        // (sem borda, sem canto cortado, o "Preparando" fica embaixo) e escondido = pausado.
-        Box(
-            (if (comCifra) Modifier.fillMaxWidth() else Modifier.padding(horizontal = 16.dp).fillMaxWidth())
-                .clipToBounds().tamanhoDoPlayer(mostra).background(c.ilha().boca),
-        ) {
+        // O vídeo fica parado em cima; só o que está embaixo dele rola.
+        // Regras do YouTube: no mínimo 200 × 200 dp, nada do Orfeu por cima (sem borda, sem canto cortado, o
+        // "Preparando" fica embaixo).
+        Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clipToBounds().tamanhoDoPlayer().background(c.ilha().boca)) {
             // Sem vídeo escolhido ainda, o quadro mostra o aviso no lugar do player (não por cima dele).
             if (atual == null) {
                 AvisoPlayer(
@@ -1259,191 +1158,50 @@ fun YouTubeTela(
                 )
             }
         }
-        if (comCifra && cifra != null) {
-            // Escondido: no lugar do vídeo, a faixa com onde a música parou e o botão que mostra e continua.
-            AnimatedVisibility(
-                escondido,
-                enter = if (anima) expandVertically(tween(220)) + fadeIn(tween(220)) else EnterTransition.None,
-                exit = if (anima) shrinkVertically(tween(220)) + fadeOut(tween(160)) else ExitTransition.None,
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().background(c.barra).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // com a letra grande sem o ícone e em até duas linhas ("Mostrar …" não diz o que faz)
-                    BotaoOuro(
-                        "Mostrar e ouvir", Modifier.weight(1f), 56.dp, 18, icone = if (grande) null else Icones.Expandir, maxLinhas = 2,
-                        descricao = "Mostrar o vídeo e continuar a música de ${textoTempoVideo(paradoEm)}",
-                    ) { mostrar(true) }
-                    Column(Modifier.clearAndSetSemantics { }) {
-                        Text("PARADA EM", style = estiloCota(13f, 1.15f), color = c.apoio, maxLines = 1, softWrap = false)
-                        Text(textoTempoVideo(paradoEm), style = Tipo.numeroGrande.copy(fontSize = spAte(22f, 1.15f), lineHeight = spAte(26f, 1.15f)), color = c.texto, maxLines = 1, softWrap = false)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // embaixo do player, fora dele: "Preparando o vídeo…" (a linha fica vazia quando ele fica pronto)
+            LinhaDoPlayer(if (preparando) "Preparando o vídeo…" else null, listOf("Preparando o vídeo…"), Modifier.fillMaxWidth())
+            atual?.let { v ->
+                // Um vídeo que não toca passa sozinho para o próximo: o nome tem a altura do maior da lista, e os
+                // botões Tocar e Do começo não pulam na troca.
+                val estTitulo = TextStyle(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold)
+                val estSub = TextStyle(fontSize = 16.sp)
+                val subDe = { x: Video -> listOf(x.canal, x.duracao).filter { it.isNotEmpty() }.joinToString(" · ") }
+                val estados = remember(videos, v) {
+                    (videos + v).distinct().map { x -> listOfNotNull(PecaTexto(x.titulo, estTitulo), subDe(x).takeIf { it.isNotEmpty() }?.let { PecaTexto(it, estSub) }) }
+                }
+                ReservaDeTexto(estados, Modifier.fillMaxWidth()) {
+                    Column {
+                        Text(zeroLimpo(v.titulo), style = estTitulo, color = c.texto)
+                        val sub = subDe(v)
+                        if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = estSub, color = c.apoio)
                     }
                 }
             }
-            // Nome e tom fixos entre o vídeo e a cifra, com o botão de esconder o vídeo (esconder pausa a música).
-            // Enquanto o vídeo carrega, a linha do tom diz "Preparando o vídeo…" (fora do player, no mesmo lugar).
-            // (com a altura do botão mesmo sem ele: ao esconder, a cifra não sobe uns dp a mais)
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    TituloMusica(cifra.titulo, maxLinhas = 1)
-                    val tomTexto = juntarInfo(listOfNotNull(rotuloTom(tomAtual).ifEmpty { null }, if (capo > 0) Capotraste.descrever(capo) else null))
-                    // frase curta (com a letra a partir de 130%, mais curta ainda): "Preparando o vídeo…" quebrava em
-                    // duas linhas em 320 dp e tirava uma linha da cifra
-                    val textoPreparando = if (letra130) "Abrindo…" else "Abrindo o vídeo…"
-                    val linha = if (preparando) textoPreparando else tomTexto
-                    TextoEstavel(
-                        linha, listOf(tomTexto, textoPreparando), style = TextStyle(fontSize = spAte(16f, 1.3f), lineHeight = spAte(20f, 1.3f)),
-                        color = c.apoio, maxLinhas = 2, modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                // Escondido, quem mostra é a faixa logo acima: o botão daqui sai e o nome da música ganha o lugar.
-                // Com a letra a partir de 130% sem o ícone (o nome da música precisa do lugar).
-                if (!escondido) {
-                    Spacer(Modifier.width(8.dp))
-                    BotaoCartao(
-                        "Esconder", altura = 56.dp, fonte = 17, maxLinhas = 1, icone = if (letra130) null else Icones.Recolher,
-                        descricao = "Esconder o vídeo (a música para)",
-                    ) { esconder() }
-                }
-            }
-            val alvoMinPx = with(densidade) { ALVO_MIN.toPx() }
-            val folgaPx = with(densidade) { 6.dp.toPx() }
-            val tocouNaCifra by rememberUpdatedState<(Offset) -> Unit>({ p ->
-                val achado = mapaAcordes.achar(p, alvoMinPx, folgaPx)
-                when {
-                    // num acorde: abre (ou troca) o balão, sem parar a rolagem
-                    achado != null -> balao = achado
-                    balao != null -> balao = null
-                    // tocar na cifra enquanto ela rola pausa a rolagem
-                    rolar -> rolar = false
-                }
-            })
-            LaunchedEffect(transpForma, tamSp) { balao = null }
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rolagem)
-                    .onPlaced { mapaAcordes.base = it }
-                    // toque curto (o botão, o campo e o toque que arrasta a cifra ficam com quem é deles)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            val baixo = awaitFirstDown(requireUnconsumed = false)
-                            val solto = withTimeoutOrNull(400L) { waitForUpOrCancellation() }
-                            if (solto != null) tocouNaCifra(baixo.position)
+            // Sem vídeo escolhido os dois botões não fazem nada: ficam apagados (antes pareciam ligados).
+            val pronto = player != null && atual != null
+            ParDeBotoes(
+                { botaoVideo(it, !grande) },
+                {
+                    BotaoCartao("Do começo", it, 52.dp, 17, habilitado = pronto, icone = Icones.Recomecar, maxLinhas = 1) {
+                        val p = player
+                        if (p != null && atual != null) {
+                            p.seekTo(0f)
+                            p.play()
+                            tocando = true
                         }
                     }
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                aviso?.let { Text(it, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio) }
-                erro?.let { CaixaAviso(it) }
-                CifraSemCaixa(cifra.texto, transpForma, bemol, tamSp, mapa = mapaAcordes) { balao = it }
-                Spacer(Modifier.heightIn(min = 16.dp))
-                atual?.let { v ->
-                    Text(zeroLimpo("Vídeo: ${v.titulo}"), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
-                }
-                botaoYouTube()
-                outrasVersoes()
-                Cota("Procurar outro vídeo", Modifier.padding(top = 6.dp))
-                CampoBusca(q, { q = it }, { buscar() }, falar, ajuda = "Nome da música no YouTube")
-                Spacer(Modifier.heightIn(min = 24.dp))
-            }
-            balao?.let { b ->
-                BalaoDoAcorde(
-                    b, rolagem, constraints.maxWidth, constraints.maxHeight, instrumentoValido(ajustes.instrumentoAcordes),
-                    ajustes.indiceAfinacao(instrumentoValido(ajustes.instrumentoAcordes)), capo,
-                    bemolSom = Acordes.bemolPara(tomBase, transp), preferirAcima = !rolar, ajustarRolagem = !rolar,
-                ) { balao = null }
-            }
-            }
-            // Dock igual ao da tela da cifra, no alcance do polegar: TOM [−] G [+] e o vídeo; depois "▶ Rolar" (bronze)
-            // e VELOCIDADE [−] 3 [+] com a escada de trastes. Com capotraste, o tom diz "Soa em" e a casa embaixo.
-            Column(
-                Modifier.fillMaxWidth().background(c.sup)
-                    .drawBehind { drawLine(c.filete, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DockAjustador(
-                        if (capo > 0) "Soa em" else "Tom", tomAtual.ifEmpty { if (transp == 0) "—" else (if (transp > 0) "+$transp" else "$transp") },
-                        descricao = (if (tomAtual.isNotEmpty()) rotuloTom(tomAtual) else "Tom") + (if (capo > 0) ", ${Capotraste.descrever(capo)}" else ""),
-                        menos = "Baixar meio tom", mais = "Subir meio tom", corValor = c.bronze,
-                        aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
-                        possiveis = (-11..11).map { Acordes.normalizarTransposicao(it) }.distinct().map { t ->
-                            if (cifra.tom.isNotEmpty()) Acordes.transpor(cifra.tom, t, Acordes.bemolPara(cifra.tom, t)) else if (t == 0) "—" else (if (t > 0) "+$t" else "$t")
-                        },
-                        embaixo = if (capo > 0) ({ Text(zeroLimpo("CAPO $capo"), style = estiloCota(14f, 1.1f), color = c.apoio, maxLines = 1, softWrap = false) }) else null,
-                    )
-                    val pronto = player != null && atual != null
-                    // O ícone só entra quando cabe com o nome inteiro (em 320 dp com 130% virava "To…").
-                    BoxWithConstraints(Modifier.weight(1f)) {
-                        val comIcone = !grande && maxWidth >= 128.dp
-                        BotaoOuro(
-                            if (tocando) "Pausar" else "Tocar", Modifier.fillMaxWidth(), 52.dp, 18, habilitado = pronto,
-                            descricao = if (tocando) "Pausar o vídeo" else "Tocar o vídeo",
-                            icone = if (!comIcone) null else if (tocando) Icones.Pausar else Icones.Video, maxLinhas = 1,
-                        ) { tocarOuPausar() }
-                    }
-                }
-                Filete()
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DockBotaoRolar(rolar, if (rolar) "Pausar a rolagem da cifra" else "Rolar a cifra sozinha", Modifier.weight(1f)) { rolar = !rolar }
-                    DockAjustador(
-                        "Velocidade", "$vel", descricao = "Velocidade ${textoVelocidade(vel)}", menos = "Mais devagar", mais = "Mais rápido",
-                        podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
-                        aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
-                        possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" },
-                        embaixo = { DockEscada(vel) },
-                    )
-                }
-            }
-        } else {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // embaixo do player, fora dele: "Preparando o vídeo…" (a linha fica vazia quando ele fica pronto)
-                LinhaDoPlayer(if (preparando) "Preparando o vídeo…" else null, listOf("Preparando o vídeo…"), Modifier.fillMaxWidth())
-                atual?.let { v ->
-                    // Um vídeo que não toca passa sozinho para o próximo: o nome tem a altura do maior da lista, e os
-                    // botões Tocar e Do começo não pulam na troca.
-                    val estTitulo = TextStyle(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold)
-                    val estSub = TextStyle(fontSize = 16.sp)
-                    val subDe = { x: Video -> listOf(x.canal, x.duracao).filter { it.isNotEmpty() }.joinToString(" · ") }
-                    val estados = remember(videos, v) {
-                        (videos + v).distinct().map { x -> listOfNotNull(PecaTexto(x.titulo, estTitulo), subDe(x).takeIf { it.isNotEmpty() }?.let { PecaTexto(it, estSub) }) }
-                    }
-                    ReservaDeTexto(estados, Modifier.fillMaxWidth()) {
-                        Column {
-                            Text(zeroLimpo(v.titulo), style = estTitulo, color = c.texto)
-                            val sub = subDe(v)
-                            if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = estSub, color = c.apoio)
-                        }
-                    }
-                }
-                // Sem vídeo escolhido os dois botões não fazem nada: ficam apagados (antes pareciam ligados).
-                val pronto = player != null && atual != null
-                ParDeBotoes(
-                    { botaoVideo(it, !grande) },
-                    {
-                        BotaoCartao("Do começo", it, 52.dp, 17, habilitado = pronto, icone = Icones.Recomecar, maxLinhas = 1) {
-                            val p = player
-                            if (p != null && atual != null) {
-                                p.seekTo(0f)
-                                p.play()
-                                tocando = true
-                            }
-                        }
-                    },
-                    // Medidos: em 320 e 360 dp com a letra em 130% o segundo virava "Do com…"; sem caber, um embaixo do outro.
-                    // mede com o rótulo mais largo ("Pausar"): o vídeo começar a tocar não troca lado a lado por empilhado
-                    rotulos = "Pausar" to "Do começo", fonte = 18,
-                )
-                if (buscando) CarregandoOrfeu("Procurando vídeos…", compacto = true)
-                aviso?.let { Text(it, fontSize = 18.sp, lineHeight = 24.sp, color = c.apoio) }
-                erro?.let { CaixaAviso(it) }
-                botaoYouTube()
-                outrasVersoes()
-                Text("Os vídeos tocam pelo player oficial do YouTube.", fontSize = 14.sp, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-            }
+                },
+                // Medidos: em 320 e 360 dp com a letra em 130% o segundo virava "Do com…"; sem caber, um embaixo do outro.
+                // mede com o rótulo mais largo ("Pausar"): o vídeo começar a tocar não troca lado a lado por empilhado
+                rotulos = "Pausar" to "Do começo", fonte = 18,
+            )
+            if (buscando) CarregandoOrfeu("Procurando vídeos…", compacto = true)
+            aviso?.let { Text(it, fontSize = 18.sp, lineHeight = 24.sp, color = c.apoio) }
+            erro?.let { CaixaAviso(it) }
+            botaoYouTube()
+            outrasVersoes()
+            Text("Os vídeos tocam pelo player oficial do YouTube.", fontSize = 14.sp, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
     }
 }
