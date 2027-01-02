@@ -94,7 +94,7 @@ class PlayerYouTubeTest {
         cifra!!
         val dock = cifra.substringAfter("val velocidade: @Composable () -> Unit = {").substringBefore("// Balão do acorde")
         // rolando (faixa de baixo, nos dois tamanhos de tela): o Pausar e a velocidade; o tom só parado
-        assertTrue(dock.contains("if (rolar) velocidade() else BotaoOpcoes"))
+        assertTrue(dock.contains("if (rolar) velocidade() else BotaoAjustar"))
         assertTrue(Regex("""if \(!rolar\) \{\s+Row\([^\n]*\n\s+tom\(\)""").containsMatchIn(dock))
         assertTrue(Regex("""DockBotaoRolar\(rolar, descRolar, Modifier\.weight\(1f\)\) \{ alternarRolagem\(\) \}\s+velocidade\(\)""").containsMatchIn(dock))
         // os −/+ da velocidade com 56 dp

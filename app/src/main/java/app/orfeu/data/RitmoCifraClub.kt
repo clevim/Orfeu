@@ -101,6 +101,34 @@ object RitmoCifraClub {
     }
 
     /**
+     * O ritmo que a página da música mostra: o da parte "Ritmo Padrão" (ou "Padrão"), senão o primeiro que tenha
+     * andamento ou compasso. null quando o site não mandou nenhum.
+     */
+    fun principal(ritmos: List<Ritmo>): Ritmo? {
+        val uteis = ritmos.filter { it.bpm != null || it.tempos != null }
+        return uteis.firstOrNull { Texto.normalizar(it.parte).contains("padrao") } ?: uteis.firstOrNull()
+    }
+
+    /**
+     * "87 bpm · 3 tempos", "87 bpm" ou "3 tempos": só o que o site disse com clareza. null sem andamento nem compasso.
+     *
+     * A batida em setas (↓ ↓ ↑ ↑ ↓ ↑) NÃO sai daqui, de propósito. O [Ritmo.padrao] que o site manda é uma lista
+     * curta de números (nas respostas vistas, [7, 23] para a música inteira, tanto na API quanto na página). Dois
+     * números não são um golpe por tempo nem por meio tempo (uma levada de 4 tempos tem 8 golpes ou mais): parecem
+     * códigos de desenhos guardados no próprio Cifra Club (ou números que juntam vários golpes), e o site não documenta
+     * como ler. Mostrar setas a partir de um palpite ensinaria a batida errada: por isso só o andamento e o compasso,
+     * e a levada parecida do Aprender com "confira" (ver [sugerirLevada]).
+     */
+    fun resumo(r: Ritmo?): String? {
+        if (r == null) return null
+        val partes = listOfNotNull(
+            r.bpm?.let { "$it bpm" },
+            r.tempos?.let { if (it == 1) "1 tempo" else "$it tempos" },
+        )
+        return if (partes.isEmpty()) null else partes.joinToString(" · ")
+    }
+
+    /**
      * Sugere uma das levadas do Aprender para tocar esta música, pelo compasso e pelo andamento do site e pelo
      * instrumento ("viola", "cavaco"...). É só sugestão: a pessoa confirma (a batida do site tem mais detalhe
      * do que as nossas levadas). Sem compasso, null.

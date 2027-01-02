@@ -908,7 +908,17 @@ private class CaixaPlayer {
 }
 
 @Composable
-fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit = voltar) {
+fun YouTubeTela(
+    consulta: String,
+    musica: Musica?,
+    ajustes: Ajustes,
+    voltar: () -> Unit,
+    inicio: () -> Unit = voltar,
+    /** a gravação escolhida no Ouvir junto da página da música: toca ela (e não o primeiro resultado da busca) */
+    videoId: String = "",
+    /** onde a pessoa parou de ouvir essa gravação na página (segundos): continua dali */
+    inicioEm: Float = 0f,
+) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val dono = LocalLifecycleOwner.current
@@ -977,16 +987,17 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
         }
     }
 
-    fun buscar() {
+    /** [primeiro]: a gravação escolhida antes (vem na frente da lista, mesmo que a busca não a traga). */
+    fun buscar(primeiro: String = "") {
         val termo = q.trim()
-        if (termo.isEmpty()) return
+        if (termo.isEmpty() && primeiro.isBlank()) return
         busca?.cancel()
         buscando = true
         erro = null
         aviso = null
         busca = escopo.launch {
             val r = try {
-                Result.success(YouTube.buscar(termo))
+                Result.success(if (termo.isEmpty()) emptyList<Video>() else YouTube.buscar(termo))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -994,7 +1005,10 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                 Result.failure(e)
             }
             buscando = false
-            val achados = r.getOrNull()
+            // A escolhida na página vem primeiro: sem internet para a busca, ela sozinha ainda toca.
+            val achados = if (primeiro.isBlank()) r.getOrNull()
+            else listOf(r.getOrNull()?.firstOrNull { it.id == primeiro } ?: Video(primeiro, musica?.titulo?.ifBlank { null } ?: "Gravação escolhida", "Gravação escolhida")) +
+                r.getOrNull().orEmpty().filter { it.id != primeiro }
             when {
                 achados == null -> erro = "Não consegui falar com o YouTube. Confira a internet e tente buscar de novo."
                 achados.isEmpty() -> erro = "Não achei vídeos para essa busca. Tente outras palavras ou abra a busca no app do YouTube."
@@ -1055,17 +1069,21 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
         onDispose { dono.lifecycle.removeObserver(obs) }
     }
 
-    LaunchedEffect(consulta) { if (consulta.isNotBlank()) buscar() }
+    // A gravação escolhida na página continua de onde a pessoa parou (uma vez só; as outras começam do zero).
+    var inicioPendente by remember { mutableStateOf(videoId.isNotBlank() && inicioEm > 0f) }
+    LaunchedEffect(consulta, videoId) { if (consulta.isNotBlank() || videoId.isNotBlank()) buscar(videoId) }
     LaunchedEffect(atual, carga, player) {
         val v = atual ?: return@LaunchedEffect
         val p = player ?: return@LaunchedEffect
         comecou = false
+        val de = if (inicioPendente && v.id == videoId) inicioEm else 0f
+        inicioPendente = false
         // escondido, só deixa pronto (sem tocar); toca ao mostrar
         if (escondido) {
-            p.cueVideo(v.id, 0f)
+            p.cueVideo(v.id, de)
             return@LaunchedEffect
         }
-        p.loadVideo(v.id, 0f)
+        p.loadVideo(v.id, de)
         // Carregou e em 10 s não começou a tocar (travado, ou bloqueado sem avisar): próxima versão.
         delay(10_000)
         if (!comecou && atual?.id == v.id) pularAtual()

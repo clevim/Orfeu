@@ -355,6 +355,29 @@ object Fontes {
     }
 
     /**
+     * A cifra desta versão, se já foi baixada há pouco (pela pessoa ou pelo teste em segundo plano); não baixa nada.
+     * O painel de versões usa para mostrar "3 acordes · Tom G" das que já abriram.
+     */
+    fun jaBaixada(url: String): CifraBaixada? = synchronized(guardadas) { guardadas[url] }
+
+    /**
+     * Os grupos do painel de versões, na ordem em que a pessoa procura: para começar (simplificada), completas,
+     * outros instrumentos e, por último, as que não abrem agora. Dentro de cada grupo fica a ordem de [ordenadas].
+     * Grupos vazios não entram.
+     */
+    fun agruparVersoes(ordenadas: List<Versao>, estado: Map<String, Boolean>): List<Pair<String, List<Versao>>> {
+        val instrumentos = app.orfeu.tuner.INSTRUMENTOS.map { it.id }.filter { it != "violao" }
+        val naoAbrem = ordenadas.filter { estado[it.url] == false }
+        val abrem = ordenadas.filter { estado[it.url] != false }
+        val facil = abrem.filter { it.rotulo.contains("simplificada", ignoreCase = true) }
+        val outrosInst = abrem.filter { v -> v !in facil && instrumentos.any { versaoDoInstrumento(v, it) } }
+        val completas = abrem.filter { it !in facil && it !in outrosInst }
+        return listOf(
+            "Para começar" to facil, "Completas" to completas, "Outros instrumentos" to outrosInst, "Não abrem agora" to naoAbrem,
+        ).filter { it.second.isNotEmpty() }
+    }
+
+    /**
      * Baixa e lê a cifra de qualquer site, sempre mostrada no motor do Orfeu. Cada cifra baixada fica
      * gravada no aparelho ([CopiasDeCifra]); sem internet, com [usarCopia], volta a cópia gravada com
      * copiaGuardada = true (a tela avisa). O teste de "abre ou não" passa usarCopia = false.
@@ -392,7 +415,8 @@ object Fontes {
         val t = Texto.normalizar(v.rotulo + " " + v.url.substringAfterLast('/'))
         return when (id) {
             "cavaco" -> t.contains("cavaco") || t.contains("cavaquinho")
-            "viola" -> t.contains("viola")
+            // "violão" sem acento é "violao", que também contém "viola": tira antes de procurar
+            "viola" -> t.replace("violao", " ").contains("viola")
             "ukulele" -> t.contains("ukulele")
             else -> false
         }

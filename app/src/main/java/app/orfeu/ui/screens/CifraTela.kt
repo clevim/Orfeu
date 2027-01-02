@@ -1,5 +1,13 @@
 package app.orfeu.ui.screens
 
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.selection.toggleable
+import app.orfeu.ui.components.BotaoQuadrado
+import app.orfeu.ui.components.TextoEstavel
+import app.orfeu.ui.components.estiloCota
+import app.orfeu.ui.components.Filete
+import app.orfeu.ui.components.BotaoRedondo
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -127,19 +135,16 @@ import app.orfeu.ui.components.Ajustador
 import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.BotaoInicio
 import app.orfeu.ui.components.BotaoOuro
-import app.orfeu.ui.components.BotaoRedondo
 import app.orfeu.ui.components.CaixaAviso
 import app.orfeu.ui.components.PecaTexto
 import app.orfeu.ui.components.AlturaDoMaior
 import app.orfeu.ui.components.DockBotaoRolar
 import app.orfeu.ui.components.ReservaDeTexto
-import app.orfeu.ui.components.TextoEstavel
 import app.orfeu.ui.components.CarregandoOrfeu
 import app.orfeu.ui.components.DialogoRemover
 import app.orfeu.ui.components.EntradaSuave
 import app.orfeu.ui.components.FaixaAcordes
 import app.orfeu.ui.components.Icones
-import app.orfeu.ui.components.LinhaInterruptor
 import app.orfeu.ui.components.TextoBotao
 import app.orfeu.ui.components.Voltar
 import app.orfeu.ui.components.animacoesLigadas
@@ -178,7 +183,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.animation.animateColorAsState
 import app.orfeu.ui.components.Cota
-import app.orfeu.ui.components.Filete
 import app.orfeu.ui.theme.MARGEM
 import app.orfeu.ui.theme.RAIO_CHIP
 import app.orfeu.ui.theme.Tipo
@@ -304,12 +308,13 @@ fun CifraTela(
     // afinação dos desenhos do instrumento escolhido (viola: Cebolão...; cavaquinho: Padrão ou Natural)
     var afinDiag by remember(ajustes.instrumentoAcordes, ajustes.afinacaoViola, ajustes.afinacaoCavaco, ajustes.afinacaoUkulele) { mutableIntStateOf(ajustes.afinacaoIndiceDosAcordes) }
     var confirmarTirar by remember { mutableStateOf(false) }
+    // a versão aberta agora (o nome que o Ajustar mostra) e a lista das outras, aberta ou não, no Ajustar
+    var rotuloVersaoAberta by remember(url, id) { mutableStateOf(rotuloPeloEndereco(url)) }
+    var verOutrasVersoes by remember { mutableStateOf(false) }
     val grande = letraGrande()
     // faixa de desenhos na tela compacta: fechada por padrão com a letra do celular a partir de 130%
     var faixaAberta by remember { mutableStateOf(densidade.fontScale < 1.3f) }
-    // tela compacta (sem velocidade na barra): o painel mostra a velocidade
-    var painelCompleto by remember { mutableStateOf(false) }
-    // Letra, desenhos, salvar e vídeo ficam no painel de opções; o tom fica também na barra de baixo.
+    // Ajustar: tom, capotraste, letra, rolagem, desenhos, tela, versão e ouvir junto; o tom fica também na barra de baixo.
     var ajustesAbertos by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<AvisoCifra?>(null) }
     /** a rolagem parou por um toque longo na cifra (outro toque longo volta a rolar) */
@@ -401,6 +406,17 @@ fun CifraTela(
             if (atual.transposicao != t || atual.velocidade != v || atual.capotraste != k) {
                 Repertorio.salvar(atual.copy(transposicao = t, velocidade = v, capotraste = k))
             }
+        }
+    }
+
+    /** Salvar na barra de cima: salva com o tom, o capotraste e a velocidade de agora; já salva, pergunta se tira. */
+    fun salvarOuTirar() {
+        val m = musica ?: return
+        if (salvaDe(m) != null) {
+            confirmarTirar = true
+        } else {
+            val nova = m.copy(transposicao = transp, velocidade = velMusica, capotraste = capo)
+            escopo.launch { Repertorio.salvar(nova) }
         }
     }
 
@@ -522,11 +538,10 @@ fun CifraTela(
         )
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    // Tela baixa ou letra grande: uma faixa só embaixo (Rolar e Opções; tom e velocidade no painel), cabeçalho
+    // Tela baixa ou letra grande: uma faixa só embaixo (Rolar e Ajustar; tom e velocidade no painel), cabeçalho
     // que some enquanto rola (fica só o Voltar) e desenhos recolhidos. Em 320 × 600 dp com letra 2.0 a cifra
     // tinha 3 linhas à vista; assim passa de 6.
     val compacta = densidade.fontScale >= 1.3f || maxHeight < 640.dp
-    SideEffect { painelCompleto = compacta }
     Column(Modifier.fillMaxSize()) {
         val m = musica
         // Rolando, a barra de cima some inteira (a cifra ganha a tela); volta ao pausar ou num toque na cifra
@@ -545,6 +560,9 @@ fun CifraTela(
                 compacta = compacta, recolhido = false, anima = anima,
                 // na tela compacta o tom só muda no painel (que cobre a cifra): não precisa reservar
                 possiveis = if (compacta) emptyList() else cabecalhosPossiveis.map { it.first to it.second },
+                // Salvar na barra de cima, como na página da música (antes ficava no painel de opções)
+                salva = m?.let { salvaDe(it) != null },
+                aoSalvar = { salvarOuTirar() },
             )
         }
         when {
@@ -766,7 +784,7 @@ fun CifraTela(
                         FaixaAcordes(acordes, instDiag, afinDiag, Modifier.background(c.barra).padding(horizontal = 8.dp, vertical = 4.dp))
                     }
                 }
-                // Dock perto do polegar, em duas faixas separadas por filete: TOM [−] G [+] e Opções; depois Rolar (bronze)
+                // Dock perto do polegar, em duas faixas separadas por filete: TOM [−] G [+] e Ajustar; depois Rolar (bronze)
                 // e VELOCIDADE [−] 2 [+] com a escada de trastes. Rolando: uma faixa só, "Pausar" e a velocidade
                 // (o tom se troca parado; a velocidade se acerta enquanto a cifra desce). A faixa de baixo é a
                 // mesma nos dois: ao começar a rolar só a de cima sai, e o Pausar e o −/+ ficam no mesmo lugar.
@@ -808,19 +826,19 @@ fun CifraTela(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (compacta) {
-                        // Uma faixa só. Parado: Rolar e Opções (o tom e a velocidade ficam no painel; o tom também no
+                        // Uma faixa só. Parado: Rolar e Ajustar (o tom e a velocidade ficam no painel; o tom também no
                         // cabeçalho). Rolando: Pausar e a velocidade. Tudo preso embaixo: rolando, a faixa cresce para
                         // cima (o nome da velocidade), e o Pausar fica onde estava o Rolar, debaixo do dedo.
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             DockBotaoRolar(rolar, descRolar, Modifier.weight(1f)) { alternarRolagem() }
-                            // parado, o Opções tem a largura da velocidade: o Rolar e o Pausar têm a mesma largura
-                            if (rolar) velocidade() else BotaoOpcoes(Modifier.width(larguraVelocidade).padding(bottom = 4.dp)) { ajustesAbertos = true }
+                            // parado, o Ajustar tem a largura da velocidade: o Rolar e o Pausar têm a mesma largura
+                            if (rolar) velocidade() else BotaoAjustar(Modifier.width(larguraVelocidade).padding(bottom = 4.dp)) { ajustesAbertos = true }
                         }
                     } else {
                         if (!rolar) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 tom()
-                                BotaoOpcoes(Modifier.weight(1f)) { ajustesAbertos = true }
+                                BotaoAjustar(Modifier.weight(1f)) { ajustesAbertos = true }
                             }
                             Filete()
                         }
@@ -837,7 +855,7 @@ fun CifraTela(
     }
     }
 
-    // Balão do acorde: rolando, some sozinho em 6 s (parado, fica até fechar); o painel de opções fecha o balão;
+    // Balão do acorde: rolando, some sozinho em 6 s (parado, fica até fechar); o Ajustar fecha o balão;
     // o voltar do celular fecha o balão antes de sair da cifra.
     LaunchedEffect(balao, rolar) {
         if (balao != null && rolar) {
@@ -848,15 +866,17 @@ fun CifraTela(
     LaunchedEffect(ajustesAbertos) { if (ajustesAbertos) balao = null }
     BackHandler(enabled = balao != null) { balao = null }
 
-    // Painel de opções: sobe por baixo e fecha tocando fora (ou com o voltar do celular).
+    // Ajustar: sobe por baixo com uma linha por ajuste (− valor + ou pílulas), e a cifra atrás muda na hora.
+    // Fecha tocando fora, com o voltar do celular ou no Pronto. Tom, capotraste e velocidade ficam guardados na
+    // música; letra, desenhos e tela valem para o app todo (gravados nos mesmos Ajustes do app).
     val mp = musica
     if (ajustesAbertos && mp != null) {
         val estadoPainel = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val fecharPainel: () -> Unit = { escopo.launch { estadoPainel.hide() }.invokeOnCompletion { ajustesAbertos = false } }
         ModalBottomSheet(
             onDismissRequest = { ajustesAbertos = false }, sheetState = estadoPainel,
             containerColor = c.sup, contentColor = c.texto,
         ) {
-            val salva = salvaDe(mp)
             val inst = INSTRUMENTOS[instDiag.coerceIn(0, INSTRUMENTOS.size - 1)]
             val afinacao = afinacaoDe(instDiag, afinDiag)
             val notas = afinacao.cordas.map { it.midi }
@@ -864,85 +884,59 @@ fun CifraTela(
             val tomBase = mp.tom.ifEmpty { Acordes.acordesDoTexto(mp.texto, 0).firstOrNull().orEmpty() }
             val soando = remember(mp.texto, transp, tomBase) { Acordes.acordesDoTexto(mp.texto, transp, Acordes.bemolPara(tomBase, transp)) }
             val sugerida = remember(soando, inst.id, notas) { Capotraste.sugerir(soando, inst.id, notas) }
+            val grande = letraGrande()
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    "Opções da cifra", style = Tipo.titulo28.copy(fontSize = spAte(26f, 1.3f), lineHeight = spAte(31f, 1.3f)),
-                    color = c.texto, modifier = Modifier.semantics { heading() },
-                )
-                // "Salvar no repertório" quebrava no meio da palavra a 130%: um botão por linha a partir daí.
-                GradeBotoes(
-                    if (LocalDensity.current.fontScale >= 1.25f) 1 else 2,
-                    listOf(
-                        { mod ->
-                            BotaoCartao(
-                                if (salva != null) "No repertório" else "Salvar no repertório", mod, altura = 54.dp, fonte = 17,
-                                descricao = if (salva != null) "No repertório. Tocar para remover do repertório" else "Salvar no repertório",
-                                icone = if (salva != null) Icones.EstrelaCheia else Icones.Estrela,
-                            ) {
-                                if (salva != null) {
-                                    confirmarTirar = true
-                                } else {
-                                    val nova = mp.copy(transposicao = transp, velocidade = velMusica, capotraste = capo)
-                                    escopo.launch { Repertorio.salvar(nova) }
-                                }
-                            }
-                        },
-                        { mod ->
-                            BotaoCartao(
-                                "Vídeo com a cifra", mod, altura = 54.dp, fonte = 17,
-                                descricao = "Vídeo com a cifra: o vídeo do YouTube com a cifra embaixo", icone = Icones.Video,
-                            ) {
-                                rolar = false
-                                ajustesAbertos = false
-                                ouvir(mp.copy(transposicao = transp, velocidade = velMusica, capotraste = capo))
-                            }
-                        },
-                    ),
-                )
-                // O nome do tom ("Sol", "Fá sustenido menor"), a linha "Meio tom acima" e o "Voltar ao tom original" ficam
-                // sempre no lugar, com a altura do maior: antes o primeiro + fazia tudo embaixo (a velocidade) descer.
-                val valorTom = { t: Int -> tomDe(t).let { tm -> if (tm.isNotEmpty()) rotuloTom(tm).removePrefix("Tom ") else (if (t == 0) "original" else Acordes.descreverTransposicao(t)) } }
-                Ajustador(
-                    "Tom", valorTom(transp),
-                    descricao = if (tomAtual.isNotEmpty()) rotuloTom(tomAtual) + (descTransp?.let { ", $it" } ?: "") else "Tom",
-                    menos = "Baixar meio tom", mais = "Subir meio tom", largo = true, aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
-                    possiveis = transps.map { valorTom(it) },
-                )
-                TextoEstavel(
-                    descTransp?.replaceFirstChar { it.uppercase() }.orEmpty(),
-                    transps.filter { it != 0 }.map { Acordes.descreverTransposicao(it).replaceFirstChar { ch -> ch.uppercase() } },
-                    style = TextStyle(fontSize = 16.sp, lineHeight = 21.sp), color = c.apoio, modifier = Modifier.fillMaxWidth(),
-                )
-                // O −/+ do tom fica a pelo menos 16 dp do A−/A+ e do −/+ da velocidade (12 do espaço + 8 daqui).
-                Spacer(Modifier.height(8.dp))
-                if (painelCompleto) {
-                    // Tela compacta: a velocidade sai da barra de baixo e fica aqui.
-                    Ajustador(
-                        "Velocidade", textoVelocidade(vel), descricao = "Velocidade ${textoVelocidade(vel)}",
-                        menos = "Mais devagar", mais = "Mais rápido", podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
-                        largo = true, aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
-                        possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { textoVelocidade(it) },
+                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Ajustar", style = Tipo.titulo28.copy(fontSize = spAte(28f, 1.3f), lineHeight = spAte(33f, 1.3f)),
+                        color = c.texto, modifier = Modifier.weight(1f).semantics { heading() },
                     )
-                    Spacer(Modifier.height(8.dp))
+                    // Com a letra grande o Pronto vai para o fim, na largura toda (ao lado do título não cabia).
+                    if (!grande) BotaoOuro("Pronto", Modifier.widthIn(min = 124.dp), altura = ALVO_DOCK, fonte = 19, maxLinhas = 1) { fecharPainel() }
                 }
-                // Voltar ao original é secundário: um botão de texto, não o dourado principal. Fica sempre no lugar
-                // (apagado no tom original), para o que vem embaixo não pular no primeiro toque do tom.
+                // ---- TOM: o nome do tom no −/+ e o original embaixo do rótulo; "Voltar ao tom original" logo abaixo.
+                val valorTom = { t: Int -> tomDe(t).ifEmpty { if (t == 0) "—" else (if (t > 0) "+$t" else "$t") } }
+                LinhaAjuste(
+                    "Tom", if (mp.tom.isNotEmpty()) "original: ${mp.tom}" else "original",
+                    possiveisSub = listOf(if (mp.tom.isNotEmpty()) "original: ${mp.tom}" else "original"),
+                ) {
+                    MenosMais(
+                        valorTom(transp), transps.map { valorTom(it) },
+                        descricao = if (tomAtual.isNotEmpty()) rotuloTom(tomAtual) + (descTransp?.let { ", $it" } ?: "") else "Tom",
+                        menos = "Baixar meio tom", mais = "Subir meio tom", corValor = c.bronze,
+                        aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
+                    )
+                }
+                // Voltar ao original é secundário: um botão de texto, sempre no lugar (apagado no tom original),
+                // para o que vem embaixo não pular no primeiro toque do tom.
                 TextButton(
                     onClick = { tomSubiu = transp < 0; transp = 0; lembrarEscolhas() },
                     enabled = transp != 0,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = ALVO_MIN),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = ALVO_DOCK),
                 ) {
                     val cor = if (transp != 0) c.ouro else c.apoio.copy(alpha = 0.6f)
                     Icon(Icones.Recomecar, contentDescription = null, tint = cor, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Voltar ao tom original", fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, color = cor, textAlign = TextAlign.Center)
+                    Text("Voltar ao tom original", fontSize = spAte(17f, 1.3f), lineHeight = spAte(22f, 1.3f), fontWeight = FontWeight.Bold, color = cor, textAlign = TextAlign.Center)
                 }
-                // O capotraste sugerido muda com o tom (num tom aparece, no outro some): a seção tem sempre a altura da
-                // maior que o −/+ do tom pode mostrar. Antes, tocar no + fazia ela surgir e o painel inteiro pulava
-                // (o "−" do tom saía de baixo do dedo e o "Tamanho do texto" descia ~170 dp).
+                FileteAjuste()
+                // ---- CAPOTRASTE: −/+ (0 = sem) e, embaixo, a sugestão a um toque (ou "Tirar o capotraste").
+                val subCapo = { k: Int -> if (k > 0) "na ${k}ª casa" else "sem capotraste" }
+                LinhaAjuste("Capotraste", subCapo(capo), possiveisSub = (0..Capotraste.MAX).map(subCapo)) {
+                    MenosMais(
+                        "$capo", (0..Capotraste.MAX).map { "$it" },
+                        descricao = if (capo > 0) "Capotraste ${Capotraste.descrever(capo)}" else "Sem capotraste",
+                        menos = "Capotraste uma casa abaixo", mais = "Capotraste uma casa acima",
+                        podeMenos = capo > 0, podeMais = capo < Capotraste.MAX,
+                        aoMenos = { capo = (capo - 1).coerceIn(0, Capotraste.MAX); lembrarEscolhas() },
+                        aoMais = { capo = (capo + 1).coerceIn(0, Capotraste.MAX); lembrarEscolhas() },
+                    )
+                }
+                // A sugestão muda com o tom (num tom aparece, no outro some): a parte tem sempre a altura da maior que
+                // o −/+ do tom pode mostrar, e tocar no + não faz o painel pular.
                 val secoes = remember(mp.texto, tomBase, inst.id, notas, capo, transp) {
                     val todas = transps.map { t ->
                         val so = if (t == transp) soando else Acordes.acordesDoTexto(mp.texto, t, Acordes.bemolPara(tomBase, t))
@@ -955,16 +949,15 @@ fun CifraTela(
                 if (secoes.any { it.mostra }) {
                     AlturaDoMaior(secoes.size, 0, Modifier.fillMaxWidth()) { k ->
                         val s = secoes[k]
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            RotuloPainel("CAPOTRASTE")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             when {
                                 s.capo > 0 -> {
                                     Text(
                                         "Com o ${Capotraste.descrever(s.capo)}, a cifra e os desenhos mostram o jeito de tocar. " +
                                             "O som continua no ${s.rotuloTom.ifEmpty { "mesmo tom" }}.",
-                                        fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
+                                        fontSize = spAte(16f, 1.3f), lineHeight = spAte(21f, 1.3f), color = c.apoio,
                                     )
-                                    BotaoCartao("Tirar o capotraste", Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17) {
+                                    BotaoCartao("Tirar o capotraste", Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17) {
                                         capo = 0
                                         lembrarEscolhas()
                                     }
@@ -973,76 +966,132 @@ fun CifraTela(
                                     Text(
                                         "Esta cifra tem ${s.antes} ${if (s.antes == 1) "acorde" else "acordes"} com pestana ${if (inst.id == "viola") "na" else "no"} ${inst.nome.lowercase()}. " +
                                             "Com o ${Capotraste.descrever(s.sugerida)}, ${if (s.depois == 0) "nenhum" else "só ${s.depois}"}.",
-                                        fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
+                                        fontSize = spAte(16f, 1.3f), lineHeight = spAte(21f, 1.3f), color = c.apoio,
                                     )
-                                    BotaoCartao("Usar capotraste na ${s.sugerida}ª casa", Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17) {
+                                    BotaoCartao("Usar na ${s.sugerida}ª casa", Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17, descricao = "Usar o capotraste na ${s.sugerida}ª casa") {
                                         capo = s.sugerida
                                         lembrarEscolhas()
                                     }
                                 }
                                 else -> Text(
                                     "Neste tom o capotraste não deixa os acordes mais fáceis ${if (inst.id == "viola") "na" else "no"} ${inst.nome.lowercase()}.",
-                                    fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
+                                    fontSize = spAte(16f, 1.3f), lineHeight = spAte(21f, 1.3f), color = c.apoio,
                                 )
                             }
                         }
                     }
                 }
+                FileteAjuste()
+                // ---- LETRA: A− Normal A+ (grava nos Ajustes: vale para as próximas cifras)
                 val nomeTam = Tamanhos.nomes[fonte.coerceIn(0, Tamanhos.nomes.size - 1)]
-                Ajustador(
-                    "Tamanho do texto", nomeTam, descricao = "Tamanho do texto da cifra: $nomeTam",
-                    menos = "Texto menor", mais = "Texto maior", podeMenos = fonte > 0, podeMais = fonte < Tamanhos.cifraSp.size - 1,
-                    sinalMenos = "A−", sinalMais = "A+", largo = true, aoMenos = { mudarFonte(-1) }, aoMais = { mudarFonte(1) },
-                    possiveis = Tamanhos.nomes,
-                )
+                LinhaAjuste("Letra", "tamanho") {
+                    MenosMais(
+                        nomeTam, Tamanhos.nomes, descricao = "Tamanho da letra da cifra: $nomeTam",
+                        menos = "Letra menor", mais = "Letra maior", podeMenos = fonte > 0, podeMais = fonte < Tamanhos.cifraSp.size - 1,
+                        sinalMenos = "A−", sinalMais = "A+", aoMenos = { mudarFonte(-1) }, aoMais = { mudarFonte(1) },
+                    )
+                }
+                FileteAjuste()
+                // ---- ROLAGEM: a velocidade da música (a mesma do dock)
+                LinhaAjuste("Rolagem", textoVelocidade(vel), possiveisSub = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { textoVelocidade(it) }) {
+                    MenosMais(
+                        "$vel", (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" }, descricao = "Velocidade ${textoVelocidade(vel)}",
+                        menos = "Mais devagar", mais = "Mais rápido", podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
+                        aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+                    )
+                }
                 if (mp.texto.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    LinhaInterruptor("Desenhos dos acordes", verAcordes) {
-                        verAcordes = it
-                        mudarAjustes { a -> a.copy(verAcordes = it) }
-                    }
-                    if (verAcordes) {
-                        SeletorInstrumentoCifra(instDiag) { i ->
+                    FileteAjuste()
+                    // ---- DESENHOS DOS ACORDES: sem, violão, viola, ukulele (e a afinação, se o instrumento tiver mais de uma)
+                    RotuloAjuste("Desenhos dos acordes")
+                    val visiveis = INSTRUMENTOS_VISIVEIS
+                    Pilulas(
+                        listOf("Sem") + visiveis.map { INSTRUMENTOS[it].nome },
+                        marcada = { k -> if (k == 0) !verAcordes else verAcordes && visiveis[k - 1] == instDiag },
+                    ) { k ->
+                        if (k == 0) {
+                            verAcordes = false
+                            mudarAjustes { a -> a.copy(verAcordes = false) }
+                        } else {
+                            val i = visiveis[k - 1]
+                            verAcordes = true
                             instDiag = i
                             // cada instrumento volta com a afinação que tinha (a da viola não vale para o cavaquinho)
                             afinDiag = ajustes.indiceAfinacao(i)
-                            mudarAjustes { a -> a.copy(instrumentoAcordes = i) }
+                            mudarAjustes { a -> a.copy(verAcordes = true, instrumentoAcordes = i) }
                         }
-                        if (inst.afinacoes.size > 1) {
-                            BotaoBarra("Afinação: ${afinacao.nome} (tocar para trocar)", Modifier.fillMaxWidth(), altura = 52.dp, fonte = 15) {
-                                val nova = (afinDiag + 1) % inst.afinacoes.size
-                                val qual = instDiag
-                                afinDiag = nova
-                                mudarAjustes { a -> a.comAfinacao(qual, nova) }
+                    }
+                    if (inst.afinacoes.size > 1) {
+                        BotaoAfinacaoDesenhos(afinacao.nome) {
+                            val nova = (afinDiag + 1) % inst.afinacoes.size
+                            val qual = instDiag
+                            afinDiag = nova
+                            mudarAjustes { a -> a.comAfinacao(qual, nova) }
+                        }
+                    }
+                }
+                FileteAjuste()
+                // ---- TELA: escura ou clara, e alto contraste (antes só nos Ajustes do app; grava no mesmo lugar)
+                RotuloAjuste("Tela")
+                Pilulas(
+                    listOf("Escura", "Clara", "Alto contraste"),
+                    marcada = { k -> when (k) { 0 -> !ajustes.claro; 1 -> ajustes.claro; else -> ajustes.contraste } },
+                    caixa = { k -> k == 2 },
+                ) { k ->
+                    when (k) {
+                        0 -> mudarAjustes { a -> a.copy(claro = false, temaEscolhido = true) }
+                        1 -> mudarAjustes { a -> a.copy(claro = true, temaEscolhido = true) }
+                        else -> mudarAjustes { a -> a.copy(contraste = !a.contraste) }
+                    }
+                }
+                // ---- VERSÃO: a aberta agora e, num toque, as outras da mesma música (sem sair da cifra)
+                val endereco = alvoUrl
+                if (versoes.isNotEmpty() || endereco != null) {
+                    FileteAjuste()
+                    RotuloAjuste("Versão")
+                    Text(zeroLimpo(rotuloVersaoAberta), style = Tipo.corpoForte, color = c.texto)
+                    if (versoes.isNotEmpty()) {
+                        BotaoCartao(
+                            if (verOutrasVersoes) "Esconder as outras versões" else "Trocar de versão (${versoes.size})", Modifier.fillMaxWidth(),
+                            altura = ALVO_DOCK, fonte = 17, icone = Icones.Trocar, maxLinhas = 2,
+                        ) { verOutrasVersoes = !verOutrasVersoes }
+                        if (verOutrasVersoes) {
+                            versoes.forEach { v ->
+                                BotaoCartao(
+                                    juntarInfo(listOf(Fontes.rotuloVisivel(v), Fontes.nome(v.fonte), v.detalhe)), Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17,
+                                    descricao = "Abrir a versão ${v.rotulo} de ${Fontes.nome(v.fonte)}",
+                                ) {
+                                    ajustesAbertos = false
+                                    verOutrasVersoes = false
+                                    rolar = false
+                                    musica = null
+                                    transp = 0
+                                    capo = 0
+                                    alvoId = null
+                                    alvoUrl = v.url
+                                    rotuloVersaoAberta = juntarInfo(listOf(Fontes.rotuloVisivel(v), Fontes.nome(v.fonte)))
+                                    // a outra versão abre do começo (antes abria na altura em que esta estava)
+                                    fimEm = -1
+                                    escopo.launch { rolagem.scrollTo(0) }
+                                }
                             }
                         }
                     }
                 }
-                // Outras versões da mesma música (simplificada, viola, cavaco...) sem sair da cifra.
-                if (versoes.isNotEmpty()) {
-                    RotuloPainel("TROCAR VERSÃO")
-                    versoes.forEach { v ->
-                        BotaoCartao(
-                            juntarInfo(listOf(v.rotulo, Fontes.nome(v.fonte), v.detalhe)), Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17,
-                            descricao = "Abrir a versão ${v.rotulo} de ${Fontes.nome(v.fonte)}",
-                        ) {
-                            ajustesAbertos = false
-                            rolar = false
-                            musica = null
-                            transp = 0
-                            capo = 0
-                            alvoId = null
-                            alvoUrl = v.url
-                            // a outra versão abre do começo (antes abria na altura em que esta estava)
-                            fimEm = -1
-                            escopo.launch { rolagem.scrollTo(0) }
-                        }
-                    }
+                FileteAjuste()
+                // ---- OUVIR JUNTO: a cifra com o vídeo do YouTube (a gravação escolhida na página da música)
+                RotuloAjuste("Ouvir junto")
+                BotaoCartao(
+                    "Tocar com a música", Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 17, icone = Icones.Video,
+                    descricao = "Tocar com a música: o vídeo do YouTube com a cifra embaixo",
+                ) {
+                    rolar = false
+                    ajustesAbertos = false
+                    ouvir(mp.copy(transposicao = transp, velocidade = velMusica, capotraste = capo))
                 }
-                Spacer(Modifier.height(2.dp))
-                // Um jeito claro de fechar (antes só tocando fora do painel).
-                BotaoOuro("Pronto", Modifier.fillMaxWidth(), fonte = 19) {
-                    escopo.launch { estadoPainel.hide() }.invokeOnCompletion { ajustesAbertos = false }
+                if (grande) {
+                    Spacer(Modifier.height(8.dp))
+                    BotaoOuro("Pronto", Modifier.fillMaxWidth(), fonte = 19) { fecharPainel() }
                 }
             }
         }
@@ -1158,6 +1207,9 @@ private fun Cabecalho(
     anima: Boolean = true,
     /** os (tom, extra) que o −/+ do tom pode mostrar: a linha de baixo reserva a altura da maior (até duas linhas) */
     possiveis: List<Pair<String, String>> = emptyList(),
+    /** null: sem o botão Salvar (cifra ainda abrindo); true: já está no repertório */
+    salva: Boolean? = null,
+    aoSalvar: () -> Unit = {},
 ) {
     val c = LocalCores.current
     Column(Modifier.fillMaxWidth().background(c.fundo)) {
@@ -1166,7 +1218,17 @@ private fun Cabecalho(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Voltar("Voltar", Modifier.weight(1f, fill = false), maxEscala = if (recolhido) 1.15f else 1.3f, onClick = voltar)
-            if (!recolhido) BotaoInicio(inicio, Modifier.padding(start = 8.dp))
+            if (!recolhido) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (salva != null) {
+                        BotaoQuadrado(
+                            if (salva) Icones.MarcadorCheio else Icones.Marcador, if (salva) "Salva" else "Salvar", Modifier.padding(start = 8.dp),
+                            rotuloToque = if (salva) "No repertório. Tocar para remover" else "Salvar no repertório", onClick = aoSalvar,
+                        )
+                    }
+                    BotaoInicio(inicio, Modifier.padding(start = 8.dp))
+                }
+            }
         }
         AnimatedVisibility(
             titulo != null && !recolhido,
@@ -1481,63 +1543,19 @@ internal fun SeletorInstrumentoCifra(atual: Int, escolher: (Int) -> Unit) {
     }
 }
 
-/** Botões em linhas de [porLinha]; a última linha divide a largura entre os que sobrarem. */
-@Composable
-private fun GradeBotoes(porLinha: Int, botoes: List<@Composable (Modifier) -> Unit>) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        botoes.chunked(porLinha).forEach { linha ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                linha.forEach { b -> b(Modifier.weight(1f)) }
-            }
-        }
-    }
-}
 
-/** Botão do painel: mesmo visual do BotaoCartao, com menos margem interna. */
-@Composable
-private fun BotaoBarra(
-    texto: String,
-    modifier: Modifier = Modifier,
-    altura: Dp = 54.dp,
-    fonte: Int = 17,
-    habilitado: Boolean = true,
-    descricao: String? = null,
-    onClick: () -> Unit,
-) {
-    val c = LocalCores.current
-    val fonteToque = remember { MutableInteractionSource() }
-    Button(
-        onClick = onClick,
-        modifier = modifier.toqueVivo(fonteToque).heightIn(min = maxOf(altura, ALVO_MIN)),
-        enabled = habilitado,
-        shape = RoundedCornerShape(RAIO_BOTAO),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = c.cartao, contentColor = c.texto, disabledContainerColor = c.cartao, disabledContentColor = c.apoio.copy(alpha = 0.6f),
-        ),
-        border = BorderStroke(BORDA, c.linha),
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-        interactionSource = fonteToque,
-    ) {
-        TextoBotao(texto, fonte, descricao)
-    }
-}
 
-/** Rótulo das seções do painel de opções: cota com filete (CAPOTRASTE, TROCAR VERSÃO). */
-@Composable
-private fun RotuloPainel(texto: String) {
-    Cota(texto, Modifier.padding(top = 8.dp))
-}
 
-/** "Opções" com o ícone de controles deslizantes (a engrenagem confundia com os Ajustes do app). */
+/** "Ajustar" com o ícone de controles deslizantes (a engrenagem confundia com os Ajustes do app). */
 @Composable
-private fun BotaoOpcoes(modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun BotaoAjustar(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalCores.current
     val fonteToque = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
         modifier = modifier.toqueVivo(fonteToque).heightIn(min = ALVO_MIN)
             .clearAndSetSemantics {
-                contentDescription = "Opções da cifra: tamanho do texto, desenhos dos acordes, salvar e vídeo"
+                contentDescription = "Ajustar a cifra: tom, capotraste, letra, rolagem, desenhos, tela e versão"
                 onClick { onClick(); true }
             },
         shape = RoundedCornerShape(RAIO_BOTAO),
@@ -1548,7 +1566,144 @@ private fun BotaoOpcoes(modifier: Modifier = Modifier, onClick: () -> Unit) {
     ) {
         Icon(Icones.Controles, contentDescription = null, tint = c.texto, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(6.dp))
-        // até 115%: com a letra no dobro em 320 dp o "Opções" saía cortado ao lado do tom
-        Text("Opções", style = Tipo.botao.copy(fontSize = spAte(18f, 1.15f), lineHeight = spAte(22f, 1.15f)), maxLines = 1, softWrap = false)
+        // até 115%: com a letra no dobro em 320 dp o rótulo saía cortado ao lado do tom
+        Text("Ajustar", style = Tipo.botao.copy(fontSize = spAte(18f, 1.15f), lineHeight = spAte(22f, 1.15f)), maxLines = 1, softWrap = false)
     }
+}
+
+/** "Principal · Cifra Club", "Simplificada (fácil) · Cifra Club": o nome da versão pelo endereço (ou "Esta cifra"). */
+internal fun rotuloPeloEndereco(u: String?): String {
+    if (u.isNullOrBlank()) return "Esta cifra"
+    val arq = u.substringBefore('#').substringBefore('?').trimEnd('/').substringAfterLast('/')
+    val rot = if (arq.endsWith(".html")) Fontes.rotuloVisivel(Versao("", u, Fontes.rotuloDoArquivo(arq.removeSuffix(".html")))) else "Principal"
+    return juntarInfo(listOf(rot, Fontes.nome(Fontes.idDaUrl(u))))
+}
+
+/** Um filete entre as linhas do Ajustar. */
+@Composable
+private fun FileteAjuste() {
+    Filete(Modifier.padding(vertical = 6.dp))
+}
+
+/** Rótulo de uma linha do Ajustar em cota ("DESENHOS DOS ACORDES"), lido como título. */
+@Composable
+private fun RotuloAjuste(texto: String) {
+    val c = LocalCores.current
+    Text(
+        texto.uppercase(), style = estiloCota(14f, 1.2f), color = c.apoio,
+        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp).semantics { heading() },
+    )
+}
+
+/**
+ * Uma linha do Ajustar: o rótulo em cota ("TOM") com uma linha de apoio embaixo ("original: G") à esquerda e o
+ * [controle] (− valor +) à direita. Com a letra grande o controle desce para baixo do rótulo, na largura toda.
+ * [possiveisSub]: as frases que a linha de apoio pode mostrar (a altura é a da maior, e nada pula).
+ */
+@Composable
+private fun LinhaAjuste(rotulo: String, sub: String, possiveisSub: List<String> = emptyList(), controle: @Composable () -> Unit) {
+    val c = LocalCores.current
+    val texto: @Composable (Modifier) -> Unit = { m ->
+        Column(m) {
+            Text(rotulo.uppercase(), style = estiloCota(14f, 1.2f), color = c.apoio, modifier = Modifier.semantics { heading() })
+            TextoEstavel(
+                sub, possiveisSub, style = Tipo.apoio.copy(fontSize = spAte(16f, 1.3f), lineHeight = spAte(21f, 1.3f)), color = c.apoio,
+                maxLinhas = 2, modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+    if (letraGrande()) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            texto(Modifier.fillMaxWidth())
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { controle() }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().heightIn(min = ALVO_DOCK), verticalAlignment = Alignment.CenterVertically) {
+            texto(Modifier.weight(1f).padding(end = 8.dp))
+            controle()
+        }
+    }
+}
+
+/**
+ * "[−] G [+]" do Ajustar: dois botões redondos de 56 dp e o valor no meio, com a largura do maior de [possiveis]
+ * (o + não anda de lado). O leitor de tela lê [descricao] no valor e o nome de cada botão.
+ */
+@Composable
+private fun MenosMais(
+    valor: String,
+    possiveis: List<String>,
+    descricao: String,
+    menos: String,
+    mais: String,
+    podeMenos: Boolean = true,
+    podeMais: Boolean = true,
+    sinalMenos: String = "−",
+    sinalMais: String = "+",
+    corValor: Color = Color.Unspecified,
+    aoMenos: () -> Unit,
+    aoMais: () -> Unit,
+) {
+    val c = LocalCores.current
+    val frase = possiveis.any { it.length > 3 }
+    val tam = if (frase) spAte(19f, 1.15f) else spAte(26f, 1.15f)
+    val estilo = (if (frase) Tipo.corpoForte else Tipo.numeroGrande).copy(fontSize = tam, lineHeight = tam * 1.15f, textAlign = TextAlign.Center)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        BotaoRedondo(sinalMenos, menos, podeMenos, ALVO_DOCK, aoMenos)
+        // Frases ("Muito grande") numa coluna de 100 dp, em até duas linhas: em 320 dp o rótulo da linha ainda cabe.
+        TextoEstavel(
+            valor, possiveis, style = estilo, color = if (corValor == Color.Unspecified) c.texto else corValor, maxLinhas = if (frase) 2 else 1,
+            esmaecer = false, reservarLargura = !frase, alinhar = Alignment.Center, textAlign = TextAlign.Center,
+            modifier = (if (frase) Modifier.width(100.dp) else Modifier.widthIn(min = 40.dp)).clearAndSetSemantics { contentDescription = descricao },
+        )
+        BotaoRedondo(sinalMais, mais, podeMais, ALVO_DOCK, aoMais)
+    }
+}
+
+/**
+ * Pílulas do Ajustar ("Sem", "Violão", "Viola caipira", "Ukulele"; "Escura", "Clara", "Alto contraste"), na largura
+ * do nome e quebrando de linha quando não cabem. A marcada é bronze cheio com ✓ (não depende só da cor).
+ * [caixa]: a pílula liga e desliga sozinha (caixa de marcar), em vez de ser uma escolha entre as outras.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun Pilulas(nomes: List<String>, marcada: (Int) -> Boolean, caixa: (Int) -> Boolean = { false }, escolher: (Int) -> Unit) {
+    val c = LocalCores.current
+    val estilo = Tipo.botao.copy(fontSize = spAte(16f, 1.3f), lineHeight = spAte(20f, 1.3f))
+    FlowRow(
+        Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        nomes.forEachIndexed { k, nome ->
+            val ativo = marcada(k)
+            val forma = RoundedCornerShape(RAIO_CHIP)
+            val toque = if (caixa(k)) {
+                Modifier.toggleable(value = ativo, role = Role.Checkbox) { escolher(k) }
+            } else {
+                Modifier.selectable(selected = ativo, role = Role.RadioButton) { escolher(k) }
+            }
+            Row(
+                Modifier.heightIn(min = ALVO_DOCK).widthIn(min = 72.dp).toqueVivo().clip(forma).background(if (ativo) c.bronze else Color.Transparent)
+                    .border(BORDA, if (ativo) c.bronze else c.filete, forma)
+                    .then(toque)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+            ) {
+                if (ativo) {
+                    Icon(Icones.Check, contentDescription = null, tint = c.sobreBronze, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(nome, style = estilo, color = if (ativo) c.sobreBronze else c.texto, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+/** "Afinação: Cebolão" (tocar troca para a próxima afinação do instrumento dos desenhos). Usado no Ajustar e na página da música. */
+@Composable
+internal fun BotaoAfinacaoDesenhos(nome: String, onClick: () -> Unit) {
+    BotaoCartao(
+        "Afinação: $nome", Modifier.fillMaxWidth(), altura = ALVO_DOCK, fonte = 16, icone = Icones.Trocar,
+        descricao = "Afinação dos desenhos: $nome. Tocar para trocar", onClick = onClick,
+    )
 }

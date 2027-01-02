@@ -67,6 +67,17 @@ object CopiasDeCifra {
                 }
             },
         )
+        .put(
+            "ritmos",
+            JSONArray().apply {
+                b.ritmos.forEach { r ->
+                    put(
+                        JSONObject().put("bpm", r.bpm ?: JSONObject.NULL).put("tempos", r.tempos ?: JSONObject.NULL)
+                            .put("compasso", r.compasso).put("parte", r.parte).put("padrao", JSONArray(r.padrao)),
+                    )
+                }
+            },
+        )
 
     fun deJson(o: JSONObject): CifraBaixada? {
         val texto = o.campoTexto("texto")
@@ -77,9 +88,19 @@ object CopiasDeCifra {
             val u = v.campoTexto("url")
             if (u.isBlank()) null else Versao(v.campoTexto("fonte"), u, v.campoTexto("rotulo"), v.campoTexto("detalhe"))
         }
+        // cópias antigas não têm "ritmos": a lista fica vazia
+        val rs = o.optJSONArray("ritmos")
+        val ritmos = if (rs == null) emptyList() else (0 until rs.length()).mapNotNull { i ->
+            val r = rs.optJSONObject(i) ?: return@mapNotNull null
+            val bpm = if (r.isNull("bpm")) null else r.optInt("bpm").takeIf { it in 30..300 }
+            val tempos = if (r.isNull("tempos")) null else r.optInt("tempos").takeIf { it in 1..12 }
+            val pad = r.optJSONArray("padrao")?.let { p -> (0 until p.length()).map { p.optInt(it) } }.orEmpty()
+            Ritmo(bpm, tempos, r.campoTexto("compasso"), r.campoTexto("parte"), pad)
+        }
         return CifraBaixada(
             o.campoTexto("titulo").ifBlank { "Cifra" }, o.campoTexto("artista"), o.campoTexto("tom"), texto,
             o.campoTexto("url"), o.campoTexto("fonte").ifBlank { "web" }, versoes, o.campoTexto("composicao"), o.campoTexto("youtubeId"),
+            ritmos = ritmos,
         )
     }
 }

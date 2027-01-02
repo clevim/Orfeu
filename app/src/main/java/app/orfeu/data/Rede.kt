@@ -159,6 +159,8 @@ data class CifraBaixada(
     val youtubeId: String = "",
     /** veio da cópia gravada no aparelho porque não havia internet (a tela avisa) */
     val copiaGuardada: Boolean = false,
+    /** o ritmo que o Cifra Club traz junto da cifra (andamento, compasso e o desenho da batida); vazio nos outros sites */
+    val ritmos: List<Ritmo> = emptyList(),
 )
 
 /**
@@ -358,7 +360,7 @@ object CifraClub {
         return CifraBaixada(
             o.optJSONObject("music")?.campoTexto("name")?.trim().orEmpty().ifEmpty { "Cifra" },
             o.optJSONObject("artist")?.campoTexto("name")?.trim().orEmpty(),
-            tom, corpo, url, "cifraclub", youtubeId = yt,
+            tom, corpo, url, "cifraclub", youtubeId = yt, ritmos = RitmoCifraClub.daApi(json),
         )
     }
 
@@ -469,7 +471,7 @@ object CifraClub {
                 ?.replaceFirstChar { it.uppercase() }
         }
         val texto = if (avisos.isEmpty()) corpo else avisos.joinToString("\n") + "\n\n" + corpo
-        return CifraBaixada(titulo, artista, tom, texto, url, "cifraclub", versoesDe(doc, url), composicaoDe(doc), youtubeDaPagina(html))
+        return CifraBaixada(titulo, artista, tom, texto, url, "cifraclub", versoesDe(doc, url), composicaoDe(doc), youtubeDaPagina(html), ritmos = RitmoCifraClub.daPagina(html))
     }
 
     private fun lerPaginaNova(doc: Document, pre: Element, html: String, url: String): CifraBaixada {
@@ -488,7 +490,7 @@ object CifraClub {
             ?: Regex("\\bTom:\\s*([A-G][#b]?m?)\\b").find(doc.text())?.groupValues?.get(1).orEmpty()
         val capo = Regex("\"capo\"\\s*:\\s*(\\d+)").find(vista)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         val texto = if (capo in 1..12) "Capotraste na ${capo}ª casa\n\n$corpo" else corpo
-        return CifraBaixada(titulo, artista, tom, texto, url, "cifraclub", versoesDe(doc, url), composicaoDe(doc), youtubeDaPagina(html))
+        return CifraBaixada(titulo, artista, tom, texto, url, "cifraclub", versoesDe(doc, url), composicaoDe(doc), youtubeDaPagina(html), ritmos = RitmoCifraClub.daPagina(html))
     }
 
     /** Título (MusicComposition) e artista (byArtist) dos blocos JSON-LD da página. */

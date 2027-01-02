@@ -139,6 +139,19 @@ class CifraClubTest {
         assertEquals(l[i].indexOf("qualquer") + 2, l[i - 1].indexOf("G"))
     }
 
+    @Test fun apiEPaginaTrazemORitmo() {
+        // API: bpm 87 e compasso ["1","x"] (não é compasso): só o andamento
+        val api = CifraClub.lerApi(respostaApi, url)!!
+        assertEquals(1, api.ritmos.size)
+        assertEquals(87, api.ritmos[0].bpm)
+        assertNull(api.ritmos[0].tempos)
+        assertEquals("87 bpm", app.orfeu.data.RitmoCifraClub.resumo(app.orfeu.data.RitmoCifraClub.principal(api.ritmos)))
+        // página nova: "strummings" dentro do songData
+        val pag = CifraClub.lerPagina(paginaNova, url)
+        assertEquals(90, pag.ritmos.single().bpm)
+        assertEquals(listOf(7, 23), pag.ritmos.single().padrao)
+    }
+
     @Test fun apiInvalidaOuSemCifraDevolveNull() {
         assertNull(CifraClub.lerApi("<html>Access Denied</html>", url))
         assertNull(CifraClub.lerApi("""{"music":{"name":"X"},"content":""}""", url))
