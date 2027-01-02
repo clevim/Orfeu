@@ -7,7 +7,6 @@ import app.orfeu.data.Lrclib
 import app.orfeu.data.RegistroLrclib
 import app.orfeu.music.Impressao
 import app.orfeu.music.TempoDeLinha
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -19,7 +18,6 @@ import org.junit.Before
 import org.junit.Test
 import org.json.JSONObject
 import java.io.File
-import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.Collections
@@ -108,7 +106,7 @@ class LetraSincronizadaTest {
     // ---------- cliente com servidor local ----------
 
     private lateinit var pasta: File
-    private var servidor: HttpServer? = null
+    private var servidor: java.net.ServerSocket? = null
     private val pedidos = Collections.synchronizedList(mutableListOf<String>())
     private val agentes = Collections.synchronizedList(mutableListOf<String>())
 
@@ -118,7 +116,7 @@ class LetraSincronizadaTest {
     }
 
     @After fun depois() {
-        servidor?.stop(0)
+        servidor?.close()
         Lrclib.pastaDeTeste = null
         Lrclib.base = "https://lrclib.net"
         Lrclib.agora = { System.currentTimeMillis() }
@@ -131,22 +129,41 @@ class LetraSincronizadaTest {
         """{"id":$id,"trackName":"Porteira de Teste","artistName":"Tião Inventado","albumName":"Disco","duration":$duracao,""" +
             """"instrumental":$inst,"plainLyrics":null,"syncedLyrics":${if (synced == null) "null" else "\"$synced\""}}"""
 
-    /** Sobe um servidor local; [resposta] devolve (código, corpo) para cada caminho com consulta. */
+    /**
+     * Sobe um servidor local; [resposta] devolve (código, corpo) para cada caminho com consulta. Feito com ServerSocket
+     * porque o com.sun.net.httpserver não existe no classpath dos testes do Android (o build do GitHub não compilava).
+     */
     private fun subir(resposta: (String) -> Pair<Int, String>) {
-        val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        s.createContext("/") { ex ->
-            val alvo = ex.requestURI.rawPath + "?" + (ex.requestURI.rawQuery ?: "")
-            pedidos += alvo
-            agentes += ex.requestHeaders.getFirst("User-Agent").orEmpty()
-            val (cod, corpo) = resposta(alvo)
-            val b = corpo.toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(cod, if (b.isEmpty()) -1 else b.size.toLong())
-            if (b.isNotEmpty()) ex.responseBody.use { it.write(b) } else ex.close()
-        }
-        s.start()
+        val s = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread {
+            while (!s.isClosed) {
+                val c = try { s.accept() } catch (e: java.io.IOException) { break }
+                try {
+                    c.use { sock ->
+                        val entrada = sock.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        val linha = entrada.readLine() ?: return@use
+                        var agente = ""
+                        while (true) {
+                            val h = entrada.readLine() ?: break
+                            if (h.isEmpty()) break
+                            if (h.startsWith("User-Agent:", ignoreCase = true)) agente = h.substringAfter(':').trim()
+                        }
+                        val alvo = linha.split(' ').getOrElse(1) { "/" }.let { if ('?' in it) it else "$it?" }
+                        pedidos += alvo
+                        agentes += agente
+                        val (cod, corpo) = resposta(alvo)
+                        val b = corpo.toByteArray()
+                        val saida = sock.getOutputStream()
+                        saida.write(("HTTP/1.1 $cod X\r\nContent-Type: application/json\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1))
+                        saida.write(b)
+                        saida.flush()
+                    }
+                } catch (e: java.io.IOException) {
+                }
+            }
+        }.apply { isDaemon = true }.start()
         servidor = s
-        Lrclib.base = "http://127.0.0.1:${s.address.port}"
+        Lrclib.base = "http://127.0.0.1:${s.localPort}"
     }
 
     private val nao404 = 404 to """{"code":404,"name":"TrackNotFound","message":"Failed to find specified track"}"""
