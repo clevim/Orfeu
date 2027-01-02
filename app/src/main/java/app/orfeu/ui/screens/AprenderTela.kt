@@ -1,5 +1,7 @@
 package app.orfeu.ui.screens
 
+import androidx.compose.ui.layout.onSizeChanged
+
 import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -93,6 +95,12 @@ import app.orfeu.learn.Trocas
 import app.orfeu.learn.Voz
 import app.orfeu.tuner.notaVisivel
 import app.orfeu.ui.components.Ajustador
+import app.orfeu.ui.components.AlturaDoMaior
+import app.orfeu.ui.components.PecaTexto
+import app.orfeu.ui.components.ReservaDeTexto
+import app.orfeu.ui.components.TextoEstavel
+import app.orfeu.ui.components.numerosFixos
+import app.orfeu.ui.components.estiloCota
 import app.orfeu.ui.components.BarraVoltarInicio
 import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.BotaoOuro
@@ -519,15 +527,27 @@ private fun BatidasTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit, i
             menos = "Mais devagar", mais = "Mais rápido", podeMenos = bpm > Andamento.MIN, podeMais = bpm < Andamento.MAX, largo = true,
             aoMenos = { bpm = Andamento.andar(bpm, -1) }, aoMais = { bpm = Andamento.andar(bpm, 1) },
         )
-        Text(
-            if (tocando && acelerar && bpmOuvido > 0) "agora $bpmOuvido por minuto · meta ${Acelerar.meta(bpm)}" else "batidas por minuto · ${nomeAndamento(bpm)}",
-            style = Tipo.apoio, color = c.apoio, textAlign = TextAlign.Center,
+        // Esta linha troca sozinha enquanto toca ("agora 85 por minuto · meta 100"): reserva a altura da maior frase
+        // possível e usa algarismos de largura fixa (antes empurrava a contagem e o botão quando quebrava a linha).
+        val meta = Acelerar.meta(bpm)
+        TextoEstavel(
+            if (tocando && acelerar && bpmOuvido > 0) "agora $bpmOuvido por minuto · meta $meta" else "batidas por minuto · ${nomeAndamento(bpm)}",
+            possiveis = listOf("devagar", "médio", "rápido").map { "batidas por minuto · $it" } + "agora ${"8".repeat("$meta".length)} por minuto · meta $meta",
+            style = Tipo.apoio.numerosFixos(), color = c.apoio, textAlign = TextAlign.Center, esmaecer = false, alinhar = Alignment.TopCenter,
             modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
         )
         Contagem(tempos, tempoAtual, anima)
-        if (tocando && entrada) {
-            Text(
-                "Prepare-se: comece no próximo 1.", style = corpoAte(forte = true), color = c.bronze, textAlign = TextAlign.Center,
+        // Com levada, o compasso de entrada ("Prepare-se") aparece e some sozinho: a linha fica sempre no lugar,
+        // com a altura da maior frase (antes empurrava o desenho da levada e o botão Parar a cada começo).
+        if (levada != null) {
+            val aviso = when {
+                tocando && entrada -> "Prepare-se: comece no próximo 1."
+                !tocando -> "O app conta um compasso antes de começar."
+                else -> ""
+            }
+            TextoEstavel(
+                aviso, possiveis = listOf("Prepare-se: comece no próximo 1.", "O app conta um compasso antes de começar."),
+                style = corpoAte(forte = true), color = if (tocando) c.bronze else c.apoio, textAlign = TextAlign.Center, alinhar = Alignment.TopCenter,
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
@@ -724,7 +744,13 @@ private fun DesenhoLevada(l: Levada, atual: Int, melhor: Int = 0) {
             if (melhor > 0) "seu melhor: $melhor" else null,
         ).joinToString(" · ")
         Spacer(Modifier.height(4.dp))
-        Text(zeroLimpo(linha), style = corpoAte(forte = true), color = c.apoio, modifier = Modifier.clearAndSetSemantics { })
+        // O "seu melhor" entra no meio do toque (recorde novo): a linha já reserva a altura com ele, e o botão
+        // Parar embaixo não desce.
+        val comMelhor = remember(l.andamento) { (l.andamento..Andamento.MAX).map { "Para começar: ${l.andamento} por minuto · seu melhor: $it" } }
+        TextoEstavel(
+            linha, possiveis = comMelhor,
+            style = corpoAte(forte = true).numerosFixos(), color = c.apoio, modifier = Modifier.clearAndSetSemantics { },
+        )
         if (onde != null && !l.treino.contains("viola")) Text(onde, style = Tipo.apoio, color = c.apoio, modifier = Modifier.clearAndSetSemantics { })
     }
 }
@@ -821,9 +847,19 @@ private fun TrocasTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit, in
             Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
             horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
         ) {
-            Numero("Tempo", Trocas.relogio(restante))
-            Numero("Trocas", "$trocas")
+            Numero("Tempo", Trocas.relogio(restante), reservar = Trocas.relogio(Trocas.DURACAO_S))
+            Numero("Trocas", "$trocas", reservar = "88")
         }
+        // Quando o minuto acaba sozinho, "Troquei!" e "Parar" viram o resultado e "Mais uma vez": o bloco guarda a
+        // altura que tinha enquanto corria, e "Seu progresso" embaixo não sobe de repente.
+        val dens = LocalDensity.current
+        var alturaCorrendo by remember { mutableIntStateOf(0) }
+        Column(
+            Modifier.fillMaxWidth()
+                .heightIn(min = if (fase == FaseTroca.FIM) with(dens) { alturaCorrendo.toDp() } else 0.dp)
+                .onSizeChanged { if (fase == FaseTroca.CORRENDO) alturaCorrendo = it.height },
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         when (fase) {
             FaseTroca.PRONTO -> BotaoOuro("Começar", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Tocar, descricao = "Começar um minuto") {
                 trocas = 0
@@ -860,6 +896,7 @@ private fun TrocasTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit, in
                 }
             }
         }
+        }
         Spacer(Modifier.height(2.dp))
         Cota("Seu progresso")
         if (historico.isEmpty()) {
@@ -875,11 +912,15 @@ private fun TrocasTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit, in
 private fun agoraMs(): Long = System.nanoTime() / 1_000_000
 
 @Composable
-private fun Numero(rotulo: String, valor: String) {
+private fun Numero(rotulo: String, valor: String, reservar: String = valor) {
     val c = LocalCores.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(rotulo.uppercase(), style = Tipo.cota, fontSize = spAte(14f, 1.3f), color = c.apoio)
-        Text(zeroLimpo(valor), style = Tipo.numeroGrande, fontSize = spAte(44f, 1.2f), lineHeight = spAte(50f, 1.2f), color = c.texto, maxLines = 1)
+        // a largura do maior número (9 → 10 trocas): a coluna não cresce e os dois números não andam de lado
+        TextoEstavel(
+            valor, listOf(reservar), style = Tipo.numeroGrande.copy(fontSize = spAte(44f, 1.2f), lineHeight = spAte(50f, 1.2f)),
+            color = c.texto, maxLinhas = 1, esmaecer = false, reservarLargura = true, alinhar = Alignment.TopCenter,
+        )
     }
 }
 
@@ -982,12 +1023,21 @@ private fun CartoesAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>,
     val nome = Quiz.nomeFalado(a)
     val dif = remember(forma) { forma?.let { Quiz.dificuldade(it) } }
     LaunchedEffect(i) { prog.verAcorde(chave, i + 1) }
+    // Nome, dificuldade e pestana mudam de tamanho de um acorde para outro ("Dó" / "Lá menor com sétima"): o
+    // cartão reserva a altura do maior da lista, e o "Próximo" não sai de baixo do dedo a cada toque.
+    val estNome = Tipo.titulo28.copy(fontSize = spAte(28f, 1.3f), lineHeight = spAte(34f, 1.3f))
+    val estCifra = Tipo.cota.copy(fontSize = spAte(15f, 1.3f))
+    val estDif = corpoAte(forte = true)
+    val textoPestana = "Pestana: o indicador deitado prende várias cordas de uma vez."
+    val difs = remember(lista, instIdx, cordas) { lista.map { ac -> Quiz.desenho(ac, instIdx, cordas)?.let { Quiz.dificuldade(it) } } }
     Etiqueta {
-        Text(nome, style = Tipo.titulo28, fontSize = spAte(28f, 1.3f), lineHeight = spAte(34f, 1.3f), color = c.texto)
-        Text("NA CIFRA: $a", style = Tipo.cota, fontSize = spAte(15f, 1.3f), color = c.apoio)
-        if (dif != null) {
-            Text(zeroLimpo(dif.texto), style = corpoAte(forte = true), color = c.texto)
-            if (dif.pestana) Text("Pestana: o indicador deitado prende várias cordas de uma vez.", style = Tipo.apoio, color = c.apoio)
+        TextoEstavel(nome, lista.map { Quiz.nomeFalado(it) }, style = estNome, color = c.texto)
+        TextoEstavel("NA CIFRA: $a", lista.map { "NA CIFRA: $it" }, style = estCifra, color = c.apoio, esmaecer = false)
+        ReservaDeTexto(difs.map { d -> listOfNotNull(d?.let { PecaTexto(it.texto, estDif) }, if (d?.pestana == true) PecaTexto(textoPestana, Tipo.apoio) else null) }) {
+            if (dif != null) Column {
+                Text(zeroLimpo(dif.texto), style = estDif, color = c.texto)
+                if (dif.pestana) Text(textoPestana, style = Tipo.apoio, color = c.apoio)
+            }
         }
         Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1008,7 +1058,12 @@ private fun CartoesAcordes(lista: List<String>, instIdx: Int, cordas: List<Int>,
             { BotaoCartao("Dizer o nome", it, icone = Icones.Som, descricao = "Dizer o nome: $nome") { tocador.parar(); voz.falar(nome) } },
         )
     }
-    Text(zeroLimpo("Acorde ${i + 1} de ${lista.size}"), style = Tipo.corpoForte, color = c.apoio, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    // "Acorde 9 de 12" → "Acorde 10 de 12" quebrava a linha com a letra grande e o Próximo descia
+    TextoEstavel(
+        "Acorde ${i + 1} de ${lista.size}", listOf("Acorde ${"8".repeat("${lista.size}".length)} de ${lista.size}"),
+        style = Tipo.corpoForte.numerosFixos().copy(textAlign = TextAlign.Center), color = c.apoio, esmaecer = false,
+        alinhar = Alignment.TopCenter, modifier = Modifier.fillMaxWidth(),
+    )
     BotoesLado(
         listOf("Anterior", "Próximo"),
         { BotaoCartao("Anterior", it, habilitado = i > 0, icone = Icones.Voltar, descricao = "Acorde anterior") { i--; tocador.parar(); voz.calar() } },
@@ -1064,9 +1119,14 @@ private fun JogoAcordes(lista: List<String>, todos: Int, instIdx: Int, cordas: L
     }
     val certo = Quiz.nomeFalado(p.resposta)
     if (lista.size < todos) Text(zeroLimpo("As perguntas usam os ${lista.size} primeiros acordes. Veja mais em \"Ver os acordes\" e eles entram no jogo."), style = Tipo.apoio, color = c.apoio)
-    Text("Qual destes é o $certo?", style = Tipo.tituloLinha.copy(fontSize = spAte(22f, 1.5f), lineHeight = spAte(28f, 1.5f)), color = c.texto)
+    // a pergunta com o nome mais comprido da lista reserva a altura (as opções não descem de uma pergunta para outra)
+    TextoEstavel(
+        "Qual destes é o $certo?", lista.map { "Qual destes é o ${Quiz.nomeFalado(it)}?" },
+        style = Tipo.tituloLinha.copy(fontSize = spAte(22f, 1.5f), lineHeight = spAte(28f, 1.5f)), color = c.texto,
+    )
     BotaoCartao("Ouvir a pergunta", Modifier.fillMaxWidth(), icone = Icones.Som) { voz.falar("Qual destes é o $certo?") }
     val base = if (letraGrande()) 1.4f else 1f
+    val nomesResposta = remember(lista) { lista.flatMap { x -> listOf("Certo: ${Quiz.nomeFalado(x)}", "Este é ${Quiz.nomeFalado(x)}") }.map { listOf(PecaTexto(it, Tipo.corpoForte)) } }
     p.opcoes.forEachIndexed { k, a ->
         val forma = remember(a, instIdx, cordas) { Quiz.desenho(a, instIdx, cordas) }
         val respondida = escolha >= 0
@@ -1103,13 +1163,19 @@ private fun JogoAcordes(lista: List<String>, todos: Int, instIdx: Int, cordas: L
                 val escala = ((maxWidth - 16.dp) / (96.dp * base)).coerceIn(0.9f, 1.5f)
                 Diagrama(a, forma, cordas.size, escala = escala, mostrarNome = false, falado = "")
             }
-            // depois de responder: o nome embaixo do desenho, com ✓ (a certa) ou ✗ (a escolhida errada)
-            if (respondida && (eCerta || k == escolha)) {
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth().clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Icon(if (eCerta) Icones.Check else Icones.Xis, contentDescription = null, tint = corBorda, modifier = Modifier.size(tamanhoIcone(24.dp).coerceAtMost(32.dp)))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (eCerta) "Certo: ${Quiz.nomeFalado(a)}" else "Este é ${Quiz.nomeFalado(a)}", style = Tipo.corpoForte, color = c.texto)
+            // depois de responder: o nome embaixo do desenho, com ✓ (a certa) ou ✗ (a escolhida errada). O lugar
+            // já fica reservado antes (vazio): a opção tocada não cresce e as de baixo não descem.
+            Spacer(Modifier.height(6.dp))
+            val icone = tamanhoIcone(24.dp).coerceAtMost(32.dp)
+            ReservaDeTexto(
+                nomesResposta, Modifier.fillMaxWidth().heightIn(min = icone), descontar = icone + 6.dp, alinhar = Alignment.Center,
+            ) {
+                if (respondida && (eCerta || k == escolha)) {
+                    Row(Modifier.clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Icon(if (eCerta) Icones.Check else Icones.Xis, contentDescription = null, tint = corBorda, modifier = Modifier.size(icone))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (eCerta) "Certo: ${Quiz.nomeFalado(a)}" else "Este é ${Quiz.nomeFalado(a)}", style = Tipo.corpoForte, color = c.texto)
+                    }
                 }
             }
         }
@@ -1237,7 +1303,12 @@ private fun SubiuDesceu(ajustes: Ajustes, tocador: Tocador, voz: Voz, contar: ()
     var total by rememberSaveable { mutableIntStateOf(0) }
     val subiu = segunda > primeira
     Text("Ouça duas notas. A segunda ficou mais fina (subiu) ou mais grossa (desceu)?", style = Tipo.corpo, color = c.apoio)
-    Text(zeroLimpo("Nível ${nivel + 1} de ${Quiz.NIVEIS_OUVIDO}: ${Quiz.nomeNivelOuvido(nivel)}"), style = corpoAte(forte = true), color = c.texto)
+    // o nível sobe no meio do jogo: a linha tem a altura do nome de nível mais comprido (os botões não descem)
+    TextoEstavel(
+        "Nível ${nivel + 1} de ${Quiz.NIVEIS_OUVIDO}: ${Quiz.nomeNivelOuvido(nivel)}",
+        (0 until Quiz.NIVEIS_OUVIDO).map { "Nível ${it + 1} de ${Quiz.NIVEIS_OUVIDO}: ${Quiz.nomeNivelOuvido(it)}" },
+        style = corpoAte(forte = true), color = c.texto,
+    )
     BotaoOuro("Ouvir as duas notas", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Som) { voz.calar(); tocador.tocar(Som.duasNotas(primeira, segunda)) }
     @Composable
     fun Opcao(k: Int, mod: Modifier) {
@@ -1317,14 +1388,17 @@ private fun BotaoResposta(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
         val ic = when (marca) { true -> Icones.Check; false -> Icones.Xis; null -> icone }
+        val ladoIcone = tamanhoIcone(24.dp).coerceAtMost(32.dp)
         if (ic != null) {
-            Icon(ic, contentDescription = null, tint = if (marca != null) cor else c.texto, modifier = Modifier.size(tamanhoIcone(24.dp).coerceAtMost(32.dp)))
+            Icon(ic, contentDescription = null, tint = if (marca != null) cor else c.texto, modifier = Modifier.size(ladoIcone))
             Spacer(Modifier.width(6.dp))
         }
-        Text(
-            texto, style = Tipo.botao, fontSize = spAte(19f, 1.3f), lineHeight = spAte(23f, 1.3f), color = c.texto,
-            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.clearAndSetSemantics { },
-        )
+        // Sem ícone ("Qual corda?"), o ✓/✗ entra ao responder e tira largura do texto: a altura já é a do texto
+        // com o ícone (antes "6ª · Mi" quebrava em duas linhas na hora e as linhas de botões pulavam).
+        val estilo = Tipo.botao.copy(fontSize = spAte(19f, 1.3f), lineHeight = spAte(23f, 1.3f), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        ReservaDeTexto(listOf(listOf(PecaTexto(texto, estilo))), descontar = if (ic == null) ladoIcone + 6.dp else 0.dp, alinhar = Alignment.Center) {
+            Text(texto, style = estilo, color = c.texto, modifier = Modifier.clearAndSetSemantics { })
+        }
     }
 }
 
@@ -1451,7 +1525,15 @@ private fun SequenciaTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit,
             if (tocando) "Parar" else "Começar", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21,
             icone = if (tocando) Icones.Pausar else Icones.Tocar,
         ) { tocando = !tocando }
-        if (voltas > 0) Resposta(true, if (voltas == 1) "Uma volta inteira! Continue ou suba o andamento." else "$voltas voltas inteiras!")
+        // "Uma volta inteira!" chega no meio do toque e convida a subir o andamento: enquanto toca, o lugar já fica
+        // reservado (com a altura da frase maior), e o Andamento embaixo não desce na hora de tocar no +.
+        if (tocando || voltas > 0) {
+            val frases = listOf("Uma volta inteira! Continue ou suba o andamento.", "88 voltas inteiras!", "00 voltas inteiras!")
+            val icone = tamanhoIcone(36.dp).coerceAtMost(48.dp)
+            ReservaDeTexto(frases.map { listOf(PecaTexto(it, Tipo.instrucao)) }, Modifier.fillMaxWidth().heightIn(min = icone), descontar = icone + 10.dp) {
+                if (voltas > 0) Resposta(true, if (voltas == 1) frases[0] else "$voltas voltas inteiras!")
+            }
+        }
         Ajustador(
             "Andamento", "$bpm", descricao = "Andamento: $bpm batidas por minuto, ${nomeAndamento(bpm)}",
             menos = "Mais devagar", mais = "Mais rápido", podeMenos = bpm > Andamento.MIN, podeMais = bpm < Andamento.MAX, largo = true,
@@ -1471,6 +1553,24 @@ private fun SequenciaTela(ajustes: Ajustes, detalhe: String, voltar: () -> Unit,
         LinhaInterruptor("Som das cordas", comCordas, "O app toca a levada junto com você") { comCordas = it }
         LinhaInterruptor("Dizer o próximo acorde", comVoz, "A voz avisa o nome antes da troca") { comVoz = it }
     }
+}
+
+/** O aviso embaixo do acorde da sequência: antes de começar, no compasso de entrada, perto da troca e longe dela. */
+internal fun avisoDaSequencia(tocando: Boolean, entrada: Boolean, faltam: Int, prox: String): String = when {
+    !tocando -> "O app conta um compasso antes de começar."
+    entrada -> "Prepare-se: comece no próximo 1."
+    faltam <= 1 -> "Prepare a troca: ${Quiz.nomeCurto(prox)}"
+    else -> "Troca em $faltam compassos"
+}
+
+/** Todos os avisos que a sequência [seq] pode mostrar (cada próximo acorde, cada "Troca em N compassos"). */
+internal fun avisosDaSequenciaPossiveis(seq: Sequencia): List<String> {
+    val r = LinkedHashSet<String>()
+    val maxFaltam = Sequencias.DURACOES.maxOrNull() ?: 4
+    for (tocando in listOf(false, true)) for (entrada in listOf(false, true)) for (f in 0..maxFaltam) for (p in seq.acordes) {
+        r += avisoDaSequencia(tocando, entrada, f, p)
+    }
+    return r.toList()
 }
 
 /**
@@ -1495,17 +1595,21 @@ private fun PainelSequencia(
     val a = seq.acordes[i]
     val prox = seq.acordes[(i + 1) % seq.acordes.size]
     val nome = Quiz.nomeFalado(a)
-    val aviso = when {
-        !tocando -> "O app conta um compasso antes de começar."
-        entrada -> "Prepare-se: comece no próximo 1."
-        faltam <= 1 -> "Prepare a troca: ${Quiz.nomeCurto(prox)}"
-        else -> "Troca em $faltam compassos"
-    }
+    val aviso = avisoDaSequencia(tocando, entrada, faltam, prox)
     val urgente = tocando && (entrada || faltam <= 1)
+    // Tudo aqui troca sozinho a cada compasso (o acorde, "Prepare a troca: Lá m", "Troca em 3 compassos"): cada
+    // texto reserva a altura do maior possível nesta sequência, e a contagem, os acordes e o botão Parar
+    // embaixo não pulam (antes subiam e desciam a cada troca).
+    val estNome = Tipo.titulo28.copy(fontSize = spAte(28f, 1.3f), lineHeight = spAte(34f, 1.3f))
+    val estAviso = corpoAte(forte = true)
+    val avisos = remember(seq) { avisosDaSequenciaPossiveis(seq) }
     Etiqueta(Modifier.semantics(mergeDescendants = true) { contentDescription = "Agora: $nome. $aviso" }) {
         Column(Modifier.clearAndSetSemantics { }) {
-            Cota(if (tocando && !entrada) "Agora" else "Primeiro acorde", comFilete = false)
-            Text(nome, style = Tipo.titulo28, fontSize = spAte(28f, 1.3f), lineHeight = spAte(34f, 1.3f), color = c.texto)
+            val estCota = estiloCota()
+            ReservaDeTexto(listOf(listOf(PecaTexto("AGORA", estCota)), listOf(PecaTexto("PRIMEIRO ACORDE", estCota)))) {
+                Cota(if (tocando && !entrada) "Agora" else "Primeiro acorde", comFilete = false)
+            }
+            TextoEstavel(nome, seq.acordes.map { Quiz.nomeFalado(it) }, style = estNome, color = c.texto)
             Spacer(Modifier.height(6.dp))
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val base = if (letraGrande()) 1.4f else 1f
@@ -1513,7 +1617,7 @@ private fun PainelSequencia(
                 Diagrama(a, formas.getOrNull(i), nCordas, escala = escala, mostrarNome = false, falado = "")
             }
             Spacer(Modifier.height(6.dp))
-            Text(aviso, style = corpoAte(forte = true), color = if (urgente) c.bronze else c.apoio)
+            TextoEstavel(aviso, avisos, style = estAviso, color = if (urgente) c.bronze else c.apoio)
             Spacer(Modifier.height(8.dp))
             Contagem(seq.levadaDela.tempos, tempo, anima)
             Spacer(Modifier.height(10.dp))
@@ -1719,11 +1823,12 @@ private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> 
         }
         Etiqueta {
             Cota("Toque agora", comFilete = false)
-            Text(
-                nome, style = Tipo.titulo28, fontSize = spAte(30f, 1.3f), lineHeight = spAte(36f, 1.3f), color = c.texto,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Toque $nome" },
+            // o nome mais comprido dos acordes sorteados reserva a altura: o painel e os botões não pulam a cada acorde
+            TextoEstavel(
+                nome, pool.map { Quiz.nomeFalado(it) }, style = Tipo.titulo28.copy(fontSize = spAte(30f, 1.3f), lineHeight = spAte(36f, 1.3f)), color = c.texto,
+                textModifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = "Toque $nome" },
             )
-            Text("NA CIFRA: $alvo", style = Tipo.cota, fontSize = spAte(15f, 1.3f), color = c.apoio)
+            TextoEstavel("NA CIFRA: $alvo", pool.map { "NA CIFRA: $it" }, style = Tipo.cota.copy(fontSize = spAte(15f, 1.3f)), color = c.apoio, esmaecer = false)
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val base = if (letraGrande()) 1.4f else 1f
@@ -1740,12 +1845,16 @@ private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> 
         if (permitido) {
             val (texto, _) = julgamento?.let { j -> app.orfeu.learn.FrasesDoAcorde.frase(j, alvo, forma, cordas) { i -> nomeDaCorda(afinacao.cordas, i, emPares) } }
                 ?: ("" to "")
-            PainelEscuta(fase, mic, nivel, toque, texto)
+            val possiveis = remember(alvo, forma, cordas, afinacao, emPares, pool) {
+                recadosDaEscutaPossiveis(alvo, forma, cordas, pool) { i -> nomeDaCorda(afinacao.cordas, i, emPares) }
+            }
+            PainelEscuta(fase, mic, nivel, toque, texto, possiveis)
             if (mic == MicAcorde.FALHOU) BotaoOuro("Tentar de novo", Modifier.fillMaxWidth(), icone = Icones.Microfone, descricao = "Tentar ligar o microfone de novo") { tentativa++ }
         }
-        when (fase) {
-            FaseAcorde.CERTO -> BotaoOuro("Próximo acorde", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Seta) { proximo(contar = false) }
-            else -> BotaoCartao("Pular este acorde", Modifier.fillMaxWidth(), icone = Icones.Seta, descricao = "Pular o $nome e ir para outro") { proximo(contar = true) }
+        // "Pular" vira "Próximo acorde" sozinho quando soa certo: os dois ocupam a altura do maior (o placar não pula)
+        AlturaDoMaior(2, if (fase == FaseAcorde.CERTO) 0 else 1, Modifier.fillMaxWidth()) { v ->
+            if (v == 0) BotaoOuro("Próximo acorde", Modifier.fillMaxWidth(), altura = 64.dp, fonte = 21, icone = Icones.Seta) { proximo(contar = false) }
+            else BotaoCartao("Pular este acorde", Modifier.fillMaxWidth(), altura = 64.dp, icone = Icones.Seta, descricao = "Pular o $nome e ir para outro") { proximo(contar = true) }
         }
         Placar(acertos, total)
         if (acertos in 1 until Progresso.ACORDES_CERTOS_PARA_VALER) {
@@ -1770,26 +1879,8 @@ private fun nomeDaCorda(cordas: List<app.orfeu.tuner.Corda>, i: Int, emPares: Bo
     }
 }
 
-/**
- * O que o Orfeu está fazendo: ouvindo (círculos que respiram com o som), ouvindo um toque, certo (o círculo fica
- * verde e o ✓ aparece crescendo um pouco), quase ou não ouvi. Sempre com ícone e palavra, nunca só a cor; o
- * leitor de tela lê a mudança na hora.
- */
-@Composable
-private fun PainelEscuta(fase: FaseAcorde, mic: MicAcorde, nivel: Float, toque: Boolean, resultado: String) {
-    val c = LocalCores.current
-    val anima = animacoesLigadas()
-    val cor = when (fase) {
-        FaseAcorde.CERTO -> c.verde
-        FaseAcorde.QUASE -> c.agudo
-        else -> c.bronze
-    }
-    val nivelSuave by androidx.compose.animation.core.animateFloatAsState(if (anima) nivel else 0f, androidx.compose.animation.core.tween(120), label = "nivel")
-    val marca by androidx.compose.animation.core.animateFloatAsState(
-        if (fase == FaseAcorde.CERTO) 1f else 0f,
-        if (anima) androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 380f) else androidx.compose.animation.core.snap(),
-        label = "marca",
-    )
+/** O título e o texto do painel da escuta (a tela e a reserva de altura usam a mesma conta). */
+private fun textosDaEscuta(fase: FaseAcorde, mic: MicAcorde, toque: Boolean, resultado: String): Pair<String, String> {
     val titulo = when {
         mic == MicAcorde.FALHOU -> "O microfone não respondeu"
         fase == FaseAcorde.CERTO -> "Certo!"
@@ -1807,6 +1898,62 @@ private fun PainelEscuta(fase: FaseAcorde, mic: MicAcorde, nivel: Float, toque: 
         fase == FaseAcorde.QUASE -> resultado.removePrefix("Quase: ").replaceFirstChar { it.uppercase() } + " Toque de novo quando quiser."
         else -> resultado.removePrefix("Não ouvi direito. ")
     }
+    return titulo to texto
+}
+
+/**
+ * Tudo o que o painel da escuta pode mostrar para o acorde [alvo] (ouvindo, certo, não ouvi e os "quase" com cada
+ * nota que falta ou sobra, parecendo cada acorde de [parecidos]). O microfone que falhou fica de fora: ele já
+ * traz o botão "Tentar de novo" e muda a tela de qualquer jeito.
+ */
+internal fun recadosDaEscutaPossiveis(
+    alvo: String, forma: app.orfeu.music.Forma?, cordas: List<Int>, parecidos: List<String>, nomeCorda: (Int) -> Pair<String, String>,
+): List<Pair<String, String>> {
+    val r = LinkedHashSet<Pair<String, String>>()
+    for (mic in listOf(MicAcorde.ESPERANDO, MicAcorde.LIGADO)) for (toque in listOf(false, true)) r += textosDaEscuta(FaseAcorde.OUVINDO, mic, toque, "")
+    val j = mutableListOf(app.orfeu.learn.Julgamento(app.orfeu.learn.Resultado.CERTO), app.orfeu.learn.Julgamento(app.orfeu.learn.Resultado.NAO_OUVI))
+    // só os nomes mais compridos contam para a maior frase ("Parece Lá menor com sétima. ...")
+    val longos = parecidos.filter { it != alvo }.map { app.orfeu.learn.Quiz.nomeFalado(it) to it }.sortedByDescending { it.first.length }.take(2).map { it.second }
+    for (p in listOf<String?>(null) + longos) {
+        j += app.orfeu.learn.Julgamento(app.orfeu.learn.Resultado.QUASE, parece = p)
+        for (n in 0 until 12) {
+            j += app.orfeu.learn.Julgamento(app.orfeu.learn.Resultado.QUASE, parece = p, faltam = listOf(n))
+            j += app.orfeu.learn.Julgamento(app.orfeu.learn.Resultado.QUASE, parece = p, sobram = listOf(n))
+        }
+    }
+    for (x in j) {
+        val fase = when (x.resultado) {
+            app.orfeu.learn.Resultado.CERTO -> FaseAcorde.CERTO
+            app.orfeu.learn.Resultado.QUASE -> FaseAcorde.QUASE
+            app.orfeu.learn.Resultado.NAO_OUVI -> FaseAcorde.NAO_OUVI
+        }
+        val (tela, _) = app.orfeu.learn.FrasesDoAcorde.frase(x, alvo, forma, cordas, nomeCorda)
+        r += textosDaEscuta(fase, MicAcorde.LIGADO, false, tela)
+    }
+    return r.toList()
+}
+
+/**
+ * O que o Orfeu está fazendo: ouvindo (círculos que respiram com o som), ouvindo um toque, certo (o círculo fica
+ * verde e o ✓ aparece crescendo um pouco), quase ou não ouvi. Sempre com ícone e palavra, nunca só a cor; o
+ * leitor de tela lê a mudança na hora.
+ */
+@Composable
+private fun PainelEscuta(fase: FaseAcorde, mic: MicAcorde, nivel: Float, toque: Boolean, resultado: String, possiveis: List<Pair<String, String>> = emptyList()) {
+    val c = LocalCores.current
+    val anima = animacoesLigadas()
+    val cor = when (fase) {
+        FaseAcorde.CERTO -> c.verde
+        FaseAcorde.QUASE -> c.agudo
+        else -> c.bronze
+    }
+    val nivelSuave by androidx.compose.animation.core.animateFloatAsState(if (anima) nivel else 0f, androidx.compose.animation.core.tween(120), label = "nivel")
+    val marca by androidx.compose.animation.core.animateFloatAsState(
+        if (fase == FaseAcorde.CERTO) 1f else 0f,
+        if (anima) androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 380f) else androidx.compose.animation.core.snap(),
+        label = "marca",
+    )
+    val (titulo, texto) = textosDaEscuta(fase, mic, toque, resultado)
     val forma = RoundedCornerShape(RAIO_BOTAO)
     val dens = LocalDensity.current
     BoxWithConstraints(
@@ -1841,22 +1988,35 @@ private fun PainelEscuta(fase: FaseAcorde, mic: MicAcorde, nivel: Float, toque: 
             }
         }
         val estiloTitulo = Tipo.instrucao.copy(fontSize = spAte(22f, 1.4f), lineHeight = spAte(28f, 1.4f))
+        val estiloTexto = corpoAte()
+        // "Estou ouvindo" ↔ "Ouvindo o acorde…" troca a cada som, e "Quase: ..." pode ter três linhas: o painel
+        // reserva a altura do maior recado possível deste acorde (antes empurrava os botões e o placar a cada toque).
+        val todos = remember(possiveis, titulo, texto) { (possiveis + (titulo to texto)).distinct() }
+        val soTitulos = remember(todos, estiloTitulo) { todos.map { it.first }.distinct().map { listOf(PecaTexto(it, estiloTitulo)) } }
+        val soTextos = remember(todos, estiloTexto) { todos.map { it.second }.distinct().map { listOf(PecaTexto(it, estiloTexto)) } }
+        val blocos = remember(todos, estiloTitulo, estiloTexto) { todos.map { (t, x) -> listOf(PecaTexto(t, estiloTitulo), PecaTexto(x, estiloTexto)) } }
         if (empilhar) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     sinal()
                     Spacer(Modifier.width(10.dp))
-                    Text(titulo, style = estiloTitulo, color = c.texto, modifier = Modifier.weight(1f))
+                    ReservaDeTexto(soTitulos, Modifier.weight(1f), alinhar = Alignment.CenterStart) {
+                        Text(titulo, style = estiloTitulo, color = c.texto)
+                    }
                 }
-                if (texto.isNotBlank()) Text(texto, style = corpoAte(), color = c.texto)
+                ReservaDeTexto(soTextos, Modifier.fillMaxWidth()) {
+                    if (texto.isNotBlank()) Text(texto, style = estiloTexto, color = c.texto)
+                }
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 sinal()
                 Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(titulo, style = estiloTitulo, color = c.texto)
-                    if (texto.isNotBlank()) Text(texto, style = corpoAte(), color = c.texto)
+                ReservaDeTexto(blocos, Modifier.weight(1f), alinhar = Alignment.CenterStart) {
+                    Column {
+                        Text(titulo, style = estiloTitulo, color = c.texto)
+                        if (texto.isNotBlank()) Text(texto, style = estiloTexto, color = c.texto)
+                    }
                 }
             }
         }

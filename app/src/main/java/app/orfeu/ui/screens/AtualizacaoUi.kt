@@ -1,5 +1,9 @@
 package app.orfeu.ui.screens
 
+import app.orfeu.ui.components.PecaTexto
+import app.orfeu.ui.components.ReservaDeTexto
+import app.orfeu.ui.components.numerosFixos
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -120,6 +124,31 @@ private fun frase(e: EstadoAtualizacao, inicio: Boolean): String = when (e) {
 }
 
 /**
+ * As frases que a linha do estado pode mostrar a seguir, para reservar a altura da maior: ao tocar em "Buscar atualização" a frase encolhia de duas linhas para uma
+ * e o botão subia debaixo do dedo; baixando, "9%" → "10%" às vezes quebrava a linha e o botão Parar pulava.
+ */
+private fun frasesDoCaminho(e: EstadoAtualizacao, inicio: Boolean): List<Pair<String, Boolean>> {
+    val x = e.lancamento ?: Lancamento("", "88.88.88", "", "", "", null, false, false, "")
+    // Só os estados que trocam entre si com a pessoa olhando: buscar → procurando → em dia (o toque no botão) e
+    // a porcentagem do download. Os outros já trazem botões novos (a tela muda de qualquer jeito) e reservar a
+    // frase mais comprida de todos deixaria um buraco no "Buscar atualização".
+    val grupo = when (e) {
+        is EstadoAtualizacao.Parado, is EstadoAtualizacao.Procurando, is EstadoAtualizacao.EmDia ->
+            listOf(EstadoAtualizacao.Parado, EstadoAtualizacao.Procurando, EstadoAtualizacao.EmDia(x))
+        is EstadoAtualizacao.Baixando -> listOf(EstadoAtualizacao.Baixando(x, 100, 100), EstadoAtualizacao.Baixando(x, 888L * 1_048_576, 0))
+        else -> listOf(e)
+    }
+    return grupo.flatMap { e ->
+        val f = frase(e, inicio)
+        // o zero sai noutra fonte, um pouco mais alta ("versão 1.0.3", "100%")
+        listOf(f to (e !is EstadoAtualizacao.Parado), f.map { if (it.isDigit()) '0' else it }.joinToString("") to (e !is EstadoAtualizacao.Parado))
+    }
+}
+
+/** Os rótulos do botão de buscar (parado, procurando, em dia): todos com a altura do maior. */
+private val ROTULOS_BUSCA = listOf("Buscar atualização", "Procurando…", "Buscar de novo")
+
+/**
  * O estado com a explicação e o botão principal. [inicio]: no aviso do Início (pergunta "Atualizar agora?"
  * e põe o "Depois" ao lado). [depois] só aparece no Início.
  */
@@ -129,27 +158,38 @@ private fun PainelEstado(e: EstadoAtualizacao, inicio: Boolean, mudar: Mudar?, d
     val ctx = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Frase do estado: o leitor de tela avisa quando muda (procurando → achou → baixando).
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-            when (e) {
-                is EstadoAtualizacao.Procurando -> {
-                    CircularProgressIndicator(Modifier.size(tamanhoIcone(22.dp)), color = c.bronze, strokeWidth = 2.5.dp, trackColor = c.filete)
-                    Spacer(Modifier.width(10.dp))
+        val forte = e !is EstadoAtualizacao.Parado
+        val estForte = Tipo.corpoForte.numerosFixos()
+        val estCorpo = Tipo.corpo.numerosFixos()
+        val estados = remember(e, inicio, estForte, estCorpo) {
+            frasesDoCaminho(e, inicio).map { (t, f) -> listOf(PecaTexto(t, if (f) estForte else estCorpo)) }
+        }
+        // A linha inteira (ícone e frase) reserva a altura da maior frase medida sempre com o lugar do ícone (o do
+        // "Procurando" ou o ✓): a frase de agora não ganha nem perde linha ao trocar de estado.
+        ReservaDeTexto(estados, Modifier.fillMaxWidth(), descontar = tamanhoIcone(24.dp) + 10.dp, alinhar = Alignment.CenterStart) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+                when (e) {
+                    is EstadoAtualizacao.Procurando -> {
+                        CircularProgressIndicator(Modifier.size(tamanhoIcone(22.dp)), color = c.bronze, strokeWidth = 2.5.dp, trackColor = c.filete)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    is EstadoAtualizacao.EmDia -> {
+                        Icon(Icones.Check, contentDescription = null, tint = c.verde, modifier = Modifier.size(tamanhoIcone(24.dp)))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    else -> Unit
                 }
-                is EstadoAtualizacao.EmDia -> {
-                    Icon(Icones.Check, contentDescription = null, tint = c.verde, modifier = Modifier.size(tamanhoIcone(24.dp)))
-                    Spacer(Modifier.width(8.dp))
-                }
-                else -> Unit
+                Text(zeroLimpo(frase(e, inicio)), style = if (forte) estForte else estCorpo, color = c.texto, modifier = Modifier.weight(1f))
             }
-            val forte = e !is EstadoAtualizacao.Parado
-            Text(zeroLimpo(frase(e, inicio)), style = if (forte) Tipo.corpoForte else Tipo.corpo, color = c.texto, modifier = Modifier.weight(1f))
         }
         when (e) {
-            is EstadoAtualizacao.Parado -> BotaoOuro("Buscar atualização", Modifier.fillMaxWidth(), icone = Icones.Lupa) { Atualizador.procurar(ctx, mudar) }
-            is EstadoAtualizacao.Procurando -> BotaoOuro("Procurando…", Modifier.fillMaxWidth(), habilitado = false) {}
+            // "Buscar atualização" vira "Procurando…" na hora do toque: os dois com a altura do maior rótulo (com a
+            // letra grande o primeiro tem duas linhas, e o botão encolhia debaixo do dedo)
+            is EstadoAtualizacao.Parado -> BotaoOuro("Buscar atualização", Modifier.fillMaxWidth(), icone = Icones.Lupa, reservar = ROTULOS_BUSCA) { Atualizador.procurar(ctx, mudar) }
+            is EstadoAtualizacao.Procurando -> BotaoOuro("Procurando…", Modifier.fillMaxWidth(), habilitado = false, icone = Icones.Lupa, reservar = ROTULOS_BUSCA) {}
             is EstadoAtualizacao.EmDia -> {
                 if (e.aviso.isNotEmpty()) Text(zeroLimpo(e.aviso), style = Tipo.apoio, color = c.apoio)
-                BotaoCartao("Buscar de novo", Modifier.fillMaxWidth(), icone = Icones.Lupa) { Atualizador.procurar(ctx, mudar) }
+                BotaoCartao("Buscar de novo", Modifier.fillMaxWidth(), icone = Icones.Lupa, reservar = ROTULOS_BUSCA) { Atualizador.procurar(ctx, mudar) }
             }
             is EstadoAtualizacao.Nova -> {
                 // Prévia curta das novidades (o texto inteiro fica em "Ver novidades"); no Início, some com a letra grande.

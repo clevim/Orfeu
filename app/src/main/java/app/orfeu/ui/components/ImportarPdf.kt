@@ -87,7 +87,10 @@ fun DialogoCifrasDoPdf(
                     if (novas > 1 && !guardando) {
                         item {
                             val todas = n == novas
-                            BotaoCartao(if (todas) "Desmarcar todas" else "Marcar todas", Modifier.fillMaxWidth(), altura = ALVO_MIN, fonte = 17, maxLinhas = 2) {
+                            BotaoCartao(
+                                if (todas) "Desmarcar todas" else "Marcar todas", Modifier.fillMaxWidth(), altura = ALVO_MIN, fonte = 17, maxLinhas = 2,
+                                reservar = listOf("Desmarcar todas", "Marcar todas"),
+                            ) {
                                 for (i in marcadas.indices) marcadas[i] = !todas && !repetidas[i]
                             }
                         }
@@ -108,7 +111,12 @@ fun DialogoCifrasDoPdf(
                     CarregandoOrfeu("Guardando as cifras…", compacto = true)
                 } else {
                     if (novas > 0) {
-                        BotaoOuro(textoGuardar(n), Modifier.fillMaxWidth(), habilitado = n > 0, icone = Icones.Cifra, maxLinhas = 3) {
+                        // o rótulo muda a cada marca ("Guardar 9 músicas" → "Marque uma música"): a altura é a do maior,
+                        // e o diálogo não cresce nem se mexe enquanto a pessoa marca
+                        BotaoOuro(
+                            textoGuardar(n), Modifier.fillMaxWidth(), habilitado = n > 0, icone = Icones.Cifra, maxLinhas = 3,
+                            reservar = listOf(textoGuardar(0), textoGuardar(1), textoGuardar(novas)),
+                        ) {
                             guardar(musicas.filterIndexed { i, _ -> marcadas.getOrElse(i) { false } })
                         }
                     }

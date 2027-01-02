@@ -1,5 +1,7 @@
 package app.orfeu.ui.screens
 
+import androidx.compose.ui.text.TextStyle
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -654,16 +656,33 @@ fun PdfTela(
                 TituloMusica(musica?.titulo ?: "PDF")
                 l?.let { Text(zeroLimpo("Página ${paginaAtual + 1} de ${it.paginas}".uppercase()), style = Tipo.cota, fontSize = spAte(15f, 1.3f), color = c.apoio) }
                 if (l != null) {
-                    when (val b = busca) {
-                        is BuscaCifras.Lendo -> Text(textoProcurando(b.pagina, b.total), style = Tipo.apoio, fontSize = spAte(16f, 1.3f), color = c.apoio)
-                        is BuscaCifras.Achou -> BotaoCartao(
-                            if (b.musicas.size == 1) "Guardar como cifra" else "Guardar ${b.musicas.size} cifras",
-                            Modifier.fillMaxWidth(), altura = ALVO_MIN, fonte = 16, icone = Icones.Cifra, maxLinhas = 2,
-                            descricao = "Guardar as cifras deste PDF no repertório",
-                        ) { dialogo = true }
-                        else -> if (decidido == PdfsDecididos.RECUSADO || decidido == PdfsDecididos.IMPORTADO) {
-                            BotaoCartao("Procurar cifras neste PDF", Modifier.fillMaxWidth(), altura = ALVO_MIN, fonte = 16, icone = Icones.Cifra, maxLinhas = 2) { pedido++ }
+                    val b = busca
+                    if (b is BuscaCifras.Lendo || b is BuscaCifras.Achou) {
+                        // "Procurando cifras no PDF… página 9 de 105" conta sozinho e, no fim, vira o botão "Guardar":
+                        // a faixa tem a altura do maior dos dois (e os algarismos não mudam de largura), e a página do
+                        // PDF embaixo não desce nem sobe enquanto a pessoa lê.
+                        val estLendo = Tipo.apoio.copy(fontSize = spAte(16f, 1.3f)).numerosFixos()
+                        val total = (b as? BuscaCifras.Lendo)?.total?.takeIf { it > 0 } ?: l.paginas
+                        val n = (b as? BuscaCifras.Achou)?.musicas?.size ?: 100
+                        AlturaDoMaior(2, if (b is BuscaCifras.Achou) 1 else 0, Modifier.fillMaxWidth()) { v ->
+                            if (v == 0) {
+                                val lendo = b as? BuscaCifras.Lendo
+                                TextoEstavel(
+                                    if (lendo != null) textoProcurando(lendo.pagina, lendo.total) else textoProcurando(0, 0),
+                                    listOf(textoProcurando(0, 0), textoProcurando(total.coerceAtLeast(1), total.coerceAtLeast(1)).replace(Regex("[0-9]"), "8")),
+                                    style = estLendo, color = c.apoio, esmaecer = false, modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                BotaoCartao(
+                                    if (n == 1) "Guardar como cifra" else "Guardar $n cifras",
+                                    Modifier.fillMaxWidth(), altura = ALVO_MIN, fonte = 16, icone = Icones.Cifra, maxLinhas = 2,
+                                    descricao = "Guardar as cifras deste PDF no repertório",
+                                    reservar = listOf("Guardar como cifra", "Guardar 888 cifras"),
+                                ) { dialogo = true }
+                            }
                         }
+                    } else if (decidido == PdfsDecididos.RECUSADO || decidido == PdfsDecididos.IMPORTADO) {
+                        BotaoCartao("Procurar cifras neste PDF", Modifier.fillMaxWidth(), altura = ALVO_MIN, fonte = 16, icone = Icones.Cifra, maxLinhas = 2) { pedido++ }
                     }
                 }
             }
@@ -1271,6 +1290,9 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                         descricao = (if (tomAtual.isNotEmpty()) rotuloTom(tomAtual) else "Tom") + (if (capo > 0) ", ${Capotraste.descrever(capo)}" else ""),
                         menos = "Baixar meio tom", mais = "Subir meio tom", corValor = c.bronze,
                         aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
+                        possiveis = (-11..11).map { Acordes.normalizarTransposicao(it) }.distinct().map { t ->
+                            if (cifra.tom.isNotEmpty()) Acordes.transpor(cifra.tom, t, Acordes.bemolPara(cifra.tom, t)) else if (t == 0) "—" else (if (t > 0) "+$t" else "$t")
+                        },
                         embaixo = if (capo > 0) ({ Text(zeroLimpo("CAPO $capo"), style = estiloCota(14f, 1.1f), color = c.apoio, maxLines = 1, softWrap = false) }) else null,
                     )
                     val pronto = player != null && atual != null
@@ -1291,6 +1313,7 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                         "Velocidade", "$vel", descricao = "Velocidade ${textoVelocidade(vel)}", menos = "Mais devagar", mais = "Mais rápido",
                         podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
                         aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+                        possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" },
                         embaixo = { DockEscada(vel) },
                     )
                 }
@@ -1298,9 +1321,21 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
         } else {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 atual?.let { v ->
-                    Text(zeroLimpo(v.titulo), fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = c.texto)
-                    val sub = listOf(v.canal, v.duracao).filter { it.isNotEmpty() }.joinToString(" · ")
-                    if (sub.isNotEmpty()) Text(zeroLimpo(sub), fontSize = 16.sp, color = c.apoio)
+                    // Um vídeo que não toca passa sozinho para o próximo: o nome tem a altura do maior da lista, e os
+                    // botões Tocar e Do começo não pulam na troca.
+                    val estTitulo = TextStyle(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold)
+                    val estSub = TextStyle(fontSize = 16.sp)
+                    val subDe = { x: Video -> listOf(x.canal, x.duracao).filter { it.isNotEmpty() }.joinToString(" · ") }
+                    val estados = remember(videos, v) {
+                        (videos + v).distinct().map { x -> listOfNotNull(PecaTexto(x.titulo, estTitulo), subDe(x).takeIf { it.isNotEmpty() }?.let { PecaTexto(it, estSub) }) }
+                    }
+                    ReservaDeTexto(estados, Modifier.fillMaxWidth()) {
+                        Column {
+                            Text(zeroLimpo(v.titulo), style = estTitulo, color = c.texto)
+                            val sub = subDe(v)
+                            if (sub.isNotEmpty()) Text(zeroLimpo(sub), style = estSub, color = c.apoio)
+                        }
+                    }
                 }
                 // Sem vídeo escolhido os dois botões não fazem nada: ficam apagados (antes pareciam ligados).
                 val pronto = player != null && atual != null
@@ -1317,7 +1352,8 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                         }
                     },
                     // Medidos: em 320 e 360 dp com a letra em 130% o segundo virava "Do com…"; sem caber, um embaixo do outro.
-                    rotulos = (if (tocando) "Pausar" else "Tocar") to "Do começo", fonte = 18,
+                    // mede com o rótulo mais largo ("Pausar"): o vídeo começar a tocar não troca lado a lado por empilhado
+                    rotulos = "Pausar" to "Do começo", fonte = 18,
                 )
                 if (buscando) CarregandoOrfeu("Procurando vídeos…", compacto = true)
                 aviso?.let { Text(it, fontSize = 18.sp, lineHeight = 24.sp, color = c.apoio) }

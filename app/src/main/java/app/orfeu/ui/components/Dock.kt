@@ -1,5 +1,7 @@
 package app.orfeu.ui.components
 
+import androidx.compose.ui.unit.Dp
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -61,6 +63,26 @@ import app.orfeu.ui.theme.Tipo
 // =============================================================================================
 
 /**
+ * A largura mínima da coluna do número do dock: 48 dp ou a do maior de [possiveis] (no tamanho em que cada um
+ * aparece: com mais de 3 letras a letra diminui). "Em" → "F#m" não empurra mais o + e o botão ao lado.
+ */
+@Composable
+fun larguraMinimaDoValor(possiveis: List<String>): Dp {
+    if (possiveis.isEmpty()) return 48.dp
+    val medidor = rememberTextMeasurer()
+    val dens = LocalDensity.current
+    val pequeno = spAte(24f, 1.15f)
+    val grande = spAte(30f, 1.15f)
+    return remember(possiveis, pequeno, grande, dens) {
+        val maior = larguraDoMaiorTexto(medidor, possiveis.map { v ->
+            val tam = if (v.length > 3) pequeno else grande
+            PecaTexto(v, Tipo.numeroGrande.copy(fontSize = tam, lineHeight = tam * 1.1f), 1)
+        })
+        maxOf(48.dp, with(dens) { maior.toDp() })
+    }
+}
+
+/**
  * "TOM / [−] G [+]": o nome em cota em cima e o valor grande em mono entre os dois botões redondos.
  * O valor novo entra de baixo (+) ou de cima (−), como um contador, em 160 ms (sem animação quando o
  * celular pede para reduzir). [embaixo]: algo pequeno debaixo do número (a escada de trastes da velocidade).
@@ -77,11 +99,14 @@ fun DockAjustador(
     corValor: Color = Color.Unspecified,
     aoMenos: () -> Unit,
     aoMais: () -> Unit,
+    /** os valores que podem aparecer: a coluna do número tem a largura do maior ([larguraMinimaDoValor]) */
+    possiveis: List<String> = emptyList(),
     embaixo: (@Composable () -> Unit)? = null,
 ) {
     val c = LocalCores.current
     val anima = animacoesLigadas()
     var subiu by remember { mutableStateOf(true) }
+    val larguraValor = larguraMinimaDoValor(possiveis)
     Column {
         Text(
             rotulo.uppercase(), style = estiloCota(14f, 1.15f), color = c.apoio,
@@ -90,7 +115,7 @@ fun DockAjustador(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             BotaoRedondo("−", menos, podeMenos) { subiu = false; aoMenos() }
             Column(
-                Modifier.widthIn(min = 48.dp).clearAndSetSemantics { contentDescription = descricao },
+                Modifier.widthIn(min = larguraValor).clearAndSetSemantics { contentDescription = descricao },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AnimatedContent(

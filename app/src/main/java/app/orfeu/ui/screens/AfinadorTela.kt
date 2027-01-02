@@ -760,7 +760,7 @@ internal data class RecadoPossivel(val frase: String, val sub: String, val comOu
 
 /** A altura a reservar para o recado: a do maior entre os [possiveis], medida por [medir] (px). */
 internal fun reservaDoRecado(possiveis: List<RecadoPossivel>, medir: (RecadoPossivel) -> Int): Int =
-    possiveis.maxOfOrNull(medir) ?: 0
+    app.orfeu.ui.components.maiorReserva(possiveis, medir)
 
 /**
  * O recado das cordas: o que fazer agora e, embaixo, quanto falta ou o que esperar. [nota] e [notaTocando] sem "#"
@@ -1396,7 +1396,7 @@ private fun Acao(icone: ImageVector, texto: String, descricao: String, modifier:
     val larguraTexto = constraints.maxWidth - with(dens) { (24.dp + tamanhoIcone(22.dp) + 8.dp).roundToPx() }
     val alturaTexto = remember(reservar, larguraTexto, estilo, dens) {
         with(dens) {
-            (reservar.maxOfOrNull { medidor.measure(it, estilo, constraints = Constraints(maxWidth = larguraTexto.coerceAtLeast(1))).size.height } ?: 0).toDp()
+            app.orfeu.ui.components.alturaDoMaiorTexto(medidor, reservar, estilo, larguraTexto.coerceAtLeast(1)).toDp()
         }
     }
     Row(

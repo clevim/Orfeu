@@ -129,6 +129,10 @@ import app.orfeu.ui.components.BotaoInicio
 import app.orfeu.ui.components.BotaoOuro
 import app.orfeu.ui.components.BotaoRedondo
 import app.orfeu.ui.components.CaixaAviso
+import app.orfeu.ui.components.PecaTexto
+import app.orfeu.ui.components.AlturaDoMaior
+import app.orfeu.ui.components.ReservaDeTexto
+import app.orfeu.ui.components.TextoEstavel
 import app.orfeu.ui.components.CarregandoOrfeu
 import app.orfeu.ui.components.DialogoRemover
 import app.orfeu.ui.components.EntradaSuave
@@ -504,6 +508,18 @@ fun CifraTela(
         capo > 0 -> "Soa em $tomAtual"
         else -> "Tom $tomAtual"
     }
+    // Tudo o que o tom pode virar com o −/+ (−11 a +11 meios tons): o cabeçalho, o número do dock e o painel
+    // reservam o lugar do maior, e tocar no + não empurra a cifra nem os botões de baixo.
+    val transps = (-11..11).map { Acordes.normalizarTransposicao(it) }.distinct()
+    val tomValores = transps.map { t -> tomDe(t).ifEmpty { if (t == 0) "—" else (if (t > 0) "+$t" else "$t") } }.distinct()
+    val cabecalhosPossiveis = transps.map { t ->
+        val tm = tomDe(t)
+        Triple(
+            when { tm.isEmpty() -> ""; capo > 0 -> "Soa em $tm"; else -> "Tom $tm" },
+            juntarInfo(listOfNotNull(if (t == 0) null else Acordes.descreverTransposicao(t), if (capo > 0) Capotraste.descrever(capo) else null)),
+            t,
+        )
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
     // Tela baixa ou letra grande: uma faixa só embaixo (Rolar e Opções; tom e velocidade no painel), cabeçalho
     // que some enquanto rola (fica só o Voltar) e desenhos recolhidos. Em 320 × 600 dp com letra 2.0 a cifra
@@ -526,6 +542,8 @@ fun CifraTela(
             Cabecalho(
                 m?.titulo, m?.artista.orEmpty().takeIf { m?.fonte != "pdf" && m?.fonte != "texto" }.orEmpty(), textoTom, extra, voltar, inicio,
                 compacta = compacta, recolhido = false, anima = anima,
+                // na tela compacta o tom só muda no painel (que cobre a cifra): não precisa reservar
+                possiveis = if (compacta) emptyList() else cabecalhosPossiveis.map { it.first to it.second },
             )
         }
         when {
@@ -755,7 +773,7 @@ fun CifraTela(
                         descricao = (if (tomAtual.isNotEmpty()) (if (capo > 0) "Soa em $tomAtual" else rotuloTom(tomAtual)) + (descTransp?.let { ", $it" } ?: "") else "Tom") +
                             (if (capo > 0) ", ${Capotraste.descrever(capo)}" else ""),
                         menos = "Baixar meio tom", mais = "Subir meio tom", corValor = c.bronze,
-                        aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
+                        aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) }, possiveis = tomValores,
                         embaixo = if (capo > 0) ({
                             Text(
                                 "capotraste $capo", style = Tipo.apoio.copy(fontSize = spAte(13f, 1.15f), lineHeight = spAte(16f, 1.15f)),
@@ -796,6 +814,7 @@ fun CifraTela(
                                 menos = "Mais devagar", mais = "Mais rápido",
                                 podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
                                 aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+                                possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { "$it" },
                                 embaixo = { EscadaDeTrastes(vel, anima) },
                             )
                         }
@@ -871,12 +890,20 @@ fun CifraTela(
                         },
                     ),
                 )
+                // O nome do tom ("Sol", "Fá sustenido menor"), a linha "Meio tom acima" e o "Voltar ao tom original" ficam
+                // sempre no lugar, com a altura do maior: antes o primeiro + fazia tudo embaixo (a velocidade) descer.
+                val valorTom = { t: Int -> tomDe(t).let { tm -> if (tm.isNotEmpty()) rotuloTom(tm).removePrefix("Tom ") else (if (t == 0) "original" else Acordes.descreverTransposicao(t)) } }
                 Ajustador(
-                    "Tom", if (tomAtual.isNotEmpty()) rotuloTom(tomAtual).removePrefix("Tom ") else (descTransp ?: "original"),
+                    "Tom", valorTom(transp),
                     descricao = if (tomAtual.isNotEmpty()) rotuloTom(tomAtual) + (descTransp?.let { ", $it" } ?: "") else "Tom",
                     menos = "Baixar meio tom", mais = "Subir meio tom", largo = true, aoMenos = { mudarTom(-1) }, aoMais = { mudarTom(1) },
+                    possiveis = transps.map { valorTom(it) },
                 )
-                if (descTransp != null) Text(descTransp.replaceFirstChar { it.uppercase() }, fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
+                TextoEstavel(
+                    descTransp?.replaceFirstChar { it.uppercase() }.orEmpty(),
+                    transps.filter { it != 0 }.map { Acordes.descreverTransposicao(it).replaceFirstChar { ch -> ch.uppercase() } },
+                    style = TextStyle(fontSize = 16.sp, lineHeight = 21.sp), color = c.apoio, modifier = Modifier.fillMaxWidth(),
+                )
                 // O −/+ do tom fica a pelo menos 16 dp do A−/A+ e do −/+ da velocidade (12 do espaço + 8 daqui).
                 Spacer(Modifier.height(8.dp))
                 if (painelCompleto) {
@@ -885,43 +912,67 @@ fun CifraTela(
                         "Velocidade", textoVelocidade(vel), descricao = "Velocidade ${textoVelocidade(vel)}",
                         menos = "Mais devagar", mais = "Mais rápido", podeMenos = vel > Tamanhos.VEL_MIN, podeMais = vel < Tamanhos.VEL_MAX,
                         largo = true, aoMenos = { mudarVelocidade(-1) }, aoMais = { mudarVelocidade(1) },
+                        possiveis = (Tamanhos.VEL_MIN..Tamanhos.VEL_MAX).map { textoVelocidade(it) },
                     )
                     Spacer(Modifier.height(8.dp))
                 }
-                // Voltar ao original é secundário: um botão de texto, não o dourado principal.
-                if (transp != 0) {
-                    TextButton(
-                        onClick = { tomSubiu = transp < 0; transp = 0; lembrarEscolhas() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = ALVO_MIN),
-                    ) {
-                        Icon(Icones.Recomecar, contentDescription = null, tint = c.ouro, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Voltar ao tom original", fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, color = c.ouro, textAlign = TextAlign.Center)
-                    }
+                // Voltar ao original é secundário: um botão de texto, não o dourado principal. Fica sempre no lugar
+                // (apagado no tom original), para o que vem embaixo não pular no primeiro toque do tom.
+                TextButton(
+                    onClick = { tomSubiu = transp < 0; transp = 0; lembrarEscolhas() },
+                    enabled = transp != 0,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = ALVO_MIN),
+                ) {
+                    val cor = if (transp != 0) c.ouro else c.apoio.copy(alpha = 0.6f)
+                    Icon(Icones.Recomecar, contentDescription = null, tint = cor, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Voltar ao tom original", fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, color = cor, textAlign = TextAlign.Center)
                 }
-                if (capo > 0 || sugerida > 0) {
-                    RotuloPainel("CAPOTRASTE")
-                    if (capo > 0) {
-                        Text(
-                            "Com o ${Capotraste.descrever(capo)}, a cifra e os desenhos mostram o jeito de tocar. " +
-                                "O som continua no ${rotuloTom(tomAtual).ifEmpty { "mesmo tom" }}.",
-                            fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
-                        )
-                        BotaoCartao("Tirar o capotraste", Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17) {
-                            capo = 0
-                            lembrarEscolhas()
-                        }
-                    } else {
-                        val antes = Capotraste.pestanas(soando, 0, inst.id, notas)
-                        val depois = Capotraste.pestanas(soando, sugerida, inst.id, notas)
-                        Text(
-                            "Esta cifra tem $antes ${if (antes == 1) "acorde" else "acordes"} com pestana ${if (inst.id == "viola") "na" else "no"} ${inst.nome.lowercase()}. " +
-                                "Com o ${Capotraste.descrever(sugerida)}, ${if (depois == 0) "nenhum" else "só $depois"}.",
-                            fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
-                        )
-                        BotaoCartao("Usar capotraste na ${sugerida}ª casa", Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17) {
-                            capo = sugerida
-                            lembrarEscolhas()
+                // O capotraste sugerido muda com o tom (num tom aparece, no outro some): a seção tem sempre a altura da
+                // maior que o −/+ do tom pode mostrar. Antes, tocar no + fazia ela surgir e o painel inteiro pulava
+                // (o "−" do tom saía de baixo do dedo e o "Tamanho do texto" descia ~170 dp).
+                val secoes = remember(mp.texto, tomBase, inst.id, notas, capo, transp) {
+                    val todas = transps.map { t ->
+                        val so = if (t == transp) soando else Acordes.acordesDoTexto(mp.texto, t, Acordes.bemolPara(tomBase, t))
+                        val sug = if (t == transp) sugerida else Capotraste.sugerir(so, inst.id, notas)
+                        SecaoCapo(capo, sug, if (capo > 0) 0 else Capotraste.pestanas(so, 0, inst.id, notas), if (capo > 0) 0 else Capotraste.pestanas(so, sug, inst.id, notas), rotuloTom(tomDe(t)))
+                    }
+                    val atual = todas[transps.indexOf(transp).coerceAtLeast(0)]
+                    listOf(atual) + (todas.distinct() - atual)
+                }
+                if (secoes.any { it.mostra }) {
+                    AlturaDoMaior(secoes.size, 0, Modifier.fillMaxWidth()) { k ->
+                        val s = secoes[k]
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            RotuloPainel("CAPOTRASTE")
+                            when {
+                                s.capo > 0 -> {
+                                    Text(
+                                        "Com o ${Capotraste.descrever(s.capo)}, a cifra e os desenhos mostram o jeito de tocar. " +
+                                            "O som continua no ${s.rotuloTom.ifEmpty { "mesmo tom" }}.",
+                                        fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
+                                    )
+                                    BotaoCartao("Tirar o capotraste", Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17) {
+                                        capo = 0
+                                        lembrarEscolhas()
+                                    }
+                                }
+                                s.sugerida > 0 -> {
+                                    Text(
+                                        "Esta cifra tem ${s.antes} ${if (s.antes == 1) "acorde" else "acordes"} com pestana ${if (inst.id == "viola") "na" else "no"} ${inst.nome.lowercase()}. " +
+                                            "Com o ${Capotraste.descrever(s.sugerida)}, ${if (s.depois == 0) "nenhum" else "só ${s.depois}"}.",
+                                        fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
+                                    )
+                                    BotaoCartao("Usar capotraste na ${s.sugerida}ª casa", Modifier.fillMaxWidth(), altura = 54.dp, fonte = 17) {
+                                        capo = s.sugerida
+                                        lembrarEscolhas()
+                                    }
+                                }
+                                else -> Text(
+                                    "Neste tom o capotraste não deixa os acordes mais fáceis ${if (inst.id == "viola") "na" else "no"} ${inst.nome.lowercase()}.",
+                                    fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio,
+                                )
+                            }
                         }
                     }
                 }
@@ -930,6 +981,7 @@ fun CifraTela(
                     "Tamanho do texto", nomeTam, descricao = "Tamanho do texto da cifra: $nomeTam",
                     menos = "Texto menor", mais = "Texto maior", podeMenos = fonte > 0, podeMais = fonte < Tamanhos.cifraSp.size - 1,
                     sinalMenos = "A−", sinalMais = "A+", largo = true, aoMenos = { mudarFonte(-1) }, aoMais = { mudarFonte(1) },
+                    possiveis = Tamanhos.nomes,
                 )
                 if (mp.texto.isNotBlank()) {
                     Spacer(Modifier.height(2.dp))
@@ -1092,6 +1144,8 @@ private fun Cabecalho(
     /** rolando na tela compacta: só o Voltar (o resto volta ao pausar) */
     recolhido: Boolean = false,
     anima: Boolean = true,
+    /** os (tom, extra) que o −/+ do tom pode mostrar: a linha de baixo reserva a altura da maior (até duas linhas) */
+    possiveis: List<Pair<String, String>> = emptyList(),
 ) {
     val c = LocalCores.current
     Column(Modifier.fillMaxWidth().background(c.fundo)) {
@@ -1115,29 +1169,42 @@ private fun Cabecalho(
                 maxLines = if (compacta) 1 else 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = MARGEM_CIFRA + 4.dp, end = 12.dp, top = 2.dp).semantics { heading() },
             )
-            val sub = buildAnnotatedString {
-                if (artista.isNotBlank()) append(artista.trim())
-                if (tom.isNotEmpty()) {
-                    if (length > 0) append(" · ")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = c.texto)) { append(tom.replace(' ', '\u00A0')) }
-                }
-                if (extra.isNotEmpty()) {
-                    if (length > 0) append(" · ")
-                    append(extra)
-                }
+            val sub = subDoCabecalho(artista, tom, extra, c.texto)
+            val tamSub = spAte(16f, 1.3f)
+            val estSub = Tipo.apoio.copy(fontSize = tamSub, lineHeight = tamSub * 1.3f)
+            // Ao tocar no −/+ do tom aparece "· meio tom acima" e a linha virava duas: a cifra descia e subia.
+            // A altura é a da maior linha possível (no máximo duas).
+            val estados = remember(possiveis, artista, estSub, sub) {
+                (possiveis.map { (t, x) -> subDoCabecalho(artista, t, x, c.texto) } + sub).filter { it.isNotEmpty() }.distinct().map { listOf(PecaTexto(it, estSub, 2)) }
             }
-            if (sub.isNotEmpty()) {
-                val tamSub = spAte(16f, 1.3f)
-                Text(
-                    sub, style = Tipo.apoio.copy(fontSize = tamSub, lineHeight = tamSub * 1.3f), color = c.apoio, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = MARGEM_CIFRA + 4.dp, end = 12.dp),
-                )
+            if (estados.isNotEmpty()) {
+                ReservaDeTexto(estados, Modifier.padding(start = MARGEM_CIFRA + 4.dp, end = 12.dp)) {
+                    if (sub.isNotEmpty()) Text(sub, style = estSub, color = c.apoio, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         }
         }
         Spacer(Modifier.height(if (recolhido) 2.dp else if (compacta) 4.dp else 8.dp))
         Filete()
+    }
+}
+
+/** O que a seção do capotraste do painel mostra num tom: com capotraste posto, a sugestão, ou nenhuma das duas. */
+private data class SecaoCapo(val capo: Int, val sugerida: Int, val antes: Int, val depois: Int, val rotuloTom: String) {
+    val mostra get() = capo > 0 || sugerida > 0
+}
+
+/** "Cantor · **Tom G** · meio tom acima" (o tom em negrito, sem quebrar no meio). */
+private fun subDoCabecalho(artista: String, tom: String, extra: String, corTom: Color) = buildAnnotatedString {
+    if (artista.isNotBlank()) append(artista.trim())
+    if (tom.isNotEmpty()) {
+        if (length > 0) append(" · ")
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = corTom)) { append(tom.replace(' ', '\u00A0')) }
+    }
+    if (extra.isNotEmpty()) {
+        if (length > 0) append(" · ")
+        append(extra)
     }
 }
 
@@ -1301,11 +1368,14 @@ private fun AjustadorCifra(
     corValor: Color = Color.Unspecified,
     aoMenos: () -> Unit,
     aoMais: () -> Unit,
+    /** os valores que podem aparecer ("G", "F#m", "16"): a coluna do número tem a largura do maior e o + não anda de lado */
+    possiveis: List<String> = emptyList(),
     embaixo: (@Composable () -> Unit)? = null,
 ) {
     val c = LocalCores.current
     val anima = animacoesLigadas()
     var subiu by remember { mutableStateOf(true) }
+    val larguraValor = app.orfeu.ui.components.larguraMinimaDoValor(possiveis)
     Column {
         Text(
             rotulo.uppercase(), style = Tipo.cota.copy(fontSize = spAte(14f, 1.15f), lineHeight = spAte(17f, 1.15f)), color = c.apoio,
@@ -1314,7 +1384,7 @@ private fun AjustadorCifra(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             BotaoRedondo("−", menos, podeMenos) { subiu = false; aoMenos() }
             Column(
-                Modifier.widthIn(min = 48.dp).clearAndSetSemantics { contentDescription = descricao },
+                Modifier.widthIn(min = larguraValor).clearAndSetSemantics { contentDescription = descricao },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AnimatedContent(

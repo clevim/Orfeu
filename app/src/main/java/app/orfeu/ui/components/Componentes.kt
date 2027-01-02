@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import app.orfeu.music.Cifra
 import app.orfeu.music.TipoLinha
@@ -295,9 +296,13 @@ val RECUO_BOTAO = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
 @Composable
 fun tamanhoIcone(base: Dp): Dp = base * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
 
-/** Texto do botão; com [descricao], o leitor de tela lê a descrição no lugar dos símbolos (★ ▶ − A+). */
+/**
+ * Texto do botão; com [descricao], o leitor de tela lê a descrição no lugar dos símbolos (★ ▶ − A+).
+ * [reservar]: os rótulos que este botão pode mostrar ("Guardar 9 músicas", "Marque uma música"): a altura é a do
+ * maior, e trocar o rótulo não muda o tamanho do botão (nem empurra o que vem embaixo).
+ */
 @Composable
-internal fun TextoBotao(texto: String, fonte: Int, descricao: String?, icone: ImageVector? = null, maxLinhas: Int = Int.MAX_VALUE) {
+internal fun TextoBotao(texto: String, fonte: Int, descricao: String?, icone: ImageVector? = null, maxLinhas: Int = Int.MAX_VALUE, reservar: List<String> = emptyList()) {
     val sem = if (descricao != null) Modifier.clearAndSetSemantics { contentDescription = descricao } else Modifier
     // Numa linha só: a letra (e o ícone) crescem só até 130%, para o rótulo caber inteiro em 320 dp.
     val umaLinha = maxLinhas == 1
@@ -305,15 +310,26 @@ internal fun TextoBotao(texto: String, fonte: Int, descricao: String?, icone: Im
     val tam = if (umaLinha) spAte(fonte.toFloat(), 1.3f) else fonte.sp
     val alt = if (umaLinha) spAte(fonte + 4f, 1.3f) else (fonte + 4).sp
     val escalaIcone = if (umaLinha) LocalDensity.current.fontScale.coerceIn(1f, 1.3f) else LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
+    val rotulo: @Composable (Modifier) -> Unit = { m ->
+        if (reservar.isEmpty()) {
+            Text(zeroLimpo(texto), fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = alt, textAlign = TextAlign.Center, modifier = m, maxLines = maxLinhas, overflow = corte)
+        } else {
+            val estilo = LocalTextStyle.current.merge(TextStyle(fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = alt, textAlign = TextAlign.Center))
+            val estados = remember(reservar, texto, estilo, maxLinhas) { comZeros(reservar + texto).map { listOf(PecaTexto(it, estilo, maxLinhas)) } }
+            ReservaDeTexto(estados, m, alinhar = Alignment.Center) {
+                Text(zeroLimpo(texto), style = estilo, maxLines = maxLinhas, overflow = corte)
+            }
+        }
+    }
     if (icone == null) {
-        Text(zeroLimpo(texto), fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = alt, textAlign = TextAlign.Center, modifier = sem, maxLines = maxLinhas, overflow = corte)
+        rotulo(sem)
     } else {
         // Ícone desenhado no lugar de "▶" e "■": o caractere virava emoji colorido em alguns celulares.
         Row(sem, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             Icon(icone, contentDescription = null, modifier = Modifier.size((if (texto.isEmpty()) 28.dp else 22.dp) * escalaIcone))
             if (texto.isNotEmpty()) {
                 Spacer(Modifier.width(8.dp))
-                Text(zeroLimpo(texto), fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = alt, textAlign = TextAlign.Center, maxLines = maxLinhas, overflow = corte)
+                rotulo(Modifier)
             }
         }
     }
@@ -329,6 +345,7 @@ fun BotaoOuro(
     descricao: String? = null,
     icone: ImageVector? = null,
     maxLinhas: Int = Int.MAX_VALUE,
+    reservar: List<String> = emptyList(),
     onClick: () -> Unit,
 ) {
     val c = LocalCores.current
@@ -343,7 +360,7 @@ fun BotaoOuro(
         border = if (habilitado) null else BorderStroke(BORDA, c.linha),
         contentPadding = RECUO_BOTAO,
         interactionSource = fonteToque,
-    ) { TextoBotao(texto, fonte, descricao, icone, maxLinhas) }
+    ) { TextoBotao(texto, fonte, descricao, icone, maxLinhas, reservar) }
 }
 
 @Composable
@@ -356,6 +373,7 @@ fun BotaoCartao(
     descricao: String? = null,
     icone: ImageVector? = null,
     maxLinhas: Int = Int.MAX_VALUE,
+    reservar: List<String> = emptyList(),
     onClick: () -> Unit,
 ) {
     val c = LocalCores.current
@@ -369,7 +387,7 @@ fun BotaoCartao(
         ),
         contentPadding = RECUO_BOTAO,
         interactionSource = fonteToque,
-    ) { TextoBotao(texto, fonte, descricao, icone, maxLinhas) }
+    ) { TextoBotao(texto, fonte, descricao, icone, maxLinhas, reservar) }
 }
 
 /** Antes um cartão alto; na Bancada é uma linha de ferramenta com filete (metade da altura). */
@@ -931,6 +949,8 @@ fun Ajustador(
     sinalMenos: String = "−",
     sinalMais: String = "+",
     largo: Boolean = false,
+    /** os valores que podem aparecer aqui ("G", "Sol sustenido (G♯)"...): a altura é a do maior, e o −/+ e o que vem embaixo não pulam */
+    possiveis: List<String> = emptyList(),
     aoMenos: () -> Unit,
     aoMais: () -> Unit,
 ) {
@@ -950,12 +970,21 @@ fun Ajustador(
         ) {
             // Até duas linhas, quebrando entre as palavras (antes saía "TAMANHO DO TEXT" cortado).
             Text(rotulo.uppercase(), style = estiloCota(14f, 1.15f), color = c.apoio, maxLines = 2, textAlign = TextAlign.Center)
-            Text(
-                // Um valor só ("G", "440") em mono; frases ("3 de 6", "Normal") na Atkinson, que é mais estreita e cabe em 320 dp.
-                zeroLimpo(valor), style = if (' ' in valor.trim() || valor.length > 4) Tipo.corpoForte else Tipo.numero,
-                fontSize = spAte(if (' ' in valor.trim() || valor.length > 4) 21f else 24f, 1.2f), lineHeight = spAte(27f, 1.2f), color = c.texto,
-                maxLines = if (largo) 2 else 1, softWrap = largo, textAlign = TextAlign.Center,
-            )
+            // Um valor só ("G", "440") em mono; frases ("3 de 6", "Normal") na Atkinson, que é mais estreita e cabe em 320 dp.
+            val frase = { v: String -> ' ' in v.trim() || v.length > 4 }
+            val tamFrase = spAte(21f, 1.2f)
+            val tamNumero = spAte(24f, 1.2f)
+            val alturaLinha = spAte(27f, 1.2f)
+            val estiloDe = { v: String ->
+                (if (frase(v)) Tipo.corpoForte.copy(fontSize = tamFrase) else Tipo.numero.copy(fontSize = tamNumero)).copy(lineHeight = alturaLinha, textAlign = TextAlign.Center)
+            }
+            val linhas = if (largo) 2 else 1
+            val estados = remember(possiveis, valor, tamFrase, tamNumero, alturaLinha, linhas) {
+                comZeros(possiveis + valor).map { listOf(PecaTexto(it, estiloDe(it), linhas)) }
+            }
+            ReservaDeTexto(estados, reservarLargura = !largo, alinhar = Alignment.TopCenter) {
+                Text(zeroLimpo(valor), style = estiloDe(valor), color = c.texto, maxLines = linhas, softWrap = largo)
+            }
         }
         BotaoComNome(sinalMais, mais, podeMais, if (letras) "Maior" else null, aoMais)
     }
