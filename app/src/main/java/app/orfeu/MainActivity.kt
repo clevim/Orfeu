@@ -366,7 +366,12 @@ private fun App(ajustes: Ajustes, pdfRecebido: Uri?, pdfAberto: () -> Unit, muda
                             id = id.ifEmpty { "pdf" }, titulo = e.arguments?.getString("titulo").orEmpty().ifEmpty { "PDF" }, fonte = "pdf",
                             url = url,
                         )
-                    PdfTela(m, ajustes, { nav.voltarUma(trava) }, inicio = rotas.inicio)
+                    PdfTela(
+                        m, ajustes, { nav.voltarUma(trava) }, inicio = rotas.inicio,
+                        // Uma música só convertida do PDF: abre direto na cifra (no lugar do PDF).
+                        abrirCifra = { id -> nav.popBackStack(); rotas.abrirCifra(null, id) },
+                        irRepertorio = { irAba(nav, "repertorio") },
+                    )
                 }
                 composable(
                     "youtube?q={q}&id={id}",

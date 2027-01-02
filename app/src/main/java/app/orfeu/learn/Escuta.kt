@@ -38,10 +38,19 @@ class EscutaDeAcorde(private val ctx: Context) {
     /** Até quando não ouvir (o som do app saindo pelo alto-falante). */
     @Volatile var surdoAte = 0L
 
-    /** Outra razão para não ouvir agora (a voz do app falando, [Voz.ocupada]). Lida na thread do microfone. */
+    /**
+     * A voz do app está saindo ([Voz.ocupada]). Lida na thread do microfone. Enquanto ela fala o toque não é julgado
+     * (a voz não vira acorde), mas o [CorteDaVoz] fica ouvindo: se a pessoa começar a tocar por cima, chama
+     * [aoTocarPorCima] (a tela cala a voz) e a escuta volta a julgar no mesmo bloco.
+     */
     @Volatile var surdoSe: () -> Boolean = { false }
 
-    private fun surdo(): Boolean = SystemClock.elapsedRealtime() < surdoAte || try { surdoSe() } catch (_: Exception) { false }
+    /** A pessoa começou a tocar enquanto a voz falava. Chamado na thread do microfone: cale a voz ([Voz.parar]). */
+    @Volatile var aoTocarPorCima: () -> Unit = {}
+
+    private fun vozSaindo(): Boolean = try { surdoSe() } catch (_: Exception) { false }
+
+    private fun surdo(): Boolean = SystemClock.elapsedRealtime() < surdoAte || vozSaindo()
 
     /** Fica surdo por [ms] a partir de agora, mais a folga do eco na sala. */
     fun ficarSurdo(ms: Long) {
@@ -97,6 +106,7 @@ class EscutaDeAcorde(private val ctx: Context) {
             }
             saida.trySend(Ouvir.Ligado)
             val ouvido = OuvidoDeAcorde(taxa)
+            val corte = app.orfeu.tuner.CorteDaVoz(taxa)
             val passo = 1024
             val curta = ShortArray(passo)
             val bloco = FloatArray(passo)
@@ -120,14 +130,25 @@ class EscutaDeAcorde(private val ctx: Context) {
                 }
                 // 2 s de zeros: esta fonte não entrega áudio neste celular
                 if (fontes.size > 1 && pico < 0.0005f && SystemClock.elapsedRealtime() - inicio > 2000) { trocar = true; break }
-                if (surdo() || pedido == null) {
+                // o som do próprio app (o acorde do "Ouvir como soa") deixa surdo até acabar; a voz, só até a pessoa
+                // começar a tocar por cima dela
+                val somDoApp = SystemClock.elapsedRealtime() < surdoAte
+                val voz = !somDoApp && vozSaindo()
+                val porCima = corte.ouvir(bloco, n, voz && pedido != null)
+                if (porCima) {
+                    try { aoTocarPorCima() } catch (_: Exception) { }
+                }
+                if (!porCima && (somDoApp || voz || pedido == null)) {
                     if (!pausado) ouvido.esvaziar()
                     pausado = true
                     if (++blocos % 4 == 0) saida.trySend(Ouvir.Nivel(0f, false))
                     continue
                 }
+                val voltou = pausado
                 pausado = false
                 val e = ouvido.ouvir(bloco, n)
+                // cortou a voz: o toque começou neste bloco (a subida ficou na parte surda, então começa a juntar já)
+                if (porCima && voltou) ouvido.comecarAgora()
                 if (++blocos % 4 == 0) saida.trySend(Ouvir.Nivel(app.orfeu.tuner.nivelNaTela(ouvido.nivel), ouvido.ouvindoToque))
                 if (e != null) {
                     val p = pedido ?: continue
@@ -139,7 +160,7 @@ class EscutaDeAcorde(private val ctx: Context) {
                         Julgamento(Resultado.NAO_OUVI)
                     }
                     // o app pode ter começado a tocar enquanto as contas rodavam: esse toque não vale
-                    if (!surdo() && pedido?.first == p.first) saida.trySend(Ouvir.Julgado(p.first, j))
+                    if (SystemClock.elapsedRealtime() >= surdoAte && pedido?.first == p.first) saida.trySend(Ouvir.Julgado(p.first, j))
                 }
             }
         } catch (t: Throwable) {

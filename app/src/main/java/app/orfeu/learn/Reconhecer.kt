@@ -487,6 +487,14 @@ class OuvidoDeAcorde(val taxa: Int) {
         ultimoRuidoEm = total
     }
 
+    /**
+     * O toque começou agora, no último bloco recebido (a voz do app foi cortada porque a pessoa tocou por cima dela:
+     * a subida do som ficou na parte em que a escuta estava surda e não seria vista). Sem efeito se já junta um toque.
+     */
+    fun comecarAgora() {
+        if (ataque < 0) comecar()
+    }
+
     /** Recebe [k] amostras de [bloco]. Devolve o toque quando ele acaba de ser juntado; senão null. */
     fun ouvir(bloco: FloatArray, k: Int = bloco.size): Escutado? {
         var saida: Escutado? = null

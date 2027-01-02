@@ -154,13 +154,17 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     private var tts: TextToSpeech? = null
     private var ttsPronto = false
     @Volatile private var falando = false
-    @Volatile private var falouEm = 0L
     /** até quando a frase que está saindo deve durar (teto para ficar surdo se o motor de voz não avisar o fim) */
     @Volatile private var falaAte = 0L
     @Volatile private var ultimaDuracao = 0L
-    /** até quando ignorar o microfone (voz ou nota de referência saindo pelo alto-falante) */
+    /** até quando ignorar o microfone (a nota de referência saindo pelo alto-falante) */
     @Volatile private var ignorarAte = 0L
-    private var ultimoFalado: Estado? = null
+    /** até quando o eco da voz ainda está na sala (o corte por cima continua valendo) */
+    @Volatile private var vozEcoAte = 0L
+    /** a fala foi cortada porque a pessoa tocou por cima: o aviso de fim do motor não traz o eco de volta */
+    @Volatile private var cortou = false
+    /** Quando falar: só com a corda parada, uma vez por mudança ([Locutor]). Só na thread principal. */
+    private val locutor = Locutor()
 
     // Estado da análise (só na thread principal)
     private val analisador = Analisador()
@@ -192,8 +196,8 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     private fun acabouDeFalar() {
         falando = false
-        // o eco da voz ainda chega ao microfone por um instante
-        ignorarAte = maxOf(ignorarAte, SystemClock.elapsedRealtime() + 300)
+        // o eco da voz ainda chega ao microfone por um instante (menos quando a pessoa já cortou a voz tocando)
+        if (!cortou) vozEcoAte = maxOf(vozEcoAte, SystemClock.elapsedRealtime() + 300)
     }
 
     private fun leituraInicial(): Leitura {
@@ -209,7 +213,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         if (automatico != this.automatico) analisador.esquecerCandidata()
         this.la = la
         this.automatico = automatico
-        if (!voz && this.voz) calar()
+        if (!voz && this.voz) { calar(); locutor.calar() }
         this.voz = voz
     }
 
@@ -253,12 +257,15 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     fun escolherCorda(i: Int) {
         avanco?.cancel()
+        locutor.esquecer()
         trocarCorda(i)
     }
 
     private fun trocarCorda(i: Int) {
         if (i !in afinacao.cordas.indices) return
-        esquecer()
+        analisador.esquecer()
+        rastro.limpar()
+        _rastro.value = FloatArray(0)
         _leitura.value = _leitura.value.copy(corda = i, estado = Estado.OUVINDO, soando = false, cents = 0.0)
     }
 
@@ -289,6 +296,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
 
     private fun esquecer() {
         analisador.esquecer()
+        locutor.esquecer()
         rastro.limpar()
         _rastro.value = FloatArray(0)
     }
@@ -366,6 +374,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
             var laUsado = la
             var livreUsado = _leitura.value.livre
             val ouvido = Ouvido(taxa, inst, laUsado)
+            val corte = CorteDaVoz(taxa)
             if (livreUsado) ouvido.configurar(faixaLivre(laUsado))
             val curta = ShortArray(passo)
             val bloco = FloatArray(passo)
@@ -395,7 +404,13 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
                     if (livre) ouvido.configurar(faixaLivre(laUsado)) else ouvido.configurar(inst, laUsado)
                 }
                 val agora = SystemClock.elapsedRealtime()
-                if (agora < ignorarAte || (falando && agora < falaAte)) {
+                // a nota de referência: surdo até ela acabar (a pessoa compara de ouvido)
+                val nota = agora < ignorarAte
+                // a voz: surdo só até a pessoa tocar por cima dela (o corte ouve o tempo todo, inclusive o ambiente)
+                val vozSaindo = !nota && ((falando && agora < falaAte) || agora < vozEcoAte)
+                val porCima = !nota && corte.ouvir(bloco, n, vozSaindo)
+                if (porCima) cortarVoz()
+                if (nota || (vozSaindo && !porCima)) {
                     // o que chega agora é o alto-falante; a janela guardada também tem esse som: começa de novo depois
                     if (!pausado) ouvido.esvaziar()
                     pausado = true
@@ -426,14 +441,18 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
     private fun processar(f: Double, firme: Boolean, nivel: Float) {
         val atual = _leitura.value
         val auto = automaticoAgora
-        val nova = analisador.passo(f, SystemClock.elapsedRealtime(), atual, afinacao.cordas, la, auto, firme, nivel) ?: return
-        _leitura.value = nova
-        anotarRastro(atual, nova)
-        // sem nota (ou pausado): só apaga a corda que vibrava, sem voz nem avanço
-        if (!nova.soando) return
-        val acabou = nova.estado == Estado.TUDO && atual.estado != Estado.TUDO
-        if (nova.festa != atual.festa && !auto && !acabou && !nova.livre) agendarAvanco()
-        falarSobre(atual, nova, SystemClock.elapsedRealtime())
+        val agora = SystemClock.elapsedRealtime()
+        val nova = analisador.passo(f, agora, atual, afinacao.cordas, la, auto, firme, nivel)
+        if (nova != null) {
+            _leitura.value = nova
+            anotarRastro(atual, nova)
+            if (nova.soando) {
+                val acabou = nova.estado == Estado.TUDO && atual.estado != Estado.TUDO
+                if (nova.festa != atual.festa && !auto && !acabou && !nova.livre) agendarAvanco()
+            }
+        }
+        // a voz decide a cada leitura (também no silêncio, que é quando ela fala)
+        falarSobre(atual, nova ?: atual, agora)
     }
 
     private fun anotarRastro(antes: Leitura, depois: Leitura) {
@@ -459,65 +478,48 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
             val cordas = afinacao.cordas
             val prox = (1..cordas.size).map { (l.corda + it) % cordas.size }.firstOrNull { it !in l.afinadas } ?: return@launch
             trocarCorda(prox)
-            dizer(Falas.proxima(cordas[prox], instrumento.emPares), agora = SystemClock.elapsedRealtime(), naFila = true)
+            if (!voz || !ttsPronto) return@launch
+            val agora = SystemClock.elapsedRealtime()
+            val frase = locutor.juntar(
+                Locutor.Recado("proxima|$prox", Falas.proxima(cordas[prox], instrumento.emPares), acontecimento = true), agora,
+                podeFalar = !falandoAgora(agora),
+            )
+            if (frase != null) dizer(frase, agora)
         }
     }
 
     // ---------------- Voz ----------------
 
+    private fun falandoAgora(agora: Long) = (falando && agora < falaAte) || agora < vozEcoAte
+
+    /**
+     * A voz: o [Locutor] guarda o recado enquanto a corda soa e fala só depois que ela parou (e uma vez por
+     * mudança). Antes falava no meio do toque ("aperte" a cada 3,5 s) e o microfone ficava surdo a frase toda.
+     */
     private fun falarSobre(antes: Leitura, depois: Leitura, agora: Long) {
         if (!voz || !ttsPronto) return
-        if (depois.livre) { falarLivre(antes, depois, agora); return }
-        val cd = afinacao.cordas[depois.corda]
-        val pares = instrumento.emPares
-        when {
-            depois.estado == Estado.TUDO && antes.estado != Estado.TUDO -> {
-                dizer(Falas.TUDO, agora)
-                ultimoFalado = Estado.TUDO
-            }
-            depois.festa != antes.festa -> {
-                dizer(Falas.afinada(cd, pares), agora)
-                ultimoFalado = Estado.AFINADO
-            }
-            depois.estado == Estado.GRAVE || depois.estado == Estado.AGUDO -> {
-                // fala só quando a pessoa está há um tempo do mesmo lado, e sem repetir à toa
-                if (agora - analisador.estadoDesde < 1500) return
-                if (agora - falouEm < 3500) return
-                if (depois.estado == ultimoFalado && agora - falouEm < 9000) return
-                dizer(Falas.ajustar(depois.estado == Estado.GRAVE, cd, pares, faixaDoDesvio(depois.cents, -1)), agora)
-                ultimoFalado = depois.estado
-            }
-            else -> {}
-        }
+        val (recado, manter) = recadoDoAfinador(antes, depois, agora, analisador.estadoDesde, afinacao.cordas, instrumento.emPares)
+        // enquanto a voz fala, conta como "soando": a próxima frase espera ela acabar e mais um silêncio
+        val frase = locutor.leitura(depois.soando || falandoAgora(agora), recado, agora, manter) ?: return
+        dizer(frase, agora)
     }
 
-    /** Modo livre: diz a nota e para que lado girar, sem nome de corda. */
-    private fun falarLivre(antes: Leitura, depois: Leitura, agora: Long) {
-        if (depois.notaLivre < 0) return
-        val nome = nomeDaNota(depois.notaLivre)
-        when {
-            depois.festa != antes.festa -> {
-                dizer(Falas.afinadaLivre(nome), agora)
-                ultimoFalado = Estado.AFINADO
-            }
-            depois.estado == Estado.GRAVE || depois.estado == Estado.AGUDO -> {
-                if (agora - analisador.estadoDesde < 1500) return
-                if (agora - falouEm < 3500) return
-                if (depois.estado == ultimoFalado && agora - falouEm < 9000) return
-                dizer(Falas.ajustarLivre(depois.estado == Estado.GRAVE, nome, faixaDoDesvio(depois.cents, -1)), agora)
-                ultimoFalado = depois.estado
-            }
-            else -> {}
-        }
+    /** A pessoa começou a tocar por cima da voz ([CorteDaVoz]): cala na hora e o microfone volta a ouvir já. */
+    private fun cortarVoz() {
+        cortou = true
+        try { tts?.stop() } catch (_: Exception) { }
+        falando = false
+        falaAte = 0L
+        vozEcoAte = 0L
     }
 
     private fun dizer(frase: String, agora: Long, naFila: Boolean = false) {
         if (!voz || !ttsPronto) return
         val t = tts ?: return
+        cortou = false
         falando = true
         ultimaDuracao = duracaoDaFala(frase)
         falaAte = if (naFila) maxOf(falaAte, agora) + ultimaDuracao else agora + ultimaDuracao
-        falouEm = agora
         val r = try {
             t.speak(frase, if (naFila) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH, null, "orfeu-$agora")
         } catch (e: Exception) {
@@ -531,6 +533,7 @@ class AfinadorVM(app: Application) : AndroidViewModel(app) {
         try { tts?.stop() } catch (_: Exception) { }
         falando = false
         falaAte = 0L
+        vozEcoAte = 0L
     }
 
     // ---------------- Nota de referência ----------------

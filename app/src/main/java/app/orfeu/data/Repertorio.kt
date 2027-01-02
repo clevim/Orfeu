@@ -55,6 +55,12 @@ internal fun velocidadeDaMusica(o: JSONObject): Int = when {
     else -> 0
 }
 
+/** Nome e artista sem acento nem maiúscula: a mesma música vinda de novo de um PDF não duplica. */
+internal fun chaveNomeArtista(titulo: String, artista: String): String = Texto.normalizar(titulo) + "|" + Texto.normalizar(artista)
+
+/** Cifra que veio de um PDF convertido (texto com acordes em cima da letra, como as colada; mostra o artista). */
+const val FONTE_PDF_CIFRA = "pdfcifra"
+
 /** Repertório salvo num arquivo JSON simples, dentro do próprio celular. */
 object Repertorio {
     private val _lista = MutableStateFlow<List<Musica>>(emptyList())
@@ -122,6 +128,28 @@ object Repertorio {
         }
         if (ultima.value?.id == m.id) ultima.value = m.copy(abertoEm = ultima.value?.abertoEm ?: m.abertoEm)
         gravar()
+    }
+
+    /**
+     * Guarda várias de uma vez (uma gravação só do arquivo, em vez de uma por música): as cifras vindas de um PDF.
+     * A que já estiver no repertório com o mesmo nome e artista não entra de novo. Devolve quantas entraram.
+     */
+    suspend fun salvarVarias(novas: List<Musica>): Int {
+        var entraram = 0
+        _lista.update { atual ->
+            val jaTem = atual.map { chaveNomeArtista(it.titulo, it.artista) }.toMutableSet()
+            val soNovas = novas.filter { jaTem.add(chaveNomeArtista(it.titulo, it.artista)) }
+            entraram = soNovas.size
+            (atual + soNovas).sortedBy { it.titulo.lowercase() }
+        }
+        if (entraram > 0) gravar()
+        return entraram
+    }
+
+    /** Já tem no repertório uma música com este nome e artista (sem contar acento e maiúscula)? */
+    fun temNomeArtista(titulo: String, artista: String): Boolean {
+        val k = chaveNomeArtista(titulo, artista)
+        return _lista.value.any { chaveNomeArtista(it.titulo, it.artista) == k }
     }
 
     suspend fun remover(id: String) {

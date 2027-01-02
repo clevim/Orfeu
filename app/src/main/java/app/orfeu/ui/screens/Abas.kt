@@ -85,6 +85,7 @@ import app.orfeu.R
 import app.orfeu.data.Ajustes
 import app.orfeu.data.Achado
 import app.orfeu.data.Fontes
+import app.orfeu.data.FONTE_PDF_CIFRA
 import app.orfeu.data.Musica
 import app.orfeu.data.Repertorio
 import app.orfeu.data.Tamanhos
@@ -568,7 +569,7 @@ fun BuscaTela(inicial: String, r: Rotas) {
             }
             Column {
                 filtradas.forEach { m ->
-                    ItemMusica(m.titulo, if (m.fonte == "pdf") "" else m.artista, when (m.fonte) { "pdf" -> "PDF"; "texto" -> "Colada"; else -> "No repertório" }, pdf = m.fonte == "pdf") { abrirMusica(r, m) }
+                    ItemMusica(m.titulo, if (m.fonte == "pdf") "" else m.artista, when (m.fonte) { "pdf" -> "PDF"; "texto" -> "Colada"; FONTE_PDF_CIFRA -> "Do PDF"; else -> "No repertório" }, pdf = m.fonte == "pdf") { abrirMusica(r, m) }
                 }
             }
         }

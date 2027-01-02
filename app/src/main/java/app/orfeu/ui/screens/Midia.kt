@@ -161,6 +161,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import app.orfeu.data.CifraDoPdf
+import app.orfeu.data.FONTE_PDF_CIFRA
+import app.orfeu.data.LeitorCifrasPdf
+import app.orfeu.data.PdfsDecididos
+import app.orfeu.ui.components.DialogoCifrasDoPdf
 
 // ---------------------------------------------------------------------------------------------
 // Tela acesa
@@ -389,11 +401,34 @@ private fun acharWebView(v: View): WebView? {
 private fun velocidadeInicial(musica: Musica?, ajustes: Ajustes): Int =
     (musica?.velocidade?.takeIf { it > 0 } ?: ajustes.velocidade).coerceIn(VEL_MIN, VEL_MAX)
 
+/** Procura de cifras dentro do PDF aberto (o texto do PDF virando cifras do Orfeu). */
+private sealed interface BuscaCifras {
+    data object Parada : BuscaCifras
+    data class Lendo(val pagina: Int, val total: Int) : BuscaCifras
+    data class Achou(val musicas: List<CifraDoPdf>) : BuscaCifras
+    data object Nenhuma : BuscaCifras
+}
+
+/** Texto do andamento da procura ("Procurando cifras… página 12 de 105"). */
+internal fun textoProcurando(pagina: Int, total: Int): String =
+    if (total > 0 && pagina > 0) "Procurando cifras no PDF… página $pagina de $total" else "Procurando cifras no PDF…"
+
+/** Recado curto por cima do PDF (some sozinho); [acao] vira um botão dentro dele. */
+private class RecadoPdf(val texto: String, val ms: Long = 6000, val acao: String? = null, val fazer: () -> Unit = {})
+
 @Composable
-fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio: () -> Unit = voltar) {
+fun PdfTela(
+    musicaInicial: Musica?,
+    ajustes: Ajustes,
+    voltar: () -> Unit,
+    inicio: () -> Unit = voltar,
+    abrirCifra: (String) -> Unit = {},
+    irRepertorio: () -> Unit = {},
+) {
     val c = LocalCores.current
     val ctx = LocalContext.current
     val densidade = LocalDensity.current
+    val anima = animacoesLigadas()
     // O "Abrir PDF" do aviso de erro troca o PDF aqui mesmo (sem abrir outra tela por cima).
     var musica by remember(musicaInicial?.id, musicaInicial?.url) { mutableStateOf(musicaInicial) }
     val escolherOutro = lancadorPdf { m -> musica = m }
@@ -405,6 +440,19 @@ fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio
     var pinca by remember { mutableFloatStateOf(1f) }
     var rolar by remember { mutableStateOf(false) }
     var vel by remember(musica?.id, ajustes.velocidade) { mutableIntStateOf(velocidadeInicial(musica, ajustes)) }
+    /**
+     * Barras de cima e de baixo à vista. Somem quando o dedo mexe no PDF (arrastar, pinça) e a de cima também
+     * enquanto rola sozinho, como na cifra: o PDF ganha a tela. Um toque curto na página traz de volta.
+     */
+    var barras by remember { mutableStateOf(true) }
+    var dicaDada by remember { mutableStateOf(false) }
+    var busca by remember(uri) { mutableStateOf<BuscaCifras>(BuscaCifras.Parada) }
+    /** 0: a procura automática (só em PDF ainda não decidido); cada toque em "Procurar cifras" soma 1. */
+    var pedido by remember(uri) { mutableIntStateOf(0) }
+    var decidido by remember(uri) { mutableStateOf<String?>(null) }
+    var dialogo by remember(uri) { mutableStateOf(false) }
+    var guardando by remember { mutableStateOf(false) }
+    var recado by remember { mutableStateOf<RecadoPdf?>(null) }
     val lista = rememberLazyListState()
     val horizontal = rememberScrollState()
     val escopo = rememberCoroutineScope()
@@ -430,6 +478,103 @@ fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio
         }
     }
     LaunchedEffect(musica?.id) { musica?.let { Repertorio.marcarUltima(ctx, it) } }
+
+    // Cifras dentro do PDF: lê o texto em segundo plano (a página já aparece e mexe enquanto isso).
+    val pdfAberto = leitor != null
+    LaunchedEffect(uri, pdfAberto, pedido) {
+        val u = uri ?: return@LaunchedEffect
+        if (!pdfAberto) return@LaunchedEffect
+        val antes = withContext(Dispatchers.IO) { PdfsDecididos.estado(ctx, u) }
+        decidido = antes
+        // Já decidido: só procura de novo se a pessoa pedir.
+        if (pedido == 0 && antes != null) return@LaunchedEffect
+        busca = BuscaCifras.Lendo(0, 0)
+        val r = try {
+            LeitorCifrasPdf.ler(ctx, u) { p, t -> busca = BuscaCifras.Lendo(p, t) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // PDF com senha, danificado, grande demais ou sem memória: continua abrindo como imagem.
+            null
+        }
+        val nomeArquivo = musica?.titulo.orEmpty().ifBlank { "Cifra do PDF" }
+        val achadas = r?.musicas.orEmpty().map { it.copy(titulo = it.titulo.ifBlank { nomeArquivo }) }
+        when {
+            r == null -> {
+                busca = BuscaCifras.Nenhuma
+                if (pedido > 0) recado = RecadoPdf("Não consegui ler o texto deste PDF. Ele continua abrindo como está.")
+            }
+            !r.temTexto -> {
+                busca = BuscaCifras.Nenhuma
+                withContext(Dispatchers.IO) { PdfsDecididos.marcar(ctx, u, PdfsDecididos.IMAGEM) }
+                decidido = PdfsDecididos.IMAGEM
+                recado = RecadoPdf("Este PDF é uma imagem (foi escaneado): ele abre como está, sem virar cifra do Orfeu.", 7000)
+            }
+            achadas.isEmpty() -> {
+                busca = BuscaCifras.Nenhuma
+                withContext(Dispatchers.IO) { PdfsDecididos.marcar(ctx, u, PdfsDecididos.NENHUMA) }
+                decidido = PdfsDecididos.NENHUMA
+                if (pedido > 0) recado = RecadoPdf("Não achei cifras com acordes neste PDF.")
+            }
+            else -> {
+                busca = BuscaCifras.Achou(achadas)
+                val todasJa = achadas.all { Repertorio.temNomeArtista(it.titulo, it.artista) }
+                // Importado antes e nada novo: não pergunta de novo sozinho.
+                if (pedido > 0 || !todasJa) dialogo = true
+            }
+        }
+    }
+
+    fun guardar(selecionadas: List<CifraDoPdf>) {
+        val u = uri ?: return
+        if (guardando) return
+        guardando = true
+        escopo.launch {
+            try {
+                val novas = selecionadas.map {
+                    Musica(titulo = it.titulo, artista = it.artista, fonte = FONTE_PDF_CIFRA, tom = it.tom, texto = it.texto)
+                }
+                val n = Repertorio.salvarVarias(novas)
+                withContext(Dispatchers.IO) { PdfsDecididos.marcar(ctx, u, PdfsDecididos.IMPORTADO) }
+                decidido = PdfsDecididos.IMPORTADO
+                dialogo = false
+                when {
+                    n == 0 -> recado = RecadoPdf("Essas músicas já estavam no repertório.")
+                    novas.size == 1 -> {
+                        recado = RecadoPdf("Guardei no repertório.")
+                        abrirCifra(novas.first().id)
+                    }
+                    else -> recado = RecadoPdf(
+                        if (n == 1) "Guardei 1 música no repertório." else "Guardei $n músicas no repertório.", 9000, "Ver no repertório", irRepertorio,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                recado = RecadoPdf("Não consegui guardar as cifras. Tente de novo.")
+            } finally {
+                guardando = false
+            }
+        }
+    }
+
+    fun soAbrir() {
+        dialogo = false
+        val u = uri ?: return
+        decidido = PdfsDecididos.RECUSADO
+        escopo.launch(Dispatchers.IO) { PdfsDecididos.marcar(ctx, u, PdfsDecididos.RECUSADO) }
+    }
+
+    LaunchedEffect(recado) {
+        val r = recado ?: return@LaunchedEffect
+        delay(r.ms)
+        if (recado === r) recado = null
+    }
+
+    // Rolando sozinho, a barra de cima some (a de baixo fica, com a velocidade e o Parar); ao parar, tudo volta.
+    LaunchedEffect(rolar) { barras = !rolar }
+    // Com as barras escondidas, o Voltar do celular primeiro traz as barras (não sai do PDF sem querer).
+    BackHandler(enabled = !barras && !rolar && leitor != null) { barras = true }
 
     // Rolagem automática: anda por tempo (não por quadro), então a velocidade é a mesma em todo celular.
     LaunchedEffect(rolar, vel) {
@@ -481,13 +626,48 @@ fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio
         escopo.launch { Repertorio.salvar(salva.copy(velocidade = nova)) }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().background(c.barra).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            BarraVoltarInicio(voltar, inicio)
-            TituloMusica(musica?.titulo ?: "PDF")
-            leitor?.let { Text(zeroLimpo("Página ${paginaAtual + 1} de ${it.paginas}".uppercase()), style = Tipo.cota, fontSize = spAte(15f, 1.3f), color = c.apoio) }
+    /** O dedo mexeu no PDF (arrastou ou fez pinça): as barras saem da frente. */
+    fun mexeu() {
+        if (!barras) return
+        barras = false
+        if (!dicaDada && !rolar) {
+            dicaDada = true
+            if (recado == null) recado = RecadoPdf("Toque na página para ver os botões.", 3500)
         }
-        val l = leitor
+    }
+
+    /** Toque curto na página: rolando, para (e as barras voltam); parado, mostra ou esconde as barras. */
+    fun tocou() {
+        if (rolar) rolar = false else barras = !barras
+    }
+
+    val l = leitor
+    val topoVisivel = l == null || barras
+    Column(Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            topoVisivel,
+            enter = if (anima) expandVertically(tween(220)) + fadeIn(tween(220)) else EnterTransition.None,
+            exit = if (anima) shrinkVertically(tween(220)) + fadeOut(tween(160)) else ExitTransition.None,
+        ) {
+            Column(Modifier.fillMaxWidth().background(c.barra).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                BarraVoltarInicio(voltar, inicio)
+                TituloMusica(musica?.titulo ?: "PDF")
+                l?.let { Text(zeroLimpo("Página ${paginaAtual + 1} de ${it.paginas}".uppercase()), style = Tipo.cota, fontSize = spAte(15f, 1.3f), color = c.apoio) }
+                if (l != null) {
+                    when (val b = busca) {
+                        is BuscaCifras.Lendo -> Text(textoProcurando(b.pagina, b.total), style = Tipo.apoio, fontSize = spAte(16f, 1.3f), color = c.apoio)
+                        is BuscaCifras.Achou -> BotaoCartao(
+                            if (b.musicas.size == 1) "Guardar como cifra" else "Guardar ${b.musicas.size} cifras",
+                            Modifier.fillMaxWidth(), altura = ALVO_MIN, fonte = 16, icone = Icones.Cifra, maxLinhas = 2,
+                            descricao = "Guardar as cifras deste PDF no repertório",
+                        ) { dialogo = true }
+                        else -> if (decidido == PdfsDecididos.RECUSADO || decidido == PdfsDecididos.IMPORTADO) {
+                            BotaoCartao("Procurar cifras neste PDF", Modifier.fillMaxWidth(), altura = ALVO_MIN, fonte = 16, icone = Icones.Cifra, maxLinhas = 2) { pedido++ }
+                        }
+                    }
+                }
+            }
+        }
         if (l == null) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val e = erro
@@ -503,6 +683,8 @@ fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio
             return@Column
         }
         val maxPixels = remember { (Runtime.getRuntime().maxMemory() / 10 / 4).coerceIn(2_000_000L, 8_000_000L) }
+        val aoMexer by rememberUpdatedState<() -> Unit>({ mexeu() })
+        val aoTocar by rememberUpdatedState<() -> Unit>({ tocou() })
         BoxWithConstraints(
             Modifier.weight(1f).fillMaxWidth()
                 // Pinça com dois dedos: durante o gesto só aumenta a imagem (graphicsLayer); ao soltar, a página é
@@ -525,20 +707,43 @@ fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio
                         if (mudou) zoom = (zoom * pinca).coerceIn(ZOOM_MIN, ZOOM_MAX)
                         pinca = 1f
                     }
+                }
+                // Só observa (não consome nada): arrastar ou pinçar esconde as barras; um toque curto parado as traz.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val baixo = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var moveu = false
+                        var dedos = 1
+                        var fim = baixo.uptimeMillis
+                        do {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            dedos = maxOf(dedos, ev.changes.count { it.pressed })
+                            ev.changes.firstOrNull { it.id == baixo.id }?.let { ch ->
+                                fim = ch.uptimeMillis
+                                if (!moveu && (ch.position - baixo.position).getDistance() > viewConfiguration.touchSlop) moveu = true
+                            }
+                            if (!moveu && dedos >= 2) moveu = true
+                            if (moveu) aoMexer()
+                        } while (ev.changes.any { it.pressed })
+                        if (!moveu && fim - baixo.uptimeMillis < TOQUE_CURTO_PDF_MS) aoTocar()
+                    }
                 },
         ) {
             val larguraPagina = maxWidth * zoom
             val larguraPx = with(densidade) { larguraPagina.roundToPx() }
             // Uma rolagem de lado só para o documento inteiro (com zoom, todas as páginas andam juntas).
-            // Tocar na página enquanto rola pausa a rolagem. Sem clickable: ele juntava todas as
-            // páginas num botão só para o leitor de tela, mesmo com a rolagem parada.
+            // Sem clickable: ele juntava todas as páginas num botão só para o leitor de tela.
             Box(
                 Modifier.fillMaxSize()
-                    .pointerInput(rolar) { if (rolar) detectTapGestures(onTap = { rolar = false }) }
                     .semantics {
                         if (rolar) {
                             onClick(label = "Parar a rolagem") {
                                 rolar = false
+                                true
+                            }
+                        } else if (!barras) {
+                            onClick(label = "Mostrar os botões") {
+                                barras = true
                                 true
                             }
                         }
@@ -560,53 +765,88 @@ fun PdfTela(musicaInicial: Musica?, ajustes: Ajustes, voltar: () -> Unit, inicio
                     }
                 }
             }
+            val r = recado
+            if (r != null) {
+                Row(
+                    Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth()
+                        .background(c.barra, RoundedCornerShape(RAIO_CARTAO)).border(BORDA, c.linha, RoundedCornerShape(RAIO_CARTAO))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(zeroLimpo(r.texto), style = Tipo.corpo, fontSize = spAte(18f, 1.5f), color = c.texto, modifier = Modifier.weight(1f))
+                    if (r.acao != null) {
+                        BotaoCartao(r.acao, altura = ALVO_MIN, fonte = 16, maxLinhas = 2) {
+                            recado = null
+                            r.fazer()
+                        }
+                    }
+                }
+            }
         }
-        if (rolar) {
-            Row(
-                Modifier.fillMaxWidth().background(c.barra).padding(start = 10.dp, end = 10.dp, top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                BotaoCartao("Mais devagar", Modifier.weight(1f), 52.dp, 15, habilitado = vel > VEL_MIN) { mudarVelocidade(-1) }
-                Text("VELOCIDADE\n${textoVelocidade(vel)}", style = Tipo.cota, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center)
-                BotaoCartao("Mais rápido", Modifier.weight(1f), 52.dp, 15, habilitado = vel < VEL_MAX) { mudarVelocidade(+1) }
-            }
-        }
-        // Duas linhas de dois botões: quatro numa linha só quebravam as palavras a 360 dp.
-        Column(Modifier.fillMaxWidth().background(c.barra).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BotaoCartao("‹ Página anterior", Modifier.weight(1f), fonte = 16, habilitado = paginaAtual > 0, descricao = "Página anterior") {
-                    escopo.launch { lista.animateScrollToItem((paginaAtual - 1).coerceAtLeast(0)) }
+        AnimatedVisibility(
+            barras || rolar,
+            enter = if (anima) expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(220)) else EnterTransition.None,
+            exit = if (anima) shrinkVertically(tween(220), shrinkTowards = Alignment.Top) + fadeOut(tween(160)) else ExitTransition.None,
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                if (rolar) {
+                    Row(
+                        Modifier.fillMaxWidth().background(c.barra).padding(start = 10.dp, end = 10.dp, top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BotaoCartao("Mais devagar", Modifier.weight(1f), 52.dp, 15, habilitado = vel > VEL_MIN) { mudarVelocidade(-1) }
+                        Text("VELOCIDADE\n${textoVelocidade(vel)}", style = Tipo.cota, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = c.texto, textAlign = TextAlign.Center)
+                        BotaoCartao("Mais rápido", Modifier.weight(1f), 52.dp, 15, habilitado = vel < VEL_MAX) { mudarVelocidade(+1) }
+                    }
                 }
-                BotaoCartao("Próxima página ›", Modifier.weight(1f), fonte = 16, habilitado = paginaAtual < l.paginas - 1, descricao = "Próxima página") {
-                    escopo.launch { lista.animateScrollToItem((paginaAtual + 1).coerceAtMost(l.paginas - 1)) }
+                // Duas linhas de dois botões: quatro numa linha só quebravam as palavras a 360 dp.
+                Column(Modifier.fillMaxWidth().background(c.barra).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BotaoCartao("‹ Página anterior", Modifier.weight(1f), fonte = 16, habilitado = paginaAtual > 0, descricao = "Página anterior") {
+                            escopo.launch { lista.animateScrollToItem((paginaAtual - 1).coerceAtLeast(0)) }
+                        }
+                        BotaoCartao("Próxima página ›", Modifier.weight(1f), fonte = 16, habilitado = paginaAtual < l.paginas - 1, descricao = "Próxima página") {
+                            escopo.launch { lista.animateScrollToItem((paginaAtual + 1).coerceAtMost(l.paginas - 1)) }
+                        }
+                    }
+                    // Reduzir e Ampliar continuam (para quem não faz a pinça); com a letra grande, Rolar ganha a linha de baixo.
+                    val reduzir: @Composable (Modifier) -> Unit = { m ->
+                        BotaoCartao("Reduzir −", m, fonte = 16, habilitado = zoom > ZOOM_MIN + 0.01f, descricao = "Reduzir a página", maxLinhas = 1) {
+                            zoom = (zoom - PASSO_ZOOM).coerceAtLeast(ZOOM_MIN)
+                        }
+                    }
+                    val ampliar: @Composable (Modifier) -> Unit = { m ->
+                        BotaoCartao("Ampliar +", m, fonte = 16, habilitado = zoom < ZOOM_MAX - 0.01f, descricao = "Ampliar a página", maxLinhas = 1) {
+                            zoom = (zoom + PASSO_ZOOM).coerceAtMost(ZOOM_MAX)
+                        }
+                    }
+                    val botaoRolar: @Composable (Modifier) -> Unit = { m ->
+                        BotaoOuro(
+                            if (rolar) "Parar" else "Rolar", m, fonte = 16, icone = if (rolar) Icones.Pausar else Icones.Tocar, maxLinhas = 1,
+                            descricao = if (rolar) "Parar a rolagem" else "Rolar a página sozinha",
+                        ) { rolar = !rolar }
+                    }
+                    if (letraGrande()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { reduzir(Modifier.weight(1f)); ampliar(Modifier.weight(1f)) }
+                        botaoRolar(Modifier.fillMaxWidth())
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { reduzir(Modifier.weight(1f)); ampliar(Modifier.weight(1f)); botaoRolar(Modifier.weight(1f)) }
+                    }
                 }
-            }
-            // Reduzir e Ampliar continuam (para quem não faz a pinça); com a letra grande, Rolar ganha a linha de baixo.
-            val reduzir: @Composable (Modifier) -> Unit = { m ->
-                BotaoCartao("Reduzir −", m, fonte = 16, habilitado = zoom > ZOOM_MIN + 0.01f, descricao = "Reduzir a página", maxLinhas = 1) {
-                    zoom = (zoom - PASSO_ZOOM).coerceAtLeast(ZOOM_MIN)
-                }
-            }
-            val ampliar: @Composable (Modifier) -> Unit = { m ->
-                BotaoCartao("Ampliar +", m, fonte = 16, habilitado = zoom < ZOOM_MAX - 0.01f, descricao = "Ampliar a página", maxLinhas = 1) {
-                    zoom = (zoom + PASSO_ZOOM).coerceAtMost(ZOOM_MAX)
-                }
-            }
-            val botaoRolar: @Composable (Modifier) -> Unit = { m ->
-                BotaoOuro(
-                    if (rolar) "Parar" else "Rolar", m, fonte = 16, icone = if (rolar) Icones.Pausar else Icones.Tocar, maxLinhas = 1,
-                    descricao = if (rolar) "Parar a rolagem" else "Rolar a página sozinha",
-                ) { rolar = !rolar }
-            }
-            if (letraGrande()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { reduzir(Modifier.weight(1f)); ampliar(Modifier.weight(1f)) }
-                botaoRolar(Modifier.fillMaxWidth())
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { reduzir(Modifier.weight(1f)); ampliar(Modifier.weight(1f)); botaoRolar(Modifier.weight(1f)) }
             }
         }
     }
+    val b = busca
+    if (dialogo && b is BuscaCifras.Achou) {
+        DialogoCifrasDoPdf(
+            b.musicas, jaTem = { Repertorio.temNomeArtista(it.titulo, it.artista) }, guardando = guardando,
+            guardar = { sel -> guardar(sel) }, soAbrir = { soAbrir() },
+        )
+    }
 }
+
+/** Toque curto na página do PDF (mais que isso é segurar, não mostra nem esconde as barras). */
+private const val TOQUE_CURTO_PDF_MS = 450L
 
 @Composable
 private fun PaginaPdf(l: LeitorPdf, i: Int, largura: Dp, larguraPx: Int, maxPixels: Long) {

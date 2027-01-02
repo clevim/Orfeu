@@ -15,6 +15,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -330,27 +332,12 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
         delay(12_000)
         semSom = true
     }
-    val (frase, sub) = if (livre) recadoLivre(l.estado, notaLivre, faixa, tocando, semSom) else when (l.estado) {
-        Estado.OUVINDO -> when {
-            tocando -> "Ouça a nota" to "Tocando ${notaEscrita(notaTocando)}. Compare com a sua corda."
-            semSom -> (if (auto) "Toque uma corda" else if (inst.emPares) "Toque o ${cd.numero.replace('ª', 'º')} par" else "Toque a ${cd.numero} corda") to
-                "Ainda não ouvi a corda. Chegue o celular mais perto do instrumento e toque com mais força."
-            auto -> "Toque uma corda" to "Deixe a corda soar. O Orfeu acha qual é."
-            // O Orfeu aceita qualquer uma das duas cordas do par (a fina ou a grossa): a pessoa afina as duas.
-            inst.emPares && cd.outra != null -> "Toque o ${cd.numero.replace('ª', 'º')} par" to
-                "Afine as duas cordas do par, a fina e a grossa, uma de cada vez. O Orfeu reconhece as duas."
-            inst.emPares -> "Toque o ${cd.numero.replace('ª', 'º')} par" to "Afine as duas cordas do par, uma de cada vez (as duas têm a mesma nota)."
-            else -> "Toque a ${cd.numero} corda" to "Toque o ${notaEscrita(cd.nome)} e deixe soar."
-        }
-        Estado.GRAVE, Estado.AGUDO -> recadoDeAjuste(l.estado == Estado.GRAVE, faixa, notaEscrita(cd.nome))
-        Estado.QUASE -> "Quase lá…" to "No ponto. Segure assim e deixe a corda soar."
-        Estado.AFINADO -> "Afinado!" to when {
-            todas -> "Todas as cordas estão afinadas."
-            auto -> "Muito bem. Agora toque a próxima corda."
-            inst.emPares -> "Muito bem. Já vou para o próximo par."
-            else -> "Muito bem. Já vou para a próxima corda."
-        }
-        Estado.TUDO -> "Tudo afinado!" to "Pronto para tocar. Bom som!"
+    val (frase, sub) = if (livre) recadoLivre(l.estado, notaLivre, faixa, tocando, semSom)
+        else recadoDasCordas(l.estado, faixa, tocando, semSom, auto, inst.emPares, cd, notaTocando, todas)
+    // Todos os recados que podem aparecer aqui (mesmo instrumento, corda e modo): o bloco do recado reserva a altura
+    // do maior deles, e o que vem embaixo (hertz, tarraxas, botões) não pula quando a frase troca.
+    val possiveis = remember(livre, instIdx, afIdx, corda, auto) {
+        if (livre) recadosLivresPossiveis() else recadosDasCordasPossiveis(auto, inst.emPares, cd, af.cordas)
     }
     val ouvindo = permitido && mic == Microfone.LIGADO
     var trocarAberto by remember { mutableStateOf(false) }
@@ -415,7 +402,10 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
                 Icones.Microfone, "O microfone não respondeu",
                 "Feche outros apps que estejam usando o microfone (chamada, gravador) e tente de novo.",
             ) { BotaoOuro("Tentar de novo", Modifier.fillMaxWidth()) { vm.iniciar() } }
-            else -> Recado(l.estado, frase, sub, cor, ouvindo = ouvindo && !tocando && l.estado == Estado.OUVINDO, tocando = tocando && l.estado == Estado.OUVINDO, semAnimacao)
+            else -> Recado(
+                l.estado, frase, sub, cor, ouvindo = ouvindo && !tocando && l.estado == Estado.OUVINDO,
+                tocando = tocando && l.estado == Estado.OUVINDO, semAnimacao, possiveis,
+            )
         }
 
         // ---- Analisador: a frequência ouvida, a da corda e o rastro do ponteiro nos últimos segundos
@@ -446,7 +436,11 @@ fun AfinadorTela(ajustes: Ajustes, vm: AfinadorVM = viewModel()) {
             if (notaOuvir != null) {
                 val ouvirTexto = if (tocando && (livre || l.tocandoNota == corda)) "Tocando…" else "Tocar a nota ${notaVisivel(notaOuvir)}"
                 val ouvirDesc = "Tocar a nota ${notaFalada(notaOuvir)} pelo alto-falante, para afinar de ouvido"
-                Acao(Icones.Som, ouvirTexto, ouvirDesc, Modifier.fillMaxWidth()) { vm.tocarNota(if (livre) 0 else corda) }
+                // "Tocando…" e "Tocar a nota Sol♯" ocupam a mesma altura (com letra grande o segundo quebra em duas linhas)
+                Acao(
+                    Icones.Som, ouvirTexto, ouvirDesc, Modifier.fillMaxWidth(),
+                    reservar = listOf("Tocando…", "Tocar a nota ${notaVisivel(notaOuvir)}"),
+                ) { vm.tocarNota(if (livre) 0 else corda) }
             }
             if (!livre) {
                 Acao(Icones.Recomecar, "Recomeçar", "Recomeçar a afinação de todas as cordas", Modifier.fillMaxWidth(), onClick = recomecar)
@@ -698,7 +692,10 @@ private fun DrawScope.drawSetor(cor: Color, centro: Offset, r0: Float, r1: Float
 // Recado: o que fazer agora, com seta e texto (nunca só a cor)
 
 @Composable
-private fun Recado(estado: Estado, frase: String, sub: String, cor: Color, ouvindo: Boolean, tocando: Boolean, semAnimacao: Boolean) {
+private fun Recado(
+    estado: Estado, frase: String, sub: String, cor: Color, ouvindo: Boolean, tocando: Boolean, semAnimacao: Boolean,
+    possiveis: List<RecadoPossivel>,
+) {
     val c = LocalCores.current
     val icone = when (estado) {
         Estado.GRAVE -> SetaCima
@@ -717,15 +714,107 @@ private fun Recado(estado: Estado, frase: String, sub: String, cor: Color, ouvin
     ) {
         // A seta fica num círculo de contorno (sem fundo nem brilho), à esquerda da frase.
         SeloDoRecado(estado, icone, corIcone, semAnimacao)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            // A frase cresce só até 130%: a nota da roseta continua sendo a maior coisa da tela.
-            val tam = spAte(22f, 1.3f)
-            Text(frase, style = Tipo.instrucao.copy(fontSize = tam, lineHeight = tam * 1.25f), color = if (estado == Estado.OUVINDO) c.texto else cor)
-            val tamSub = spAte(17f, 1.2f)
-            Text(sub, style = Tipo.apoio.copy(fontSize = tamSub, lineHeight = tamSub * 1.35f), color = c.apoio)
-            if (ouvindo) Ouvindo(semAnimacao)
+        // A frase cresce só até 130%: a nota da roseta continua sendo a maior coisa da tela.
+        val tam = spAte(22f, 1.3f)
+        val estFrase = Tipo.instrucao.copy(fontSize = tam, lineHeight = tam * 1.25f)
+        val tamSub = spAte(17f, 1.2f)
+        val estSub = Tipo.apoio.copy(fontSize = tamSub, lineHeight = tamSub * 1.35f)
+        BoxWithConstraints(Modifier.weight(1f)) {
+            // A altura do maior recado possível nesta largura e nesta letra (medido, não chutado): trocar de frase
+            // (grave, agudo, quase, sem som...) não muda a altura do bloco. Antes cada troca empurrava o resto da
+            // tela 50 a 140 dp para cima ou para baixo, várias vezes por segundo enquanto a corda soava.
+            val medidor = rememberTextMeasurer()
+            val dens = LocalDensity.current
+            val largura = constraints.maxWidth
+            val reserva = remember(possiveis, largura, estFrase, estSub, dens) {
+                with(dens) {
+                    val vao = 2.dp.roundToPx()
+                    val linhaOuvindo = 2.dp.roundToPx() + maxOf(8.dp.roundToPx(), medidor.measure("ouvindo…", Tipo.apoio).size.height)
+                    reservaDoRecado(possiveis) { p ->
+                        val cabe = Constraints(maxWidth = largura)
+                        medidor.measure(p.frase, estFrase, constraints = cabe).size.height + vao +
+                            medidor.measure(p.sub, estSub, constraints = cabe).size.height +
+                            (if (p.comOuvindo) vao + linhaOuvindo else 0)
+                    }.toDp()
+                }
+            }
+            // A frase nova aparece no lugar da velha (esmaece), sem mexer na altura.
+            Crossfade(
+                targetState = Triple(frase, sub, ouvindo),
+                modifier = Modifier.fillMaxWidth().heightIn(min = reserva),
+                animationSpec = if (semAnimacao) snap() else tween(160),
+                label = "recado",
+            ) { (f, sb, ouv) ->
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(f, style = estFrase, color = if (estado == Estado.OUVINDO) c.texto else cor)
+                    Text(sb, style = estSub, color = c.apoio)
+                    if (ouv) Ouvindo(semAnimacao)
+                }
+            }
         }
     }
+}
+
+/** Um recado que pode aparecer na tela ([comOuvindo]: com a linha "ouvindo…" embaixo). */
+internal data class RecadoPossivel(val frase: String, val sub: String, val comOuvindo: Boolean)
+
+/** A altura a reservar para o recado: a do maior entre os [possiveis], medida por [medir] (px). */
+internal fun reservaDoRecado(possiveis: List<RecadoPossivel>, medir: (RecadoPossivel) -> Int): Int =
+    possiveis.maxOfOrNull(medir) ?: 0
+
+/**
+ * O recado das cordas: o que fazer agora e, embaixo, quanto falta ou o que esperar. [nota] e [notaTocando] sem "#"
+ * (viram "Sol sustenido (Sol♯)" aqui). A tela e a reserva de altura ([recadosDasCordasPossiveis]) usam esta conta.
+ */
+internal fun recadoDasCordas(
+    estado: Estado, faixa: Int, tocando: Boolean, semSom: Boolean, auto: Boolean, emPares: Boolean, cd: app.orfeu.tuner.Corda,
+    notaTocando: String, todas: Boolean,
+): Pair<String, String> {
+    val par = "${cd.numero.replace('ª', 'º')} par"
+    return when (estado) {
+        Estado.OUVINDO -> when {
+            tocando -> "Ouça a nota" to "Tocando ${notaEscrita(notaTocando)}. Compare com a sua corda."
+            semSom -> (if (auto) "Toque uma corda" else if (emPares) "Toque o $par" else "Toque a ${cd.numero} corda") to
+                "Não ouvi a corda ainda. Chegue o celular mais perto e toque com mais força."
+            auto -> "Toque uma corda" to "Deixe a corda soar. O Orfeu acha qual é."
+            // O Orfeu aceita qualquer uma das duas cordas do par (a fina ou a grossa): a pessoa afina as duas.
+            emPares && cd.outra != null -> "Toque o $par" to "Afine a fina e a grossa do par, uma de cada vez. O Orfeu reconhece as duas."
+            emPares -> "Toque o $par" to "Afine as duas cordas do par, uma de cada vez (as duas têm a mesma nota)."
+            else -> "Toque a ${cd.numero} corda" to "Toque o ${notaEscrita(cd.nome)} e deixe soar."
+        }
+        Estado.GRAVE, Estado.AGUDO -> recadoDeAjuste(estado == Estado.GRAVE, faixa, notaEscrita(cd.nome))
+        Estado.QUASE -> "Quase lá…" to "No ponto. Segure assim e deixe a corda soar."
+        Estado.AFINADO -> "Afinado!" to when {
+            todas -> "Todas as cordas estão afinadas."
+            auto -> "Muito bem. Agora toque a próxima corda."
+            emPares -> "Muito bem. Já vou para o próximo par."
+            else -> "Muito bem. Já vou para a próxima corda."
+        }
+        Estado.TUDO -> "Tudo afinado!" to "Pronto para tocar. Bom som!"
+    }
+}
+
+/** Todos os recados que podem aparecer para a corda [cd] (cada estado, faixa, sem som, tocando a nota de cada corda). */
+internal fun recadosDasCordasPossiveis(auto: Boolean, emPares: Boolean, cd: app.orfeu.tuner.Corda, cordas: List<app.orfeu.tuner.Corda>): List<RecadoPossivel> {
+    val r = LinkedHashSet<RecadoPossivel>()
+    for (e in Estado.entries) for (faixa in 0..2) for (semSom in listOf(false, true)) for (todas in listOf(false, true)) {
+        r += recadoDasCordas(e, faixa, false, semSom, auto, emPares, cd, cd.nome, todas).let { (f, s) -> RecadoPossivel(f, s, e == Estado.OUVINDO) }
+        for (outra in cordas) {
+            r += recadoDasCordas(e, faixa, true, semSom, auto, emPares, cd, outra.nome, todas).let { (f, s) -> RecadoPossivel(f, s, false) }
+        }
+    }
+    return r.toList()
+}
+
+/** Todos os recados do modo livre (qualquer nota: as doze, e ainda sem nota). */
+internal fun recadosLivresPossiveis(): List<RecadoPossivel> {
+    val r = LinkedHashSet<RecadoPossivel>()
+    val notas = listOf<String?>(null) + (0 until 12).map { nomeDaNota(60 + it) }
+    for (e in Estado.entries) for (faixa in 0..2) for (semSom in listOf(false, true)) for (tocando in listOf(false, true)) for (n in notas) {
+        val (f, s) = recadoLivre(e, n, faixa, tocando, semSom)
+        r += RecadoPossivel(f, s, e == Estado.OUVINDO && !tocando)
+    }
+    return r.toList()
 }
 
 /**
@@ -836,29 +925,90 @@ private fun PainelHz(l: Leitura, pontos: FloatArray, alvos: List<Double>, la: In
     ) {
         val estCota = Tipo.cota.copy(fontSize = spAte(13f, 1.4f), lineHeight = spAte(17f, 1.4f))
         val estValor = Tipo.numero.copy(fontSize = spAte(22f, 1.3f), lineHeight = spAte(28f, 1.3f))
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column {
-                Text("OUVINDO", style = estCota, color = c.apoio, maxLines = 1)
-                // depois que a corda para, o último valor fica (mais apagado) para dar tempo de ler
-                Text(
-                    zeroLimpo(if (medindo) hzTexto(ouvidoHz) else "— Hz"), style = estValor,
-                    color = if (medindo && l.soando) cor else c.apoio, maxLines = 1, softWrap = false,
-                )
+        // O arranjo (lado a lado ou um embaixo do outro) e as larguras saem dos MAIORES textos possíveis, não dos de
+        // agora: antes o "ALVO" descia para a linha de baixo quando os hertz ouvidos apareciam ("— Hz" → "108,6 Hz")
+        // e voltava quando sumiam, e o painel crescia e encolhia ~37 a 105 dp a cada toque.
+        val medidor = rememberTextMeasurer()
+        val dens = LocalDensity.current
+        val alvosTexto = if (alvos.isEmpty()) "— Hz" else alvos.joinToString(" ou ") { hzTexto(it) }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val largura = constraints.maxWidth
+            val arranjo = remember(largura, estCota, estValor, alvosTexto, dens) {
+                with(dens) { arranjoDoPainel(medidor, estCota, estValor, alvosTexto, largura, 18.dp.roundToPx()) }
             }
-            Column {
-                Text("ALVO", style = estCota, color = c.apoio, maxLines = 1)
-                Text(zeroLimpo(alvoTexto), style = estValor, color = c.texto)
+            val ouvindoTexto: @Composable (Modifier) -> Unit = { m ->
+                Column(m) {
+                    Text("OUVINDO", style = estCota, color = c.apoio, maxLines = 1)
+                    // depois que a corda para, o último valor fica (mais apagado) para dar tempo de ler
+                    Text(
+                        zeroLimpo(if (medindo) hzTexto(ouvidoHz) else "— Hz"), style = estValor,
+                        color = if (medindo && l.soando) cor else c.apoio, maxLines = 1, softWrap = false,
+                    )
+                }
+            }
+            val alvoTextoUi: @Composable (Modifier) -> Unit = { m ->
+                Column(m) {
+                    Text("ALVO", style = estCota, color = c.apoio, maxLines = 1)
+                    // reserva as linhas do maior alvo ("110,0 Hz ou 220,0 Hz" na viola): ao medir vira um só valor
+                    Text(zeroLimpo(alvoTexto), style = estValor, color = c.texto, modifier = Modifier.heightIn(min = with(dens) { arranjo.alturaAlvo.toDp() }))
+                }
+            }
+            if (arranjo.ladoALado) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    ouvindoTexto(Modifier.width(with(dens) { arranjo.larguraOuvindo.toDp() }))
+                    alvoTextoUi(Modifier.weight(1f))
+                }
+            } else {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ouvindoTexto(Modifier.fillMaxWidth())
+                    alvoTextoUi(Modifier.fillMaxWidth())
+                }
             }
         }
         RastroDesenho(pontos, cor, l.soando, semAnimacao, Modifier.fillMaxWidth().height(ALTURA_RASTRO))
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // "NOTA FIRME" / "NOTA BALANÇANDO" e "LÁ = 442 HZ": numa linha só se o maior dos textos couber ao lado
+        val tendTexto: @Composable () -> Unit = {
             Text(
                 zeroLimpo(tend.texto().uppercase()), style = estCota, maxLines = 1,
                 color = if (tend == Tendencia.FIRME && medindo && abs(l.cents) <= FAIXA) c.verde else c.apoio,
             )
-            if (la != 440) Text("LÁ = $la HZ", style = estCota, color = c.bronze, maxLines = 1)
+        }
+        if (la == 440) tendTexto()
+        else BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val largura = constraints.maxWidth
+            val juntos = remember(largura, estCota, la) {
+                val maior = Tendencia.entries.maxOf { medidor.measure(it.texto().uppercase(), estCota).size.width }
+                maior + medidor.measure("LÁ = $la HZ", estCota).size.width + with(dens) { 12.dp.roundToPx() } <= largura
+            }
+            if (juntos) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                tendTexto()
+                Text("LÁ = $la HZ", style = estCota, color = c.bronze, maxLines = 1)
+            } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                tendTexto()
+                Text("LÁ = $la HZ", style = estCota, color = c.bronze, maxLines = 1)
+            }
         }
     }
+}
+
+/** Como o painel de hertz se arruma: lado a lado ou empilhado, a largura da coluna "OUVINDO" e a altura do alvo (px). */
+internal data class ArranjoPainel(val ladoALado: Boolean, val larguraOuvindo: Int, val alturaAlvo: Int)
+
+/**
+ * Decide o arranjo do painel pelos maiores textos possíveis: o maior valor ouvido ("888,8 Hz", a fonte é de largura
+ * fixa), o maior alvo desta corda ([alvosTexto], ou um valor só) e os rótulos. Nada disso muda enquanto a corda soa.
+ */
+private fun arranjoDoPainel(
+    medidor: androidx.compose.ui.text.TextMeasurer, estCota: TextStyle, estValor: TextStyle, alvosTexto: String, largura: Int, vao: Int,
+): ArranjoPainel {
+    val maiorOuvido = listOf("888,8 Hz", "— Hz").maxOf { medidor.measure(it, estValor).size.width }
+    val larguraOuvindo = maxOf(maiorOuvido, medidor.measure("OUVINDO", estCota).size.width)
+    val alvos = listOf(alvosTexto, "888,8 Hz")
+    val maiorAlvo = maxOf(alvos.maxOf { medidor.measure(it, estValor).size.width }, medidor.measure("ALVO", estCota).size.width)
+    val lado = larguraOuvindo + vao + maiorAlvo <= largura
+    val larguraAlvo = if (lado) largura - larguraOuvindo - vao else largura
+    val alturaAlvo = alvos.maxOf { medidor.measure(it, estValor, constraints = Constraints(maxWidth = larguraAlvo.coerceAtLeast(1))).size.height }
+    return ArranjoPainel(lado, larguraOuvindo, alturaAlvo)
 }
 
 /**
@@ -911,7 +1061,7 @@ internal fun recadoLivre(estado: Estado, nota: String?, faixa: Int, tocando: Boo
     return when (estado) {
         Estado.OUVINDO -> when {
             tocando && escrita != null -> "Ouça a nota" to "Tocando $escrita. Compare com o seu instrumento."
-            semSom -> "Toque uma nota" to "Ainda não ouvi nada. Chegue o celular mais perto do instrumento e toque com mais força."
+            semSom -> "Toque uma nota" to "Não ouvi nada ainda. Chegue o celular mais perto e toque com mais força."
             else -> "Toque uma nota" to "Uma nota de cada vez, e deixe soar. O Orfeu acha a nota mais perto."
         }
         Estado.GRAVE, Estado.AGUDO -> recadoDeAjuste(estado == Estado.GRAVE, faixa, escrita ?: "som")
@@ -1233,11 +1383,24 @@ private fun Tarraxa(
 // Botões de ação e cartões
 
 @Composable
-private fun Acao(icone: ImageVector, texto: String, descricao: String, modifier: Modifier, onClick: () -> Unit) {
+private fun Acao(icone: ImageVector, texto: String, descricao: String, modifier: Modifier, reservar: List<String> = emptyList(), onClick: () -> Unit) {
     val c = LocalCores.current
     val forma = RoundedCornerShape(RAIO_BOTAO)
+    // até 150%: com a letra no dobro "Tocar a nota Sol♯" quebrava em duas linhas enormes
+    val tam = spAte(19f, 1.5f)
+    val estilo = Tipo.botao.copy(fontSize = tam, lineHeight = tam * 1.25f)
+    val medidor = rememberTextMeasurer()
+    val dens = LocalDensity.current
+    BoxWithConstraints(modifier) {
+    // a altura do maior dos textos que este botão mostra ([reservar]): trocar o texto não muda a altura do botão
+    val larguraTexto = constraints.maxWidth - with(dens) { (24.dp + tamanhoIcone(22.dp) + 8.dp).roundToPx() }
+    val alturaTexto = remember(reservar, larguraTexto, estilo, dens) {
+        with(dens) {
+            (reservar.maxOfOrNull { medidor.measure(it, estilo, constraints = Constraints(maxWidth = larguraTexto.coerceAtLeast(1))).size.height } ?: 0).toDp()
+        }
+    }
     Row(
-        modifier.heightIn(min = 56.dp).toqueVivo().clip(forma).border(BORDA, c.filete, forma)
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).toqueVivo().clip(forma).border(BORDA, c.filete, forma)
             .clickable(role = Role.Button, onClick = onClick)
             .clearAndSetSemantics { contentDescription = descricao; role = Role.Button }
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1246,9 +1409,10 @@ private fun Acao(icone: ImageVector, texto: String, descricao: String, modifier:
     ) {
         Icon(icone, contentDescription = null, tint = c.bronze, modifier = Modifier.size(tamanhoIcone(22.dp)))
         Spacer(Modifier.width(8.dp))
-        // até 150%: com a letra no dobro "Tocar a nota Sol♯" quebrava em duas linhas enormes
-        val tam = spAte(19f, 1.5f)
-        Text(texto, style = Tipo.botao.copy(fontSize = tam, lineHeight = tam * 1.25f), color = c.texto, textAlign = TextAlign.Center)
+        Box(Modifier.heightIn(min = alturaTexto), contentAlignment = Alignment.Center) {
+            Text(texto, style = estilo, color = c.texto, textAlign = TextAlign.Center)
+        }
+    }
     }
 }
 

@@ -1601,8 +1601,12 @@ private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> 
     val escuta = remember(ctx) { app.orfeu.learn.EscutaDeAcorde(ctx) }
     val tocador = lembrarTocador()
     val voz = lembrarVoz()
-    // a voz do app não vira toque: enquanto ela fala (ou espera o motor ligar), o microfone não julga
-    SideEffect { escuta.surdoSe = { voz.ocupada } }
+    // a voz do app não vira toque: enquanto ela fala (ou espera o motor ligar), o microfone não julga; mas se a
+    // pessoa começar a tocar por cima, a voz se cala na hora e o toque é ouvido
+    SideEffect {
+        escuta.surdoSe = { voz.ocupada }
+        escuta.aoTocarPorCima = { voz.parar() }
+    }
     val pedir = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
         permitido = ok
         if (ok) { negado = false; negadoDeVez = false } else {
@@ -1646,9 +1650,9 @@ private fun TocarAcordeTela(ajustes: Ajustes, voltar: () -> Unit, inicio: () -> 
 
     fun falar(frase: String) {
         tocador.parar()
+        // enquanto a voz fala a escuta não julga ([Voz.ocupada]); sem voz neste celular, nada sai e ela segue ouvindo.
+        // Antes ficava surda pelo tempo da frase inteira, mesmo com a pessoa já tocando por cima.
         voz.falar(frase)
-        // sem voz neste celular nada sai pelo alto-falante: o microfone continua ouvindo
-        if (!voz.muda) escuta.ficarSurdo(app.orfeu.tuner.duracaoDaFala(frase))
     }
     fun ouvirComoSoa() {
         val f = forma ?: return

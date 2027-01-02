@@ -1,0 +1,47 @@
+{
+ "paginas": 8,
+ "musicas": [
+  {
+   "titulo": "LUA DE PAPEL",
+   "artista": "DUO ESTRADA REAL",
+   "tom": "Am",
+   "pagina": 2,
+   "texto": "Am                        G\nRecortei a lua num papel de pão\n    F                         E\nPendurei no teto do meu barracão\nAm                G\nQuando a noite chega ela acende sim\n  F                         E\nE clareia o canto que sobrou pra mim\n\nDm                    Am\nPassa um trem de carga levando o sertão\n      E                        Am\nCada vagão leva um pedaço do chão\nDm\nFica só o apito lá no fim da serra\n   G                    C        E\nChamando quem mora longe dessa terra\n\n  Am             G\n  Lua de papel, não me deixa assim\n    F                     E\n  Brilha mais um pouco antes do fim\n  Am                     E   Am\n  Lua de papel no meu barracão"
+  },
+  {
+   "titulo": "ESTRADA DE CHÃO",
+   "artista": "IRMÃS MOREIRA",
+   "tom": "C",
+   "pagina": 3,
+   "texto": "C                     G\nNa poeira vermelha da estrada\nAm                   F\nVai ficando a marca do pneu\n  C                      G\nCada curva guarda uma toada\nF                         C\nQue o vento do cerrado aprendeu\n\nDm                  G\nPorteira aberta, cachorro latindo\nC                           Am\nFogão de lenha já vai esquentar\nF                        G\nO sol da tarde vem se despedindo\n  C\nE a lua cheia vem me visitar\n\nF                 C\nEstrada de chão, me leva\nG               Am\nPra casa da minha mãe\nF                   C\nEstrada de chão, me espera\nE7                       Am\nQue eu volto antes do amanhã\n\nDm\nTem rede na varanda\nG                  C\nTem café no bule azul\nF                  C\nEstrada de chão vermelha\nG             C\nDo norte até o sul"
+  },
+  {
+   "titulo": "SAUDADE NO RETRATO",
+   "artista": "JOÃO PEDRA & TIÃO",
+   "tom": "G",
+   "pagina": 4,
+   "texto": "G                       D\nTem um retrato antigo na parede\nEm                            Bm\nCom moldura de madeira e de ilusão\nC                           G\nQuem olha não percebe a minha sede\nAm                        D\nDe ter de volta o tempo e o violão\n\n  G\nE toda vez que a chuva bate forte\nEm                    C\nEu lembro da varanda e do seu riso\nAm                      D\nEra tão simples a nossa sorte\n\n  C        D     G\n  Saudade no retrato\n  Em                  Bm\n  Não sai com pano e nem sabão\n  C        D\n  Saudade no retrato\n  G                   D  G\n  Mora dentro do coração\n\nAm\nFica aqui, fica agora\nD                   G\nQue a tarde já vai embora"
+  },
+  {
+   "titulo": "CORAÇÃO DE PORTEIRA",
+   "artista": "ZÉ DA SERRA E CAMPEIRO",
+   "tom": "D",
+   "pagina": 5,
+   "texto": "D                        G/B\nMeu coração é porteira de fazenda\nA7(4)                         D\nRange quando abre, range quando fecha\nF#m                       Bm7\nQuem passa por ela sempre deixa prenda\nG                     A\nUm laço de fita, uma flor, uma flecha\n\nD                F#m\nJá passou boiada, já passou tropeiro\nBm7                     G\nJá passou cigana lendo minha mão\nD                              A\nMas ninguém fechou o trinco por inteiro\nG                   A7(4)        D\nFica sempre aberta essa minha paixão\n\nG                A\nCoração de porteira\nD                   Bm7\nMadeira de lei, dobradiça cansada\nG                A\nCoração de porteira\nD                       A          D\nEspera a morena que vem pela estrada\n\nD                 F#m\nQuando ela chegar eu mando lavar\nBm7                       G\nA cerca, o curral e o meu paletó\nD                           A\nE a porteira velha vai se aquietar\nG                      A7(4)   D\nPela vez primeira não vai ficar só\n\nG                A\nCoração de porteira\nD                      Bm7\nAgora tem tranca, agora tem dona\nG                A\nCoração de porteira\nD                          A       D\nQue a saudade sozinha já não abandona"
+  },
+  {
+   "titulo": "RIO QUE NÃO VOLTA",
+   "artista": "MARIA DO SERTÃO",
+   "tom": "Em",
+   "pagina": 7,
+   "texto": "Em                    C\nO rio passa e não olha pra trás\nG                          D\nLeva folha seca, leva o meu cais\nEm                      C\nEu fico na margem contando as horas\nG                         D\nVendo a correnteza que vai embora\n\nC                  D\nRio que não volta, água que não para\nG                     Em\nLeva meu recado pra quem me deixou\nC                  D\nRio que não volta, pedra que não sara\nEm\nDiz que o sertanejo ainda não cansou"
+  },
+  {
+   "titulo": "VIOLA NA VARANDA",
+   "artista": "TRIO CANTO DO GALO",
+   "tom": "G",
+   "pagina": 8,
+   "texto": "Intro: G  D  C  G\n\nG                         D\nPendurei a viola na varanda\nC                         G\nPro sereno afinar de madrugada\nEm                       C\nO galo canta antes da ciranda\nD7                           G   D\nE o primeiro acorde vem do nada\n\nC             D\nViola na varanda\nG             Em\nToca sozinha a moda\nC             D\nViola na varanda\nG\nChamando a vizinhança toda"
+  }
+ ]
+}

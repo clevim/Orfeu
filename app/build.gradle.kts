@@ -103,8 +103,15 @@ dependencies {
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.pierfrancescosoffritti.androidyoutubeplayer:core:13.1.0")
+    // Texto dos PDFs de cifra (com a posição de cada letra), sem internet. Apache 2.0.
+    // A BouncyCastle (~8 MB) só serve para PDF assinado/cifrado com certificado: fica de fora.
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0") {
+        exclude(group = "org.bouncycastle")
+    }
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     // org.json de verdade nos testes (o do Android nos testes de unidade é vazio)
     testImplementation("org.json:json:20240303")
+    // PDFBox normal (a mesma base da PdfBox-Android) para ler o PDF sintético nos testes do conversor
+    testImplementation("org.apache.pdfbox:pdfbox:2.0.32")
 }

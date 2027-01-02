@@ -83,6 +83,7 @@ object Fontes {
         "ultimate" -> "Ultimate Guitar"
         "texto" -> "Colada"
         "pdf" -> "PDF"
+        FONTE_PDF_CIFRA -> "PDF"
         else -> lista.firstOrNull { it.id == id }?.nome ?: "Outro site"
     }
 

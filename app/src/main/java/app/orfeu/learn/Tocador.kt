@@ -205,6 +205,11 @@ class Voz(private val ctx: Context) {
     @Volatile private var acabouEm = 0L
     /** Teto para "falando" (se o motor de voz não avisar o fim) e para a espera do motor ligar. */
     @Volatile private var teto = 0L
+    /**
+     * A fala foi cortada por [parar] (a pessoa começou a tocar): o aviso de fim que o motor manda depois não traz de
+     * volta os 0,4 s de eco (o microfone já está ouvindo a pessoa), e um começo atrasado não marca "falando".
+     */
+    @Volatile private var cortada = false
 
     /**
      * Este celular não tem voz em português (o motor não ligou ou não tem a língua). Sem isso, cada [falar]
@@ -226,6 +231,7 @@ class Voz(private val ctx: Context) {
 
     fun falar(texto: String, juntar: Boolean = false) {
         if (muda) return
+        cortada = false
         // a frase leva ~85 ms por letra; o dobro de folga (e 4 s para o motor ligar na primeira vez)
         teto = android.os.SystemClock.elapsedRealtime() + 4000 + app.orfeu.tuner.duracaoDaFala(texto) * 2
         val t = tts
@@ -259,7 +265,7 @@ class Voz(private val ctx: Context) {
                     t.setSpeechRate(1.0f)
                     try {
                         t.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) { falandoAgora = true }
+                            override fun onStart(utteranceId: String?) { if (!cortada) falandoAgora = true }
                             override fun onDone(utteranceId: String?) { parou() }
                             @Deprecated("Deprecated in Java")
                             override fun onError(utteranceId: String?) { parou() }
@@ -284,7 +290,20 @@ class Voz(private val ctx: Context) {
 
     private fun parou() {
         falandoAgora = false
-        acabouEm = android.os.SystemClock.elapsedRealtime()
+        if (!cortada) acabouEm = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * Cala na hora, porque a pessoa começou a tocar por cima (pode vir da thread do microfone). Diferente de [calar],
+     * não deixa os 0,4 s de eco: [ocupada] fica false já, e o microfone volta a ouvir no mesmo bloco.
+     */
+    fun parar() {
+        cortada = true
+        pendente = null
+        falandoAgora = false
+        acabouEm = 0L
+        teto = 0L
+        try { tts?.stop() } catch (_: Exception) { }
     }
 
     fun calar() {
