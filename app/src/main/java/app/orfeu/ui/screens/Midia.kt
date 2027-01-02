@@ -96,6 +96,16 @@ import app.orfeu.data.Video
 import app.orfeu.data.YouTube
 import app.orfeu.music.Acordes
 import app.orfeu.ui.components.ALVO_MIN
+import app.orfeu.ui.components.AcordeTocado
+import app.orfeu.ui.components.BalaoDoAcorde
+import app.orfeu.ui.components.MapaDeAcordes
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.layout.onPlaced
+import app.orfeu.data.indiceAfinacao
+import app.orfeu.tuner.instrumentoValido
+import androidx.compose.runtime.rememberUpdatedState
 import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.CarregandoOrfeu
 import app.orfeu.ui.components.EntradaSuave
@@ -668,6 +678,16 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
     var rolar by remember { mutableStateOf(false) }
     val rolagem = rememberScrollState()
     ManterTelaAcesa()
+    // Balão do acorde tocado na cifra (o mesmo da tela da cifra): não para a rolagem; rolando, some em 6 s.
+    var balao by remember { mutableStateOf<AcordeTocado?>(null) }
+    val mapaAcordes = remember { MapaDeAcordes() }
+    LaunchedEffect(balao, rolar) {
+        if (balao != null && rolar) {
+            delay(6000)
+            balao = null
+        }
+    }
+    BackHandler(enabled = balao != null) { balao = null }
 
     fun tocar(v: Video) {
         atual = v
@@ -948,16 +968,37 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                     contorno = true,
                 ) { recolhido = !recolhido }
             }
-            Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rolagem)
+            val alvoMinPx = with(densidade) { ALVO_MIN.toPx() }
+            val folgaPx = with(densidade) { 6.dp.toPx() }
+            val tocouNaCifra by rememberUpdatedState<(Offset) -> Unit>({ p ->
+                val achado = mapaAcordes.achar(p, alvoMinPx, folgaPx)
+                when {
+                    // num acorde: abre (ou troca) o balão, sem parar a rolagem
+                    achado != null -> balao = achado
+                    balao != null -> balao = null
                     // tocar na cifra enquanto ela rola pausa a rolagem
-                    .pointerInput(rolar) { if (rolar) detectTapGestures(onTap = { rolar = false }) }
+                    rolar -> rolar = false
+                }
+            })
+            LaunchedEffect(transpForma, tamSp) { balao = null }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rolagem)
+                    .onPlaced { mapaAcordes.base = it }
+                    // toque curto (o botão, o campo e o toque que arrasta a cifra ficam com quem é deles)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val baixo = awaitFirstDown(requireUnconsumed = false)
+                            val solto = withTimeoutOrNull(400L) { waitForUpOrCancellation() }
+                            if (solto != null) tocouNaCifra(baixo.position)
+                        }
+                    }
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 aviso?.let { Text(it, fontSize = 17.sp, lineHeight = 22.sp, color = c.apoio) }
                 erro?.let { CaixaAviso(it) }
-                CifraSemCaixa(cifra.texto, transpForma, bemol, tamSp)
+                CifraSemCaixa(cifra.texto, transpForma, bemol, tamSp, mapa = mapaAcordes) { balao = it }
                 Spacer(Modifier.heightIn(min = 16.dp))
                 atual?.let { v ->
                     Text(zeroLimpo("Vídeo: ${v.titulo}"), fontSize = 16.sp, lineHeight = 21.sp, color = c.apoio)
@@ -967,6 +1008,14 @@ fun YouTubeTela(consulta: String, musica: Musica?, ajustes: Ajustes, voltar: () 
                 Cota("Procurar outro vídeo", Modifier.padding(top = 6.dp))
                 CampoBusca(q, { q = it }, { buscar() }, falar, ajuda = "Nome da música no YouTube")
                 Spacer(Modifier.heightIn(min = 24.dp))
+            }
+            balao?.let { b ->
+                BalaoDoAcorde(
+                    b, rolagem, constraints.maxWidth, constraints.maxHeight, instrumentoValido(ajustes.instrumentoAcordes),
+                    ajustes.indiceAfinacao(instrumentoValido(ajustes.instrumentoAcordes)), capo,
+                    bemolSom = Acordes.bemolPara(tomBase, transp), preferirAcima = !rolar, ajustarRolagem = !rolar,
+                ) { balao = null }
+            }
             }
             // Dock igual ao da tela da cifra, no alcance do polegar: TOM [−] G [+] e o vídeo; depois "▶ Rolar" (bronze)
             // e VELOCIDADE [−] 3 [+] com a escada de trastes. Com capotraste, o tom diz "Soa em" e a casa embaixo.

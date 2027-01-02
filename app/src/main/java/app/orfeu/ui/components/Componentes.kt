@@ -701,7 +701,7 @@ fun CifraDesenhada(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int,
 
 /** A mesma cifra do [CifraDesenhada], sem o cartão em volta (a cifra solta na página, com a largura toda). */
 @Composable
-fun CifraSemCaixa(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int, modifier: Modifier = Modifier) {
+fun CifraSemCaixa(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int, modifier: Modifier = Modifier, mapa: MapaDeAcordes? = null, aoTocarAcorde: (AcordeTocado) -> Unit = {}) {
     val c = LocalCores.current
     val tam = spCifra(tamSp)
     val medidor = rememberTextMeasurer()
@@ -715,14 +715,18 @@ fun CifraSemCaixa(texto: String, transposicao: Int, bemol: Boolean, tamSp: Int, 
         val colunas = ((constraints.maxWidth / larguraLetra).toInt() - 1).coerceAtLeast(8)
         val blocos = remember(texto, transposicao, bemol, colunas) { Cifra.agrupar(Cifra.montar(texto, transposicao, bemol, colunas)) }
         Column {
-            blocos.forEach { bloco ->
+            blocos.forEachIndexed { ib, bloco ->
                 val l = bloco.first()
                 when (l.tipo) {
                     TipoLinha.TAB -> Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                         val t = tam * 0.75f
                         Text(bloco.joinToString("\n") { it.texto }, fontFamily = AtkinsonMono, fontSize = t, lineHeight = t * 1.2f, color = c.texto, softWrap = false)
                     }
-                    TipoLinha.ACORDES -> Text(l.texto, fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.25f, color = c.bronze)
+                    // com [mapa], tocar num acorde abre o balão dele (Tocar junto)
+                    TipoLinha.ACORDES -> TextoDeAcordes(
+                        AnnotatedString(l.texto), TextStyle(fontFamily = AtkinsonMono, fontWeight = FontWeight.Bold, fontSize = tam, lineHeight = tam * 1.25f, color = c.bronze),
+                        mapa?.let { ToqueAcordes(it, "b$ib", larguraLetra, aoTocarAcorde) },
+                    )
                     // Nome da parte como cota da planta (INTRO, PRIMEIRA PARTE), com 12 dp de folga em cima.
                     TipoLinha.SECAO -> Cota(l.texto.trim().trim('[', ']', ':').trim(), Modifier.padding(top = 12.dp, bottom = 2.dp))
                     TipoLinha.VAZIA -> Spacer(Modifier.height(with(densidade) { (tam * 0.6f).toDp() }))

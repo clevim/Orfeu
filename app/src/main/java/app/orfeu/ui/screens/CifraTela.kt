@@ -117,6 +117,12 @@ import app.orfeu.data.indiceAfinacao
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import app.orfeu.ui.components.ALVO_MIN
+import app.orfeu.ui.components.AcordeTocado
+import app.orfeu.ui.components.BalaoDoAcorde
+import app.orfeu.ui.components.MapaDeAcordes
+import app.orfeu.ui.components.TextoDeAcordes
+import app.orfeu.ui.components.ToqueAcordes
+import androidx.activity.compose.BackHandler
 import app.orfeu.ui.components.Ajustador
 import app.orfeu.ui.components.BotaoCartao
 import app.orfeu.ui.components.BotaoInicio
@@ -319,6 +325,11 @@ fun CifraTela(
     var tomSubiu by remember { mutableStateOf(true) }
     /** o dedo está na régua: a rolagem sozinha espera */
     var arrastandoRegua by remember { mutableStateOf(false) }
+    /** balão do acorde tocado na cifra (null: fechado) e onde estão os acordes na tela */
+    var balao by remember { mutableStateOf<AcordeTocado?>(null) }
+    val mapaAcordes = remember { MapaDeAcordes() }
+    val alvoMinPx = with(densidade) { ALVO_MIN.toPx() }
+    val folgaPx = with(densidade) { 6.dp.toPx() }
     val salvas by Repertorio.lista.collectAsState()
     val rolagem = rememberScrollState()
     val vel = (if (velMusica > 0) velMusica else ajustes.velocidade).coerceIn(Tamanhos.VEL_MIN, Tamanhos.VEL_MAX)
@@ -438,8 +449,21 @@ fun CifraTela(
     }
 
     /** Toque longo na cifra: para a rolagem (com aviso e vibração curta); outro toque longo volta a rolar. */
-    /** Toque curto na cifra rolando: mostra a barra de cima por 4 s (a rolagem continua). */
-    fun tocouNaCifra() {
+    /**
+     * Toque curto na cifra em [p] (no conteúdo que rola). Num acorde: abre (ou troca) o balão dele, sem mostrar a
+     * barra de cima e sem parar a rolagem. Fora de acorde com o balão aberto: só fecha o balão. Senão, rolando,
+     * mostra a barra de cima por 4 s (a rolagem continua).
+     */
+    fun tocouNaCifra(p: Offset) {
+        val achado = mapaAcordes.achar(p, alvoMinPx, folgaPx)
+        if (achado != null) {
+            balao = achado
+            return
+        }
+        if (balao != null) {
+            balao = null
+            return
+        }
         if (rolar) {
             topoAberto = true
             toqueVez++
@@ -530,7 +554,7 @@ fun CifraTela(
                 // margem: 16 dp à esquerda e 28 dp à direita (lá fica a régua)
                 val margemPx = with(densidade) { (MARGEM_CIFRA + MARGEM_REGUA).toPx() }
                 val segurar by rememberUpdatedState<() -> Unit>({ segurouNaCifra() })
-                val tocar by rememberUpdatedState<() -> Unit>({ tocouNaCifra() })
+                val tocar by rememberUpdatedState<(Offset) -> Unit>({ p -> tocouNaCifra(p) })
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     // a cifra aparece com um fade curto ao abrir (uma vez; nada anima enquanto ela rola)
                     EntradaSuave(modifier = Modifier.fillMaxSize()) {
@@ -584,6 +608,8 @@ fun CifraTela(
                             val margemEsq = with(densidade) { MARGEM_CIFRA.toPx() }
                             Column(
                                 Modifier.fillMaxSize().verticalScroll(rolagem)
+                                    // o mapa dos acordes mede as linhas a partir daqui (o mesmo lugar em que o toque chega)
+                                    .onPlaced { mapaAcordes.base = it }
                                     // Toque curto não para a rolagem (a mão encosta sem querer): só segurando 0,3 s.
                                     // Arrastar continua rolando a cifra com o dedo, sem parar a rolagem.
                                     .pointerInput(Unit) {
@@ -594,7 +620,7 @@ fun CifraTela(
                                                 if (waitForUpOrCancellation() == null) saiu = true
                                                 true
                                             }
-                                            if (soltou == true && !saiu) tocar()
+                                            if (soltou == true && !saiu) tocar(baixo.position)
                                             if (soltou == null && !saiu) {
                                                 val agora = currentEvent.changes.firstOrNull { it.id == baixo.id }
                                                 val parado = agora == null || (agora.position - baixo.position).getDistance() < viewConfiguration.touchSlop
@@ -667,7 +693,9 @@ fun CifraTela(
                                                             }
                                                         },
                                                     ) { t ->
-                                                        LinhaDeAcordes(t, estiloAcorde, sozinha)
+                                                        // só a linha atual (não a que está saindo na troca de tom) abre o balão
+                                                        val toque = if (t == linha.texto) ToqueAcordes(mapaAcordes, "$ii:$k", larguraLetra) { balao = it } else null
+                                                        LinhaDeAcordes(t, estiloAcorde, sozinha, toque)
                                                     }
                                                 }
                                                 // Nome da parte como cota de planta: INTRO, PRIMEIRA PARTE (sem colchetes).
@@ -688,6 +716,14 @@ fun CifraTela(
                                 rolagem, Modifier.align(Alignment.TopEnd).fillMaxHeight(),
                                 aoArrastar = { arrastandoRegua = it },
                             )
+                            // Tom, capotraste ou tamanho mudaram: os acordes mudaram de nome ou de lugar, o balão fecha.
+                            LaunchedEffect(itens, tam) { balao = null }
+                            balao?.let { b ->
+                                BalaoDoAcorde(
+                                    b, rolagem, constraints.maxWidth, constraints.maxHeight, instDiag, afinDiag, capo,
+                                    bemolSom = Acordes.bemolPara(tomBase, transp), preferirAcima = !rolar, ajustarRolagem = !rolar,
+                                ) { balao = null }
+                            }
                         }
                     }
                 }
@@ -769,6 +805,17 @@ fun CifraTela(
         }
     }
     }
+
+    // Balão do acorde: rolando, some sozinho em 6 s (parado, fica até fechar); o painel de opções fecha o balão;
+    // o voltar do celular fecha o balão antes de sair da cifra.
+    LaunchedEffect(balao, rolar) {
+        if (balao != null && rolar) {
+            delay(6000)
+            balao = null
+        }
+    }
+    LaunchedEffect(ajustesAbertos) { if (ajustesAbertos) balao = null }
+    BackHandler(enabled = balao != null) { balao = null }
 
     // Painel de opções: sobe por baixo e fecha tocando fora (ou com o voltar do celular).
     val mp = musica
@@ -953,18 +1000,18 @@ fun CifraTela(
  * letra de largura fixa, na cor de apoio, para não tirar os acordes de cima das sílabas.
  */
 @Composable
-private fun LinhaDeAcordes(texto: String, estilo: TextStyle, sozinha: Boolean) {
+private fun LinhaDeAcordes(texto: String, estilo: TextStyle, sozinha: Boolean, toque: ToqueAcordes? = null) {
     val c = LocalCores.current
     val k = Cifra.rotuloDaLinha(texto)
     if (k == 0) {
-        Text(texto, style = estilo)
+        TextoDeAcordes(AnnotatedString(texto), estilo, toque)
         return
     }
     if (sozinha) {
         // "Intro: G C G" sem letra embaixo: INTRO vira cota (como as partes) e os acordes descem para a linha de baixo.
         Column {
             Cota(texto.take(k).trim().trimEnd(':'), Modifier.padding(top = 14.dp, bottom = 4.dp))
-            Text(texto.drop(k).trimStart(), style = estilo)
+            TextoDeAcordes(AnnotatedString(texto.drop(k).trimStart()), estilo, toque)
         }
         return
     }
@@ -972,7 +1019,7 @@ private fun LinhaDeAcordes(texto: String, estilo: TextStyle, sozinha: Boolean) {
         withStyle(SpanStyle(color = c.apoio)) { append(texto.take(k)) }
         append(texto.drop(k))
     }
-    Text(rotulo, style = estilo)
+    TextoDeAcordes(rotulo, estilo, toque)
 }
 
 /** No fim da cifra: "Fim da música" e "Do começo" (volta lá para cima). */
